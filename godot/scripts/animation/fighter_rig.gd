@@ -1,0 +1,337 @@
+class_name FighterRig
+extends RefCounted
+## Turns a FighterPose (goals in model space) into bone poses on the Quaternius / UE5
+## mannequin skeleton: pelvis + spine + neck forward kinematics, gaze stabilisation,
+## clavicles, analytic two-bone IK for both arms (shoulder -> elbow -> fist centre) and both
+## legs (hip -> knee -> ankle) with pole vectors, wrist and foot orientation, curled fingers.
+##
+## Works purely from the rest pose, so it does not depend on the bone axis conventions of
+## the asset: an IK bone is rotated by the rotation that maps its rest (axis, bend)
+## frame onto the solved one. Only Transform3D/Basis/Quaternion value types are used in
+## apply(), no allocations.
+
+## Fist (glove) centre in front of the wrist joint, along the hand (m, model scale 1).
+const FIST_OFFSET := 0.075
+
+## Spine yaw/pitch/roll distribution over spine_01..03.
+const SPINE_W := [0.34, 0.33, 0.33]
+
+var skeleton: Skeleton3D
+
+var b_root := -1
+var b_pelvis := -1
+var b_spine: PackedInt32Array = []
+var b_neck := -1
+var b_head := -1
+## Per side [0 = left, 1 = right].
+var b_clav: PackedInt32Array = [-1, -1]
+var b_upper: PackedInt32Array = [-1, -1]
+var b_lower: PackedInt32Array = [-1, -1]
+var b_hand: PackedInt32Array = [-1, -1]
+var b_thigh: PackedInt32Array = [-1, -1]
+var b_calf: PackedInt32Array = [-1, -1]
+var b_foot: PackedInt32Array = [-1, -1]
+var b_ball: PackedInt32Array = [-1, -1]
+
+## Global (model space) rest transforms, indexed by bone.
+var rest_g: Array[Transform3D] = []
+
+# Limb constants, per side.
+var arm_l1 := PackedFloat32Array([0, 0])
+var arm_l2 := PackedFloat32Array([0, 0])
+var leg_l1 := PackedFloat32Array([0, 0])
+var leg_l2 := PackedFloat32Array([0, 0])
+## Rest frames of IK bones (columns: axis, bend/pole, cross) transposed = inverse.
+var _arm_up0: Array[Basis] = [Basis(), Basis()]
+var _arm_lo0: Array[Basis] = [Basis(), Basis()]
+var _leg_up0: Array[Basis] = [Basis(), Basis()]
+var _leg_lo0: Array[Basis] = [Basis(), Basis()]
+var _ball_axis: Array[Vector3] = [Vector3.RIGHT, Vector3.RIGHT]
+
+## Resulting model-space points of the last apply() (for tests, gloves and debugging).
+var fist_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var ankle_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var head_pos := Vector3.ZERO
+var chest_xf := Transform3D.IDENTITY
+
+# Scratch globals of the last apply (rotation part = global basis incl. rest).
+var _g_pelvis := Transform3D.IDENTITY
+var _g_s3 := Transform3D.IDENTITY
+
+
+func setup(skel: Skeleton3D) -> void:
+	skeleton = skel
+	b_root = _bone("root")
+	b_pelvis = _bone("pelvis")
+	b_spine = PackedInt32Array([_bone("spine_01"), _bone("spine_02"), _bone("spine_03")])
+	b_neck = _bone("neck_01")
+	b_head = _bone("Head")
+	var sfx := ["_l", "_r"]
+	for s in 2:
+		b_clav[s] = _bone("clavicle" + sfx[s])
+		b_upper[s] = _bone("upperarm" + sfx[s])
+		b_lower[s] = _bone("lowerarm" + sfx[s])
+		b_hand[s] = _bone("hand" + sfx[s])
+		b_thigh[s] = _bone("thigh" + sfx[s])
+		b_calf[s] = _bone("calf" + sfx[s])
+		b_foot[s] = _bone("foot" + sfx[s])
+		b_ball[s] = _bone("ball" + sfx[s])
+	skeleton.reset_bone_poses()
+	rest_g.resize(skeleton.get_bone_count())
+	# Computed from the local rests: calling Skeleton3D.get_bone_global_rest() in Godot 4.8
+	# leaves the skeleton unable to refresh global poses on later pose changes.
+	var done := PackedByteArray()
+	done.resize(skeleton.get_bone_count())
+	for i in skeleton.get_bone_count():
+		_rest_global(i, done)
+	for s in 2:
+		var sh := rest_g[b_upper[s]].origin
+		var el := rest_g[b_lower[s]].origin
+		var wr := rest_g[b_hand[s]].origin
+		arm_l1[s] = sh.distance_to(el)
+		arm_l2[s] = el.distance_to(wr) + FIST_OFFSET
+		# T-pose: the elbow points backwards (-Z).
+		var a0 := (el - sh).normalized()
+		var c0 := (wr - el).normalized()
+		var p0 := _ortho(Vector3(0, 0, -1), a0)
+		_arm_up0[s] = _frame(a0, p0).transposed()
+		var n0 := a0.cross(p0).normalized()
+		_arm_lo0[s] = _frame(c0, n0).transposed()
+		var hp := rest_g[b_thigh[s]].origin
+		var kn := rest_g[b_calf[s]].origin
+		var an := rest_g[b_foot[s]].origin
+		leg_l1[s] = hp.distance_to(kn)
+		leg_l2[s] = kn.distance_to(an)
+		var la0 := (kn - hp).normalized()
+		var lc0 := (an - kn).normalized()
+		# The knee points forward (+Z).
+		var lp0 := _ortho(Vector3(0, 0, 1), la0)
+		_leg_up0[s] = _frame(la0, lp0).transposed()
+		var ln0 := la0.cross(lp0).normalized()
+		_leg_lo0[s] = _frame(lc0, ln0).transposed()
+		_ball_axis[s] = rest_g[b_ball[s]].basis.inverse() * Vector3.RIGHT
+	_curl_fingers()
+
+
+func _bone(n: String) -> int:
+	var i := skeleton.find_bone(n)
+	assert(i >= 0, "bone missing: " + n)
+	return i
+
+
+static func _ortho(v: Vector3, axis: Vector3) -> Vector3:
+	return (v - axis * axis.dot(v)).normalized()
+
+
+## Orthonormal basis with columns (axis, bend, axis x bend).
+static func _frame(axis: Vector3, bend: Vector3) -> Basis:
+	return Basis(axis, bend, axis.cross(bend))
+
+
+## Fingers curled into a fist (static; the gloves cover them).
+func _curl_fingers() -> void:
+	var names := ["index", "middle", "ring", "pinky"]
+	var sfx := ["_l", "_r"]
+	for s in 2:
+		# Fingers curl towards the palm: in the T-pose the palms face down, so the curl is a
+		# rotation about model Z (sign mirrors per side).
+		var axis := Vector3(0, 0, -1.0 if s == 0 else 1.0)
+		for f in names:
+			var angles := [1.35, 1.5, 1.1]
+			for k in 3:
+				var b := skeleton.find_bone("%s_%02d%s" % [f, k + 1, sfx[s]])
+				if b < 0:
+					continue
+				_rotate_rest_local(b, axis, angles[k])
+		var t1 := skeleton.find_bone("thumb_01" + sfx[s])
+		var t2 := skeleton.find_bone("thumb_02" + sfx[s])
+		if t1 >= 0:
+			_rotate_rest_local(t1, axis, 0.5)
+			# The glove models the thumb; collapse the finger part of the thumb into it.
+			skeleton.set_bone_pose_scale(t2, Vector3.ONE * 0.05)
+
+
+## Rotates a bone's local rest rotation about a MODEL-space axis (evaluated at rest).
+func _rotate_rest_local(b: int, model_axis: Vector3, angle: float) -> void:
+	var local_axis := (rest_g[b].basis.inverse() * model_axis).normalized()
+	var rl := skeleton.get_bone_rest(b).basis
+	skeleton.set_bone_pose_rotation(b, (rl * Basis(local_axis, angle)).get_rotation_quaternion())
+
+
+## Chest (spine_03) delta transform for given torso channels: basis = accumulated delta
+## rotation Q (model axes), origin = spine_03 joint position.
+func fk_chest(hip_pos: Vector3, hip_rot: Vector3, spine_rot: Vector3) -> Transform3D:
+	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
+	var o := hip_pos
+	var prev := b_pelvis
+	for i in 3:
+		var b := b_spine[i]
+		o += q * (rest_g[b].origin - rest_g[prev].origin)
+		q = q * Basis.from_euler(spine_rot * float(SPINE_W[i]), EULER_ORDER_YXZ)
+		prev = b
+	return Transform3D(q, o)
+
+
+## Model-space position of the shoulder (upperarm joint, side 0 = left) for a pose.
+func fk_shoulder(p: FighterPose, side: int) -> Vector3:
+	var ch := fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
+	var ec := _clav_basis(p.v[FighterPose.CLAV_L + side], side)
+	var cb := b_clav[side]
+	var co := ch.origin + ch.basis * (rest_g[cb].origin - rest_g[b_spine[2]].origin)
+	return co + (ch.basis * ec) * (rest_g[b_upper[side]].origin - rest_g[cb].origin)
+
+
+## Model-space position of the hip joint (thigh) for a pose.
+func fk_hip(p: FighterPose, side: int) -> Vector3:
+	var q := Basis.from_euler(p.v[FighterPose.HIP_ROT], EULER_ORDER_YXZ)
+	return p.v[FighterPose.HIP_POS] + q * (rest_g[b_thigh[side]].origin - rest_g[b_pelvis].origin)
+
+
+## Model-space head centre (between the eyes, slightly back) for a pose without gaze effects.
+func fk_head(p: FighterPose) -> Vector3:
+	var ch := fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
+	var n := ch.origin + ch.basis * (rest_g[b_neck].origin - rest_g[b_spine[2]].origin)
+	return n + (rest_g[b_head].origin - rest_g[b_neck].origin) + Vector3(0, 0.08, 0.02)
+
+
+static func _clav_basis(c: Vector3, side: int) -> Basis:
+	var sgn := 1.0 if side == 0 else -1.0
+	return Basis.from_euler(Vector3(0.0, -c.x * sgn, c.y * sgn), EULER_ORDER_YXZ)
+
+
+func max_arm_reach(side: int) -> float:
+	return arm_l1[side] + arm_l2[side]
+
+
+func max_leg_reach(side: int) -> float:
+	return leg_l1[side] + leg_l2[side]
+
+
+## Applies the pose to the skeleton.
+func apply(p: FighterPose) -> void:
+	var sk := skeleton
+	var hip_pos: Vector3 = p.v[FighterPose.HIP_POS]
+	var hip_rot: Vector3 = p.v[FighterPose.HIP_ROT]
+	var spine_rot: Vector3 = p.v[FighterPose.SPINE_ROT]
+	var ref_chest := fk_chest(hip_pos, hip_rot, spine_rot)
+	hip_pos += p.v[FighterPose.ADD_HIP_POS]
+	hip_rot += p.v[FighterPose.ADD_HIP_ROT]
+	spine_rot += p.v[FighterPose.ADD_SPINE_ROT]
+
+	# Pelvis.
+	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
+	_g_pelvis = Transform3D(q * rest_g[b_pelvis].basis, hip_pos)
+	var local_pelvis := rest_g[b_root].affine_inverse() * _g_pelvis
+	sk.set_bone_pose_position(b_pelvis, local_pelvis.origin)
+	sk.set_bone_pose_rotation(b_pelvis, local_pelvis.basis.get_rotation_quaternion())
+
+	# Spine.
+	var o := hip_pos
+	var prev := b_pelvis
+	for i in 3:
+		var b := b_spine[i]
+		o += q * (rest_g[b].origin - rest_g[prev].origin)
+		var e := Basis.from_euler(spine_rot * float(SPINE_W[i]), EULER_ORDER_YXZ)
+		q = q * e
+		sk.set_bone_pose_rotation(b, (rest_g[prev].basis.inverse() * e * rest_g[b].basis).get_rotation_quaternion())
+		prev = b
+	chest_xf = Transform3D(q, o)
+	var s3 := b_spine[2]
+	_g_s3 = Transform3D(q * rest_g[s3].basis, o)
+	# Hands/elbows ride with the chest's additive motion.
+	var carry := chest_xf * ref_chest.affine_inverse()
+
+	# Neck + head: stabilise the gaze towards model forward, plus extra rotation.
+	var gaze := clampf(p.v[FighterPose.MISC].x, 0.0, 1.0)
+	var q_chest := q.get_rotation_quaternion()
+	var q_des := q_chest.slerp(Quaternion.from_euler(p.v[FighterPose.NECK_ROT]), gaze)
+	var e_tot := q_chest.inverse() * q_des
+	var e_neck := Quaternion.IDENTITY.slerp(e_tot, 0.45)
+	var e_head := e_neck.inverse() * e_tot
+	var bn := Basis(e_neck)
+	sk.set_bone_pose_rotation(b_neck, (rest_g[s3].basis.inverse() * bn * rest_g[b_neck].basis).get_rotation_quaternion())
+	sk.set_bone_pose_rotation(b_head, (rest_g[b_neck].basis.inverse() * Basis(e_head) * rest_g[b_head].basis).get_rotation_quaternion())
+	var neck_o := o + q * (rest_g[b_neck].origin - rest_g[s3].origin)
+	head_pos = neck_o + (q * bn) * (rest_g[b_head].origin - rest_g[b_neck].origin)
+
+	# Arms.
+	for s in 2:
+		var cb := b_clav[s]
+		var ec := _clav_basis(p.v[FighterPose.CLAV_L + s], s)
+		sk.set_bone_pose_rotation(cb, (rest_g[s3].basis.inverse() * ec * rest_g[cb].basis).get_rotation_quaternion())
+		var qc := q * ec
+		var g_clav_b := qc * rest_g[cb].basis
+		var c_o := o + q * (rest_g[cb].origin - rest_g[s3].origin)
+		var sh := c_o + qc * (rest_g[b_upper[s]].origin - rest_g[cb].origin)
+		var target: Vector3 = carry * p.v[FighterPose.HAND_L + s]
+		var pole: Vector3 = carry.basis * p.v[FighterPose.ELBOW_L + s]
+		_solve_limb(sh, target, pole, arm_l1[s], arm_l2[s], s, true, g_clav_b,
+				p.v[FighterPose.WRIST_L + s], 0.0)
+
+	# Legs.
+	for s in 2:
+		var hp := hip_pos + (_g_pelvis.basis * rest_g[b_pelvis].basis.inverse()) * (rest_g[b_thigh[s]].origin - rest_g[b_pelvis].origin)
+		_solve_limb(hp, p.v[FighterPose.FOOT_L + s], p.v[FighterPose.KNEE_L + s], leg_l1[s], leg_l2[s], s,
+				false, _g_pelvis.basis, p.v[FighterPose.FOOT_L_ROT + s],
+				p.v[FighterPose.MISC].y if s == 0 else p.v[FighterPose.MISC].z)
+		var toes: float = p.v[FighterPose.TOES].x if s == 0 else p.v[FighterPose.TOES].y
+		var bb := b_ball[s]
+		sk.set_bone_pose_rotation(bb, (sk.get_bone_rest(bb).basis * Basis(_ball_axis[s], toes)).get_rotation_quaternion())
+
+
+## Two-bone IK. `parent_b` = global basis of the upper bone's parent. For arms `extra` is the
+## wrist (twist, flex, deviation); for legs it is the planted foot euler, `follow` blends to
+## a foot that follows the shin (kicks).
+func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l2: float, s: int,
+		arm: bool, parent_b: Basis, extra: Vector3, follow: float) -> void:
+	var sk := skeleton
+	var b_up := b_upper[s] if arm else b_thigh[s]
+	var b_lo := b_lower[s] if arm else b_calf[s]
+	var b_end := b_hand[s] if arm else b_foot[s]
+	var to := target - root
+	var d := to.length()
+	var u := to / maxf(d, 1e-5)
+	d = clampf(d, absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+	var v := pole_dir - u * u.dot(pole_dir)
+	if v.length_squared() < 1e-8:
+		var fb := Vector3(0, 0, -1) if arm else Vector3(0, 0, 1)
+		v = fb - u * u.dot(fb)
+	v = v.normalized()
+	var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	var sin_a := sqrt(1.0 - cos_a * cos_a)
+	var elbow := root + (u * cos_a + v * sin_a) * l1
+	var end := root + u * d
+	var a := (elbow - root) / l1
+	var p := _ortho(v, a)
+	var c := (end - elbow).normalized()
+	var n := a.cross(p).normalized()
+	var up0 := _arm_up0[s] if arm else _leg_up0[s]
+	var lo0 := _arm_lo0[s] if arm else _leg_lo0[s]
+	var g_up := _frame(a, p) * up0 * rest_g[b_up].basis
+	var lo_delta := _frame(c, n) * lo0
+	var g_lo := lo_delta * rest_g[b_lo].basis
+	sk.set_bone_pose_rotation(b_up, (parent_b.inverse() * g_up).get_rotation_quaternion())
+	sk.set_bone_pose_rotation(b_lo, (g_up.inverse() * g_lo).get_rotation_quaternion())
+	var g_end: Basis
+	if arm:
+		g_end = Basis(c, extra.x) * Basis(n, extra.y) * lo_delta * rest_g[b_end].basis
+		fist_pos[s] = end
+	else:
+		var planted := Basis.from_euler(extra, EULER_ORDER_YXZ) * rest_g[b_end].basis
+		if follow > 0.001:
+			var pointed := Basis(n, -extra.x) * lo_delta * rest_g[b_end].basis
+			g_end = Basis(planted.get_rotation_quaternion().slerp(pointed.get_rotation_quaternion(), clampf(follow, 0.0, 1.0)))
+		else:
+			g_end = planted
+		ankle_pos[s] = end
+	sk.set_bone_pose_rotation(b_end, (g_lo.inverse() * g_end).get_rotation_quaternion())
+
+
+func _rest_global(b: int, done: PackedByteArray) -> Transform3D:
+	if done[b] == 1:
+		return rest_g[b]
+	var parent := skeleton.get_bone_parent(b)
+	var r := skeleton.get_bone_rest(b)
+	rest_g[b] = r if parent < 0 else _rest_global(parent, done) * r
+	done[b] = 1
+	return rest_g[b]

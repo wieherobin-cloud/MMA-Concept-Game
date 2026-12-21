@@ -1,0 +1,203 @@
+class_name HudPreview extends Node3D
+## Visual test bed for the HUD: a stand-in arena backdrop, fake fighter data with animated
+## health / stamina drops and periodic fake hit events.
+##
+## Run with `-- --screenshot` (optionally `--shot=name`) to save a PNG after ~1.5 s to
+## `user://<name>.png` and `res://build/screens/<name>.png`, then quit.
+
+class FakeHealth extends RefCounted:
+	var head := 100.0
+	var body := 100.0
+	var leg_l := 100.0
+	var leg_r := 100.0
+
+
+class FakeFighter extends RefCounted:
+	var health := FakeHealth.new()
+	var stamina := 100.0
+	var max_stamina := 100.0
+	var guard := 0.0
+
+	func block_weight() -> float:
+		return guard
+
+
+class FakeEvent extends RefCounted:
+	var type: StringName = &"hit"
+	var strike: StringName = &"jab"
+	var damage := 0.0
+	var counter := false
+
+
+const STRIKES: Array[StringName] = [&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut",
+	&"leg_kick", &"body_kick", &"head_kick"]
+
+var hud: Hud
+var red := FakeFighter.new()
+var blue := FakeFighter.new()
+var _t := 0.0
+var _next_event := 0.35
+var _event_i := 0
+var _screenshot := false
+var _shot_name := "hud_preview"
+var _shot_done := false
+
+
+func _ready() -> void:
+	InputSetup.register_actions()
+	for a: String in OS.get_cmdline_user_args():
+		if a == "--screenshot":
+			_screenshot = true
+		elif a.begins_with("--size="):
+			var wh := a.substr(7).split("x")
+			get_window().mode = Window.MODE_WINDOWED
+			get_window().size = Vector2i(int(wh[0]), int(wh[1]))
+		elif a.begins_with("--shot="):
+			_shot_name = a.substr(7)
+	_build_backdrop()
+	hud = Hud.new()
+	add_child(hud)
+	hud.set_fighters({&"name": "Marco Ruiz", &"archetype": "striker"},
+		{&"name": "Ivan Petrov", &"archetype": "wrestler"})
+	hud.set_quality(2)
+	hud.quality_selected.connect(func(q: int) -> void: print("quality_selected ", q))
+	hud.auto_block_toggled.connect(func(on: bool) -> void: print("auto_block ", on))
+	hud.p2_control_toggled.connect(func(on: bool) -> void: print("p2_control ", on))
+	hud.perf_toggled.connect(func() -> void: print("perf_toggled"))
+	hud.reset_requested.connect(_reset)
+	# Start from a mid-fight state so every colour tier shows up in the screenshot.
+	red.health.head = 82.0
+	red.health.body = 64.0
+	red.health.leg_l = 47.0
+	red.health.leg_r = 91.0
+	red.stamina = 71.0
+	blue.health.head = 38.0
+	blue.health.body = 71.0
+	blue.health.leg_l = 18.0
+	blue.health.leg_r = 66.0
+	blue.stamina = 30.0
+
+
+func _reset() -> void:
+	red = FakeFighter.new()
+	blue = FakeFighter.new()
+	print("reset_requested")
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	# Guard flickers on the blue corner, stamina drifts down into the pulsing range.
+	blue.guard = 1.0 if fmod(_t, 2.4) > 0.5 else 0.0
+	blue.stamina = maxf(8.0, blue.stamina - delta * 6.0)
+	red.stamina = minf(red.max_stamina, red.stamina + delta * 3.0)
+	if _t >= _next_event:
+		_fire_event()
+		_next_event = _t + (0.22 if _t < 1.5 else 1.1)
+	hud.update_combat(red, blue, _t * 1000.0)
+
+	if _screenshot and not _shot_done and _t >= 1.5:
+		_shot_done = true
+		_take_screenshot()
+
+
+func _fire_event() -> void:
+	var e := FakeEvent.new()
+	var i := _event_i
+	_event_i += 1
+	e.strike = STRIKES[(i * 3) % STRIKES.size()]
+	var red_attacks := i % 2 == 0
+	var defender := blue if red_attacks else red
+	e.type = &"blocked" if i % 3 == 1 else &"hit"
+	e.counter = i % 4 == 2 and e.type == &"hit"
+	e.damage = 1.4 if e.type == &"blocked" else 3.0 + float(i % 5) * 1.7
+	if e.type == &"hit":
+		match e.strike:
+			&"leg_kick":
+				defender.health.leg_l = maxf(0.0, defender.health.leg_l - e.damage)
+			&"body_kick", &"lead_hook":
+				defender.health.body = maxf(0.0, defender.health.body - e.damage)
+			_:
+				defender.health.head = maxf(0.0, defender.health.head - e.damage)
+	hud.show_combat_event(e, &"red" if red_attacks else &"blue")
+
+
+func _take_screenshot() -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var user_path := "user://%s.png" % _shot_name
+	img.save_png(user_path)
+	var dir := ProjectSettings.globalize_path("res://build/screens")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var out := dir.path_join(_shot_name + ".png")
+	DirAccess.copy_absolute(ProjectSettings.globalize_path(user_path), out)
+	print("screenshot: ", out, " (", img.get_width(), "x", img.get_height(), ")")
+	print("perf stats: ", hud.perf_overlay.stats)
+	get_tree().quit()
+
+
+func _build_backdrop() -> void:
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.03, 0.03, 0.045)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.25, 0.25, 0.3)
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.glow_enabled = true
+	env.environment = e
+	add_child(env)
+
+	var cam := Camera3D.new()
+	cam.position = Vector3(0, 3.2, 8.5)
+	cam.fov = 50
+	add_child(cam)
+	cam.look_at(Vector3(0, 0.9, 0))
+
+	var mat := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 4.8
+	cyl.bottom_radius = 4.8
+	cyl.height = 0.2
+	cyl.radial_segments = 8
+	mat.mesh = cyl
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.82, 0.82, 0.8)
+	m.roughness = 0.9
+	mat.material_override = m
+	mat.position.y = -0.1
+	add_child(mat)
+
+	for i in 8:
+		var post := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.08
+		pm.bottom_radius = 0.08
+		pm.height = 1.8
+		post.mesh = pm
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.1, 0.1, 0.12)
+		post.material_override = pmat
+		var a := TAU * (float(i) + 0.5) / 8.0
+		post.position = Vector3(sin(a) * 4.9, 0.9, cos(a) * 4.9)
+		add_child(post)
+
+	for side in 2:
+		var body := MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		cap.radius = 0.32
+		cap.height = 1.8
+		body.mesh = cap
+		var bm := StandardMaterial3D.new()
+		bm.albedo_color = Color(0.85, 0.2, 0.2) if side == 0 else Color(0.2, 0.35, 0.9)
+		body.material_override = bm
+		body.position = Vector3(-0.9 if side == 0 else 0.9, 0.9, 0)
+		add_child(body)
+
+	var spot := SpotLight3D.new()
+	spot.position = Vector3(0, 7, 0)
+	spot.rotation_degrees = Vector3(-90, 0, 0)
+	spot.spot_range = 12
+	spot.spot_angle = 45
+	spot.light_energy = 6
+	spot.shadow_enabled = true
+	add_child(spot)

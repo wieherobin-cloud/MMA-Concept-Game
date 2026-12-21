@@ -1,9 +1,47 @@
 # MMA Concept Game
 
-A browser-based 3D MMA fighting game: Three.js rendering, TypeScript gameplay,
-HTML/CSS menus. It is built in the phases set out in the master specification.
+A 3D MMA fighting game, built in phases. The game is a native desktop application made with
+**Godot 4.8** in [`godot/`](godot/). The original browser version (Three.js, TypeScript) in the
+repository root is kept as a reference; new phases are built in Godot.
 
-## Running
+## Native game (Godot)
+
+Needs Godot 4.8 (standard build, no .NET). Run these from the repository root; `godot` stands
+for the path of the Godot executable (on Windows, use the `_console.exe` to see the output).
+
+```bash
+godot --headless --path godot --import                                    # once after cloning
+godot --path godot                                                        # play
+godot --headless --path godot --script res://tests/test_runner.gd         # unit tests
+godot --headless --path godot -- --smoke                                  # plays the whole game through key events
+godot --path godot -- --benchmark                                         # FPS per preset, writes godot/build/
+```
+
+The controls are the same as in the table below; F1 also shows or hides the help.
+
+It covers Phases 1 and 2 with the same rules and numbers as the browser version:
+- **Simulation:** fixed 60 Hz GDScript logic, independent of rendering, which interpolates between steps.
+- **Fighters:** rigged CC0 character model with a skin shader, hair and open-finger gloves. Strikes, guard, footwork and hit reactions are procedural, and the fist or ankle meets the simulated hit path within 1 cm.
+- **Arena:** cage with a near side that fades out in front of the fighters, two-tier stands, up to 10,000 instanced spectators who react to hard hits, LED boards, volumetric light.
+- **Quality presets:** Low, Medium, High (default) and Ultra. The choice is saved.
+- **Camera:** as in the browser version, but with a 35° field of view so the fighters are larger on screen.
+
+Measured with `--benchmark` while both fighters move and strike: 1920×1080, AMD Radeon RX 7700 XT, vsync off, 6 s per preset. No lower-end GPU has been measured yet.
+
+| Preset | Average FPS | 1% low | p99 frame | Draw calls | Video memory |
+| --- | --- | --- | --- | --- | --- |
+| Low | 694 | 574 | 1.7 ms | 236 | 285 MB |
+| Medium | 343 | 321 | 3.0 ms | 235 | 463 MB |
+| High | 213 | 205 | 4.8 ms | 258 | 600 MB |
+| Ultra | 121 | 120 | 8.3 ms | 256 | 1249 MB |
+
+Conventions and module interfaces are in [`godot/ARCHITECTURE.md`](godot/ARCHITECTURE.md). All
+third-party assets are CC0 and listed in [`godot/assets/CREDITS.md`](godot/assets/CREDITS.md).
+
+Known limits: all fighters share one body shape, only height, colours and hair differ. There is
+no opponent AI and no knockout yet, and no exported `.exe`.
+
+## Browser version (reference)
 
 ```bash
 npm install
@@ -42,11 +80,13 @@ The settings bar has an "Opponent auto-block" checkbox for testing blocks.
 
 ## Phase status
 
+Phases 1 and 2 are done in both versions. The details below describe the browser version.
+
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Project setup, optimised arena, two fighter models, movement, camera, performance monitoring | **Done and tested** |
 | 2 | Striking, hit detection, blocking, health, stamina | **Done and tested** |
-| 3 | Damage, hurt states, knockdowns, knockouts | Next |
+| 3 | Damage, hurt states, knockdowns, knockouts | Next (Godot only) |
 | 4 | AI, three archetypes, difficulty levels | — |
 | 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | — |
 | 6 | Menus, fighter select, settings, results, restart | — |

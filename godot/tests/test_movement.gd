@@ -1,0 +1,118 @@
+extends TestCase
+## Port of tests/FighterMovement.test.ts.
+
+const DT := 1.0 / 60.0
+
+
+func _intent(x: float, z: float, fast: bool = false) -> MoveIntent:
+	return MoveIntent.new().set_to(x, z, fast)
+
+
+func _fwd(m: FighterMovement) -> MoveIntent:
+	return _intent(sin(m.yaw), cos(m.yaw))
+
+
+func _run(m: FighterMovement, steps: int, intent: MoveIntent, tx: float = 0.0, tz: float = 100.0) -> void:
+	for i in steps:
+		m.step(DT, intent, tx, tz)
+
+
+func test_accelerates_at_8_to_2_mps_not_instantly() -> void:
+	var m := FighterMovement.new()
+	m.reset(0, 0, 0)
+	_run(m, 1, _fwd(m))
+	assert_close(m.speed(), 8.0 * DT, 5)
+	_run(m, 30, _fwd(m))
+	assert_close(m.speed(), FighterMovement.FORWARD_SPEED, 5)
+
+
+func test_direction_dependent_top_speeds() -> void:
+	var back := FighterMovement.new()
+	back.reset(0, 0, 0)
+	_run(back, 60, _intent(0, -1))
+	assert_close(back.speed(), 1.7, 5)
+	assert_close(back.local_forward_speed(), -1.7, 5)
+
+	var lat := FighterMovement.new()
+	lat.reset(0, 0, 0)
+	_run(lat, 60, _intent(1, 0))
+	assert_close(lat.speed(), 1.8, 3)
+
+	var fast := FighterMovement.new()
+	fast.reset(0, 0, 0)
+	_run(fast, 60, _intent(0, 1, true))
+	assert_close(fast.speed(), 3.2, 5)
+
+
+func test_decelerates_at_10_when_released() -> void:
+	var m := FighterMovement.new()
+	m.reset(0, 0, 0)
+	_run(m, 60, _fwd(m))
+	_run(m, 1, _intent(0, 0))
+	assert_close(m.speed(), 2.0 - 10.0 * DT, 5)
+	_run(m, 20, _intent(0, 0))
+	assert_eq(m.speed(), 0.0)
+
+
+func test_turns_towards_opponent_at_most_360_per_s() -> void:
+	var m := FighterMovement.new()
+	m.reset(0, 0, 0)  # facing +Z, target behind at -Z
+	m.step(DT, _intent(0, 0), 0, -5)
+	assert_close(absf(m.yaw), FighterMovement.MAX_TURN_RATE * DT, 6)
+	for i in 40:
+		m.step(DT, _intent(0, 0), 0, -5)
+	assert_lt(absf(absf(m.yaw) - PI), 1e-6)
+
+
+func test_applies_speed_modifiers() -> void:
+	var m := FighterMovement.new()
+	m.reset(0, 0, 0)
+	var mods := MoveModifiers.new()
+	mods.speed_mul = 0.8
+	for i in 60:
+		m.step(DT, _fwd(m), 0, 100, mods)
+	assert_close(m.speed(), 1.6, 5)
+
+
+func test_keeps_fighters_inside_octagon_and_apart() -> void:
+	var bounds := OctagonBounds.new(4.6)
+	var a := FighterMovement.new()
+	var b := FighterMovement.new()
+	a.reset(0, 0, 0)
+	b.reset(0.1, 0, 0)
+	FighterMovement.separate_fighters(a, b)
+	assert_close(sqrt((b.x - a.x) ** 2 + (b.z - a.z) ** 2), FighterMovement.BODY_RADIUS * 2.0, 6)
+	var intent := _intent(1, 0.3, true)
+	for i in 600:
+		a.step(DT, intent, b.x, b.z)
+		bounds.constrain(a)
+	assert_ge(bounds.distance_to_fence(a.x, a.z), FighterMovement.BODY_RADIUS - 1e-9)
+
+
+func test_wrap_angle() -> void:
+	assert_near(FighterMovement.wrap_angle(3.0 * PI / 2.0), -PI / 2.0, 1e-12)
+	assert_near(FighterMovement.wrap_angle(-3.0 * PI / 2.0), PI / 2.0, 1e-12)
+	assert_near(FighterMovement.wrap_angle(0.5), 0.5, 1e-12)
+
+
+func test_octagon_circumradius() -> void:
+	assert_near(OctagonBounds.new(4.6).circumradius(), 4.6 / cos(PI / 8.0), 1e-12)
+
+
+# --- Fighter attributes ---------------------------------------------------------
+
+func test_three_archetypes_with_distinct_preferred_ranges() -> void:
+	var A := FighterAttributes.ARCHETYPES
+	assert_eq(A[&"striker"].preferred_range, 1.8)
+	assert_eq(A[&"wrestler"].preferred_range, 1.2)
+	assert_eq(A[&"bjj"].preferred_range, 1.5)
+
+
+func test_attribute_budgets_within_12_percent() -> void:
+	var lo := INF
+	var hi := -INF
+	for id: StringName in FighterAttributes.ARCHETYPES:
+		var t := FighterAttributes.attribute_total(FighterAttributes.ARCHETYPES[id].attributes)
+		lo = minf(lo, t)
+		hi = maxf(hi, t)
+	assert_lt(hi / lo, 1.12)

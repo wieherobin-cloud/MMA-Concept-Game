@@ -1,0 +1,243 @@
+class_name CombatSystem
+extends RefCounted
+## Combat orchestration for a pair of fighters. Call order per fixed step:
+##   combat.pre_step(dt, a, b)   - commands, strike machines, stun timers, guard, stamina,
+##                                 writes a.modifiers / b.modifiers
+##   movement + separation + cage constraint
+##   combat.post_step(dt, a, b)  - hit detection, damage, stun, knockback, events
+##
+## `a` / `b` are combatants (duck-typed): movement: FighterMovement, attributes: Dictionary,
+## health: HealthZones, modifiers: MoveModifiers, commands: CombatCommands,
+## height_scale: float, combat: FighterCombatState.
+##
+## Damage on a clean hit:
+##   base x level factor (0.9 for body-level punches) x fallback (0.6 when a head strike
+##   misses the head but catches the torso) x attribute_modifier(punch_power|kick_power)
+##   x defence_factor(zone) x fatigue_damage_factor(attacker) x counter (1.25 if the
+##   defender was in a strike's startup; that strike is interrupted).
+## Clean body hits drain defender stamina (damage x 0.8). Blocked hits: see DefenseSystem.
+## Only clean hits during startup interrupt the defender's strike; hits during active /
+## recovery let it finish (the defender is in hitstun afterwards).
+## Hitstun: no new strikes (commands are buffered), no guard, movement x 0.35.
+## Blockstun: no new strikes, guard held, movement x 0.5.
+## Knockback: defender velocity += attacker forward x knockback x strength.
+##
+## Allocation-free in steady state: events come from a pool, scratch objects are reused.
+
+const COUNTER_MUL := 1.25
+const BODY_PUNCH_MUL := 0.9
+## Head strike that misses the head but touches the torso.
+const HEAD_FALLBACK_MUL := 0.6
+const HITSTUN_MOVE_MUL := 0.35
+const BLOCKSTUN_MOVE_MUL := 0.5
+## Knockback speed (m/s) at strength 1; blocked hits use BLOCKED_KNOCKBACK_MUL of it.
+const KNOCKBACK := 1.0
+const BLOCKED_KNOCKBACK_MUL := 0.4
+## Damage giving hit strength 1 for the animation.
+const STRENGTH_REF := 20.0
+## Lateral distance (m) of the strike origin giving hit_side +-1.
+const SIDE_REF := 0.5
+
+## Events of the current step (pooled objects, valid until the next pre_step()).
+var events: Array[CombatEvent] = []
+var _pool: Array[CombatEvent] = []
+var _vol := HurtVolumes.new()
+var _hit := HitDetection.new()
+
+
+func _init() -> void:
+	for i in 4:
+		_pool.append(CombatEvent.new())
+
+
+func pre_step(dt: float, a: Variant, b: Variant) -> void:
+	events.clear()
+	_pre_fighter(dt, a)
+	_pre_fighter(dt, b)
+
+
+func post_step(_dt: float, a: Variant, b: Variant) -> void:
+	_resolve(0, a, b)
+	_resolve(1, b, a)
+
+
+func reset(a: Variant, b: Variant) -> void:
+	events.clear()
+	_reset_fighter(a)
+	_reset_fighter(b)
+
+
+# ------------------------------------------------------------------------------
+func _reset_fighter(c: Variant) -> void:
+	var s: FighterCombatState = c.combat
+	s.reset()
+	var h: HealthZones = c.health
+	h.reset()
+	var m: MoveModifiers = c.modifiers
+	m.reset()
+	var cmd: CombatCommands = c.commands
+	cmd.strike = &""
+
+
+func _pre_fighter(dt: float, c: Variant) -> void:
+	var s: FighterCombatState = c.combat
+	var cmd: CombatCommands = c.commands
+	var mv: FighterMovement = c.movement
+	StrikeSystem.step_strike_machine(s, dt, cmd)
+
+	var striking := s.strike != &""
+	s.prev_guard = s.guard
+	var guard_held := (cmd.block and not striking and s.hitstun <= 0.0) or s.blockstun > 0.0
+	s.guard = DefenseSystem.step_guard(s.guard, guard_held, dt)
+
+	# Regen delay counts from the END of a strike.
+	if striking:
+		s.regen_delay = StaminaSystem.REGEN_DELAY
+	StaminaSystem.step_stamina(s, dt, s.attributes.recovery, s.guard, striking,
+			mv.speed() > StaminaSystem.FAST_MOVE_SPEED)
+
+	# Movement modifiers.
+	var spd := 1.0
+	var rotate := true
+	if striking:
+		spd = s.def.move_speed_mul
+		if s.elapsed >= float(s.def.startup) * s.time_scale:
+			rotate = false
+	if s.hitstun > 0.0:
+		spd = minf(spd, HITSTUN_MOVE_MUL)
+	elif s.blockstun > 0.0:
+		spd = minf(spd, BLOCKSTUN_MOVE_MUL)
+	spd *= 1.0 - (1.0 - DefenseSystem.GUARD_MOVE_MUL) * s.guard
+	spd *= StaminaSystem.fatigue_move_factor(s.stamina)
+	var m: MoveModifiers = c.modifiers
+	m.speed_mul = spd
+	m.accel_mul = 1.0
+	m.can_rotate = rotate
+
+
+func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
+	var s: FighterCombatState = att.combat
+	if s.strike == &"" or s.has_hit:
+		return
+	var def := s.def
+	var ts := s.time_scale
+	var startup: float = def.startup
+	var active: float = def.active
+	var t0 := startup * ts
+	var t1 := (startup + active) * ts
+	# Did this step's time interval [prev_elapsed, elapsed] overlap the active window?
+	if s.elapsed < t0 or s.prev_elapsed > t1:
+		return
+	var pa := (maxf(s.prev_elapsed, t0) - t0) / (t1 - t0)
+	var pb := (minf(s.elapsed, t1) - t0) / (t1 - t0)
+	var body := s.level == &"body"
+	var am: FighterMovement = att.movement
+	var att_height: float = att.height_scale
+	var p0 := StrikeSystem.strike_sphere_position(def, body, pa, am, att_height)
+	var p1 := StrikeSystem.strike_sphere_position(def, body, pb, am, att_height)
+
+	var def_zone: StringName = def.zone
+	var target: StringName
+	if def_zone == &"legs":
+		target = &"legs"
+	elif body or def_zone == &"body":
+		target = &"body"
+	else:
+		target = &"head"
+	var dm: FighterMovement = dfd.movement
+	_vol.update(dm.x, dm.z, dm.yaw, dfd.height_scale)
+	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius)
+	var impact := _hit.impact
+	if target == &"head" and part != HitDetection.PART_HEAD:
+		# Torso touched by a head strike: remember it, but give the head the rest of the
+		# active phase (straight punches rise towards the head and graze the chest first).
+		if part == HitDetection.PART_TORSO and not s.fallback_pending:
+			s.fallback_pending = true
+			s.fallback_pos = impact
+		if not s.fallback_pending or s.elapsed < t1:
+			return
+		part = HitDetection.PART_TORSO
+		impact = s.fallback_pos
+	if part == HitDetection.PART_NONE:
+		return
+	s.has_hit = true
+
+	var ds: FighterCombatState = dfd.combat
+	var zone: StringName
+	if part == HitDetection.PART_HEAD:
+		zone = &"head"
+	elif part == HitDetection.PART_TORSO:
+		zone = &"body"
+	else:
+		zone = &"legs"
+	var defender_striking := ds.strike != &""
+	var blocked := DefenseSystem.is_blocked(ds.guard, defender_striking, zone, dm.x, dm.z, dm.yaw, am.x, am.z)
+	var counter := not blocked and defender_striking and ds.phase == &"startup"
+
+	var is_punch: bool = def.kind == &"punch"
+	var level_mul := BODY_PUNCH_MUL if is_punch and body else 1.0
+	var fallback_mul := HEAD_FALLBACK_MUL if target == &"head" and part == HitDetection.PART_TORSO else 1.0
+	var att_attrs: Dictionary = att.attributes
+	var power: float = att_attrs.punch_power if is_punch else att_attrs.kick_power
+	var base_damage: float = def.damage
+	var damage := base_damage * level_mul * fallback_mul * FighterAttributes.attribute_modifier(power) \
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina)
+	var full_damage := damage
+	var stamina_damage := 0.0
+	if blocked:
+		damage *= DefenseSystem.CHIP_MUL
+		stamina_damage = base_damage * DefenseSystem.BLOCK_STAMINA_MUL
+		ds.blockstun = maxf(ds.blockstun, def.blockstun)
+		ds.regen_delay = StaminaSystem.REGEN_DELAY
+	else:
+		if counter:
+			damage *= COUNTER_MUL
+			StrikeSystem.interrupt_strike(ds)
+		if zone == &"body":
+			stamina_damage = damage * StaminaSystem.BODY_HIT_DRAIN
+		ds.hitstun = maxf(ds.hitstun, def.hitstun)
+
+	# Health / stamina.
+	var h: HealthZones = dfd.health
+	if zone == &"head":
+		h.head = maxf(0.0, h.head - damage)
+	elif zone == &"body":
+		h.body = maxf(0.0, h.body - damage)
+	elif part == HitDetection.PART_LEG_L:
+		h.leg_l = maxf(0.0, h.leg_l - damage)
+	else:
+		h.leg_r = maxf(0.0, h.leg_r - damage)
+	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
+
+	# Animation info: side from the strike origin in the defender's frame (+ = defender's left).
+	var from: Vector3 = def.from
+	var origin := HitDetection.local_to_world(am.x, am.z, am.yaw, from.x, 0.0, from.z, 1.0)
+	var lateral := (origin.x - dm.x) * cos(dm.yaw) - (origin.z - dm.z) * sin(dm.yaw)
+	var side := lateral / SIDE_REF
+	var strength := minf(1.0, (full_damage * 0.5 if blocked else damage) / STRENGTH_REF)
+	ds.last_hit_zone = zone
+	ds.last_hit_age = 0.0
+	ds.prev_last_hit_age = 0.0
+	ds.last_hit_strength = strength
+	ds.last_hit_side = clampf(side, -1.0, 1.0)
+	ds.last_hit_blocked = blocked
+
+	# Knockback along the attacker's facing.
+	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength)
+	dm.vx += sin(am.yaw) * kb
+	dm.vz += cos(am.yaw) * kb
+
+	# Event.
+	var idx := events.size()
+	if idx >= _pool.size():
+		_pool.append(CombatEvent.new())
+	var e := _pool[idx]
+	e.type = &"blocked" if blocked else &"hit"
+	e.attacker = attacker_index
+	e.strike = def.id
+	e.zone = zone
+	e.damage = damage
+	e.stamina_damage = stamina_damage
+	e.counter = counter
+	e.position = impact
+	events.append(e)
