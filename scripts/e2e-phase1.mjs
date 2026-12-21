@@ -2,7 +2,7 @@
 // player with real keyboard input, verifies movement/collision/camera, samples performance
 // and heap usage, and writes screenshots.
 //
-// Usage: npm run build && node scripts/e2e-phase1.mjs [outDir]
+// Usage: npm run build && node scripts/e2e-phase1.mjs [outDir] [--gpu]
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,8 @@ import path from 'node:path';
 // Use the project's playwright if installed, otherwise the globally pre-installed one.
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const outDir = path.resolve(process.argv[2] ?? 'test-results');
+const cliArgs = process.argv.slice(2);
+const outDir = path.resolve(cliArgs.find((a) => !a.startsWith('--')) ?? 'test-results');
 mkdirSync(outDir, { recursive: true });
 const PORT = 4173;
 
@@ -32,7 +33,31 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
 };
 
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--enable-precise-memory-info'] });
+// --gpu (or MMA_E2E_GPU=1) measures on the real GPU: a system browser (MMA_E2E_CHANNEL, default msedge),
+// hardware ANGLE and, unless MMA_E2E_HEADLESS=1, a visible window. vsync stays on, so FPS is
+// capped at the display refresh rate (see MMA_E2E_UNCAPPED below). Otherwise the default is headless software WebGL.
+const useGpu = process.env.MMA_E2E_GPU === '1' || cliArgs.includes('--gpu');
+const browser = await chromium.launch(
+  useGpu
+    ? {
+        channel: process.env.MMA_E2E_CHANNEL ?? 'msedge',
+        headless: process.env.MMA_E2E_HEADLESS === '1',
+        args: [
+          '--ignore-gpu-blocklist',
+          '--enable-gpu-rasterization',
+          '--enable-precise-memory-info',
+          ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
+          // MMA_E2E_UNCAPPED=1 turns vsync off to show headroom above the refresh rate.
+          ...(process.env.MMA_E2E_UNCAPPED === '1' ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
+        ],
+      }
+    : {
+        // Software WebGL. MMA_E2E_CHANNEL (e.g. msedge) uses an installed browser instead of
+        // Playwright's downloaded headless shell.
+        ...(process.env.MMA_E2E_CHANNEL ? { channel: process.env.MMA_E2E_CHANNEL } : {}),
+        args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'],
+      },
+);
 try {
   // Mechanics are checked at a small viewport on LOW so the software (CPU) WebGL renderer
   // in headless Chromium can keep up; performance is measured at 1920×1080 afterwards.
@@ -155,6 +180,22 @@ try {
   const perf = {};
   for (const q of ['low', 'medium', 'high']) {
     await page.evaluate((q) => window.__mma.setQuality(q), q);
+    await page.waitForTimeout(500); // let shader compiles / shadow-map reallocation settle
+    // Count frames for exactly this preset's movement window (the panel's avgFps is a
+    // 600-frame rolling window, which at high refresh rates spans the previous preset).
+    await page.evaluate(() => {
+      const m = (window.__mmaMeasure = { frames: 0, start: performance.now(), last: performance.now(), worst: 0, over20: 0, run: true });
+      const tick = (t) => {
+        if (!m.run) return;
+        const dt = t - m.last;
+        m.last = t;
+        m.frames++;
+        if (dt > m.worst) m.worst = dt;
+        if (dt > 20) m.over20++;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame((t) => { m.start = m.last = t; requestAnimationFrame(tick); });
+    });
     await page.keyboard.down('KeyA');
     await page.waitForTimeout(1500);
     await page.keyboard.up('KeyA');
@@ -162,16 +203,22 @@ try {
     await page.waitForTimeout(1500);
     await page.keyboard.up('KeyD');
     await page.waitForTimeout(400);
-    perf[q] = await page.evaluate(() => ({ ...window.__mma.perf.stats }));
+    perf[q] = await page.evaluate(() => {
+      const m = window.__mmaMeasure;
+      m.run = false;
+      const secs = (m.last - m.start) / 1000;
+      return { ...window.__mma.perf.stats, windowFps: m.frames / secs, windowWorstMs: m.worst, windowFramesOver20ms: m.over20, windowSecs: secs };
+    });
     await page.screenshot({ path: path.join(outDir, `phase1-${q}.png`) });
     const p = perf[q];
-    console.log(`  [${q}] fps ${p.avgFps.toFixed(1)}  frame ${p.frameMs.toFixed(1)} ms  cpu ${p.cpuMs.toFixed(2)} ms  anim+cam ${p.logicMs.toFixed(3)} ms  draws ${p.drawCalls}  tris ${p.triangles}  geos ${p.geometries}  tex ${p.textures}`);
+    console.log(`  [${q}] window fps ${p.windowFps.toFixed(1)} over ${p.windowSecs.toFixed(1)} s (worst ${p.windowWorstMs.toFixed(1)} ms, ${p.windowFramesOver20ms} frames > 20 ms)  panel avg ${p.avgFps.toFixed(1)}  p99 ${p.p99FrameMs.toFixed(1)} ms  frame ${p.frameMs.toFixed(1)} ms  cpu ${p.cpuMs.toFixed(2)} ms  anim+cam ${p.logicMs.toFixed(3)} ms  draws ${p.drawCalls}  tris ${p.triangles}  geos ${p.geometries}  tex ${p.textures}`);
     check(`[${q}] triangles ≤ 200k`, p.triangles <= 200000, String(p.triangles));
     check(`[${q}] draw calls < 120`, p.drawCalls < 120, String(p.drawCalls));
   }
 
   // Heap stability: 20 s of continuous movement on medium.
   await page.evaluate(() => window.__mma.setQuality('medium'));
+  await page.waitForTimeout(300); // let a frame re-upload geometry the quality switch disposed
   const heap = [];
   const geo0 = await page.evaluate(() => window.__mma.renderer.info.memory.geometries);
   for (let i = 0; i < 10; i++) {

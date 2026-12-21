@@ -11,8 +11,13 @@ npm run dev          # dev server at http://localhost:5173
 npm run build        # type-check and production build into dist/
 npm run preview      # serve the build at http://localhost:4173
 npm test             # unit tests (vitest)
-npm run build && npm run test:e2e   # headless-browser Phase 1 test, writes test-results/
+npm run build && npm run test:e2e       # headless software-WebGL Phase 1 test, writes test-results/
+npm run build && npm run test:e2e:gpu   # same test on the real GPU in a visible Edge window, writes test-results/gpu/
 ```
+
+The e2e script uses Playwright, which is a dev dependency.
+- The default `test:e2e` needs Playwright's headless shell (`npx playwright install chromium-headless-shell`). To use an installed browser instead, set `MMA_E2E_CHANNEL=msedge`.
+- `test:e2e:gpu` uses Edge by default, with D3D11 ANGLE and vsync on. `MMA_E2E_CHANNEL` changes the browser, and `MMA_E2E_UNCAPPED=1` turns vsync off.
 
 Add `?debug` to the URL to expose `window.__mma` (the `Game` instance) in a production build.
 
@@ -82,7 +87,19 @@ Other measurements:
 - JS heap: stable at about 7 MB over 20 s of continuous movement.
 - GPU geometry count: unchanged after repeated quality switches, so there is no leak.
 
-**Frame-rate caveat:** the automated test runs in headless Chromium, which renders WebGL in software (SwiftShader on the CPU), with no GPU. The FPS figures from that environment, 3–7 FPS at 1080p, do not show real hardware performance. The 60 FPS at 1080p target still has to be confirmed on a real mid-range GPU with the in-game panel (F3).
+**Frame rate on a real GPU** (`npm run test:e2e:gpu`): 1920×1080, AMD Radeon RX 7700 XT, D3D11, 144 Hz display, vsync on. FPS is counted over each preset's 3.4 s movement window.
+
+| Preset | FPS | Worst frame | Frames > 20 ms | CPU ms per frame |
+| --- | --- | --- | --- | --- |
+| Low | 144.0 | 7.1 ms | 0 | 0.31 |
+| Medium | 144.0 | 7.1 ms | 0 | 0.40 |
+| High | 144.0 | 7.1 ms | 0 | 0.40 |
+
+- Every preset runs at the display refresh rate.
+- With vsync off, a frame takes about 0.3 ms, so this class of GPU has a very large margin over the 60 FPS target.
+- No lower-end GPU has been measured yet.
+
+The default `test:e2e` renders WebGL in software (SwiftShader on the CPU). Its 4–7 FPS at 1080p does not show real hardware performance.
 
 ## Architecture
 

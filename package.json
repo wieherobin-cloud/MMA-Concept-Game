@@ -8,7 +8,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc",
     "test": "vitest run",
-    "test:e2e": "node scripts/e2e-phase1.mjs"
+    "test:e2e": "node scripts/e2e-phase1.mjs",
+    "test:e2e:gpu": "node scripts/e2e-phase1.mjs test-results/gpu --gpu"
   },
   "repository": {
     "type": "git",
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "playwright": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
