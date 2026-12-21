@@ -17,7 +17,7 @@ html, body {
   display: flex; justify-content: space-between; gap: 24px;
 }
 .plate {
-  min-width: 280px; padding: 8px 14px;
+  width: 340px; padding: 8px 14px 10px;
   background: linear-gradient(180deg, rgba(20,20,26,.88), rgba(10,10,14,.88));
   border-radius: 4px; border-bottom: 3px solid;
 }
@@ -27,12 +27,14 @@ html, body {
 .plate-arch { font-size: 12px; opacity: .7; text-transform: uppercase; letter-spacing: .12em; margin-top: 2px; }
 
 .help {
-  position: absolute; left: 16px; bottom: 16px; font-size: 12px; line-height: 1.8;
-  background: rgba(10,10,14,.75); padding: 8px 12px; border-radius: 4px; opacity: .85;
+  position: absolute; left: 16px; bottom: 16px; font-size: 11px; line-height: 1.75;
+  display: grid; grid-template-columns: auto auto; column-gap: 18px;
+  background: rgba(10,10,14,.75); padding: 6px 12px; border-radius: 4px; opacity: .85;
+  white-space: nowrap;
 }
-.help-title { font-weight: 700; text-transform: uppercase; letter-spacing: .1em; font-size: 11px; opacity: .7; }
+.help-title { font-weight: 700; text-transform: uppercase; letter-spacing: .1em; font-size: 10px; opacity: .7; }
 kbd {
-  display: inline-block; min-width: 18px; padding: 0 4px; margin-right: 2px; text-align: center;
+  display: inline-block; min-width: 16px; line-height: 14px; padding: 0 4px; margin-right: 2px; text-align: center;
   border: 1px solid #555; border-radius: 3px; background: #1b1b22; font-family: inherit; font-size: 11px;
 }
 
@@ -46,7 +48,7 @@ kbd {
 .settings button:hover { background: #2a2a34; cursor: pointer; }
 
 .perf-panel {
-  position: absolute; top: 90px; right: 16px; width: 190px;
+  position: absolute; top: 250px; right: 16px; width: 190px;
   font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
   background: rgba(0,0,0,.72); padding: 8px 10px; border-radius: 4px; border: 1px solid #333;
 }
@@ -56,3 +58,76 @@ kbd {
 .perf-value.warn { color: #f0c040; }
 .perf-value.bad { color: #ff5050; }
 .perf-hint { opacity: .4; margin-top: 4px; justify-content: center !important; }
+
+/* ---- Combat bars (inside .plate) ---- */
+.cbars { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.cbar-row { display: flex; align-items: center; gap: 6px; height: 12px; }
+.cbar-label {
+  flex: none; width: 34px; font-size: 9px; font-weight: 700; letter-spacing: .08em; opacity: .7;
+}
+.cbar-track {
+  position: relative; flex: 1; height: 8px; overflow: hidden; border-radius: 1px;
+  background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+}
+.cbar-fill, .cbar-trail {
+  position: absolute; inset: 0; transform-origin: left center; will-change: transform;
+}
+.cbar-trail { background: #fff6ea; opacity: .9; }
+.cbar-fill {
+  background-color: #dff3d4;
+  background-image: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,0) 60%);
+  transition: background-color .25s;
+}
+.cbar-fill.hp-ok { background-color: #7fd65e; }
+.cbar-fill.hp-mid { background-color: #ecd348; }
+.cbar-fill.hp-low { background-color: #f28a2c; }
+.cbar-fill.hp-crit { background-color: #e8352c; }
+.cbar-legs { display: flex; gap: 10px; }
+.cbar-legs > .cbar-row { flex: 1; min-width: 0; }
+
+.cbar-stamina { margin-top: 2px; }
+.cbar-stamina .cbar-track { height: 5px; }
+.cbar-stamina .cbar-fill { background-color: #f3c437; transition: none; }
+.cbar-stamina.low .cbar-fill {
+  background-color: #b08a26; animation: stamina-pulse .7s ease-in-out infinite alternate;
+}
+@keyframes stamina-pulse { from { opacity: 1; } to { opacity: .35; } }
+
+.guard {
+  flex: none; font-size: 9px; font-weight: 700; letter-spacing: .1em; line-height: 12px;
+  padding: 0 5px; border: 1px solid #444; border-radius: 2px; opacity: .35;
+}
+.guard.on {
+  opacity: 1; color: #fff; background: #2f8ee0; border-color: #6fb8ff;
+  box-shadow: 0 0 6px rgba(80,170,255,.6);
+}
+
+/* Blue plate is mirrored: bars drain towards the centre of the screen. */
+.plate-blue .cbar-row, .plate-blue .cbar-legs { flex-direction: row-reverse; }
+.plate-blue .cbar-label { text-align: right; }
+.plate-blue .cbar-fill, .plate-blue .cbar-trail { transform-origin: right center; }
+
+/* ---- Hit / block popups (pooled, under the defender's plate) ---- */
+.cpopups { position: absolute; top: 152px; left: 24px; right: 24px; height: 0; }
+.cpopup {
+  position: absolute; top: 0; opacity: 0; display: flex; gap: 8px; align-items: baseline;
+  padding: 3px 10px; white-space: nowrap; font-size: 13px; font-weight: 700;
+  background: rgba(10,10,14,.85); border-radius: 3px;
+}
+.cpopup.side-red { left: 0; border-left: 3px solid #d0202c; }
+.cpopup.side-blue { right: 0; border-right: 3px solid #2a5fe0; }
+.cpopup.row-1 { top: 30px; }
+.cpopup.row-2 { top: 60px; }
+.cpopup.show { animation: cpopup .8s ease-out forwards; }
+@keyframes cpopup {
+  0% { opacity: 0; transform: translateY(-6px) scale(1.12); }
+  12% { opacity: 1; transform: none; }
+  70% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(4px); }
+}
+.cpopup-tag { font-size: 10px; letter-spacing: .12em; padding: 0 4px; border-radius: 2px; background: #333; }
+.cpopup-tag:empty, .cpopup-dmg:empty { display: none; }
+.cpopup.counter .cpopup-tag { background: #f2b51c; color: #111; }
+.cpopup.blocked .cpopup-tag { background: #2f6fb8; color: #fff; }
+.cpopup-dmg { color: #ff6b5b; }
+.cpopup.blocked .cpopup-dmg { color: #aab; }

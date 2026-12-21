@@ -11,8 +11,8 @@ npm run dev          # dev server at http://localhost:5173
 npm run build        # type-check and production build into dist/
 npm run preview      # serve the build at http://localhost:4173
 npm test             # unit tests (vitest)
-npm run build && npm run test:e2e       # headless software-WebGL Phase 1 test, writes test-results/
-npm run build && npm run test:e2e:gpu   # same test on the real GPU in a visible Edge window, writes test-results/gpu/
+npm run build && npm run test:e2e       # headless software-WebGL Phase 1 + 2 tests, write test-results/
+npm run build && npm run test:e2e:gpu   # same tests on the real GPU in a visible Edge window, write test-results/gpu*/
 ```
 
 The e2e script uses Playwright, which is a dev dependency.
@@ -21,23 +21,32 @@ The e2e script uses Playwright, which is a dev dependency.
 
 Add `?debug` to the URL to expose `window.__mma` (the `Game` instance) in a production build.
 
-### Controls (Phase 1)
+### Controls
 
 | Key | Action |
 | --- | --- |
 | W A S D | Move, relative to the screen |
 | Shift | Fast movement |
+| J / K | Jab / cross |
+| U / I | Lead hook / rear hook |
+| O | Uppercut |
+| N / M / L | Leg kick / body kick / head kick (rear leg) |
+| Hold Q | Punches go to the body (jab, cross, hooks) |
+| Hold Space | Block |
 | Arrow keys | Move the opponent (debug only, until the AI arrives in Phase 4) |
-| R | Reset positions |
+| Numpad 1 2 4 5 6 / 7 8 9 / 0 / . | Opponent punches / kicks / block / body level (debug) |
+| R | Reset the fight (positions, health, stamina) |
 | F3 or ` | Show or hide the performance panel |
+
+The settings bar has an "Opponent auto-block" checkbox for testing blocks.
 
 ## Phase status
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Project setup, optimised arena, two fighter models, movement, camera, performance monitoring | **Done and tested** |
-| 2 | Striking, hit detection, blocking, health, stamina | Next |
-| 3 | Damage, hurt states, knockdowns, knockouts | — |
+| 2 | Striking, hit detection, blocking, health, stamina | **Done and tested** |
+| 3 | Damage, hurt states, knockdowns, knockouts | Next |
 | 4 | AI, three archetypes, difficulty levels | — |
 | 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | — |
 | 6 | Menus, fighter select, settings, results, restart | — |
@@ -101,6 +110,48 @@ Other measurements:
 
 The default `test:e2e` renders WebGL in software (SwiftShader on the CPU). Its 4–7 FPS at 1080p does not show real hardware performance.
 
+### What Phase 2 contains
+
+- **Strikes** (`src/combat/StrikeData.ts`): jab, cross, lead hook, rear hook, uppercut, leg kick, body kick and head kick.
+  - Each strike has startup, active and recovery phases, a hit path, damage, stamina cost, hitstun and blockstun, and a movement penalty.
+  - Jab, cross and both hooks can go to the body (hold Q).
+- **Strike state machine** (`src/combat/StrikeSystem.ts`, `FighterCombatState.ts`):
+  - A one-slot input buffer of 0.3 s, so a combo key pressed during recovery starts the next strike in the strike's cancel window.
+  - Timings scale with the punch or kick speed attribute and with fatigue.
+  - Facing is frozen from the active phase on.
+- **Hit detection** (`src/combat/HitDetection.ts`):
+  - Swept sphere tests of the strike path against the defender's hurt volumes: a head sphere, a torso capsule and two leg capsules.
+  - Built from simulation state only, so the result is deterministic and independent of the frame rate.
+  - Each strike hits at most once.
+  - A head strike that only touches the torso counts as a body hit at 60% damage.
+- **Damage**: base damage × the power attribute × the defender's zone defence × attacker fatigue.
+  - Counter hits (landed during the opponent's startup) do ×1.25 and interrupt that strike.
+  - Health is tracked per zone: head, body, left leg, right leg. It stops at 0; knockdowns and knockouts are Phase 3.
+- **Blocking** (`src/combat/DefenseSystem.ts`):
+  - Hold to raise the guard; it ramps up in about 0.08 s.
+  - It blocks head and body strikes from the front (±75°), and only while not striking.
+  - A blocked strike does 15% chip damage and costs the defender stamina.
+  - Leg kicks go through the guard.
+- **Stamina** (`src/combat/StaminaSystem.ts`):
+  - Strikes cost stamina, scaled by the stamina attribute.
+  - Body hits and blocked hits drain the defender's stamina.
+  - Regeneration starts 0.6 s after the last action, scales with the recovery attribute, and is slower with the guard up.
+  - Below 25 stamina, strikes get up to 25% slower and 25% weaker, and movement up to 20% slower.
+- **Animation** (`src/animation/StrikePoses.ts`, `PoseSolver.ts`):
+  - Key poses for every strike are solved once per rig with a small IK solver, then played back on a time curve that is in step with the simulation.
+  - At full extension the fist or foot is within 5 cm of the simulation's hit path (unit-tested for all strikes and archetypes).
+  - Also included: a high-guard block layer and hit reactions by zone and side.
+- **HUD** (`src/ui/CombatHud.ts`):
+  - Health bars per zone, each with a trailing damage segment, plus a stamina bar and a guard indicator.
+  - A pooled popup shows each hit or block.
+  - The DOM is written only when a value changes.
+
+Measured with `npm run test:e2e:gpu` at 1920×1080 on the RX 7700 XT while both fighters strike continuously:
+- 143–144 FPS on Low, Medium and High.
+- 16 draw calls.
+- Animation and camera take 0.03–0.05 ms per frame.
+- The JS heap is stable and the HUD DOM does not grow.
+
 ## Architecture
 
 ```
@@ -114,17 +165,30 @@ src/
   fighter/FighterAttributes.ts  archetype data and attribute modifiers
   fighter/FighterMovement.ts movement, facing, fighter separation, octagon bounds
   fighter/FighterModel.ts    procedural skinned rig (one draw call per fighter)
-  animation/AnimationController.ts  layered procedural animation
+  animation/AnimationController.ts  layered procedural animation (stance, locomotion, strikes, guard, hit reactions)
+  animation/StrikePoses.ts   strike / guard key poses, solved once per rig
+  animation/PoseSolver.ts    forward kinematics and IK on the pose channel buffer
+  combat/CombatTypes.ts      shared combat contract (commands, animation state, events)
+  combat/StrikeData.ts       strike table and key bindings
+  combat/CombatSystem.ts     per-step combat: preStep (before movement) and postStep (hits)
+  combat/FighterCombatState.ts  per-fighter strike, guard, stun and stamina state
+  combat/StrikeSystem.ts     strike state machine, buffering, timing
+  combat/HitDetection.ts     hurt volumes and swept sphere/capsule tests
+  combat/DefenseSystem.ts    guard and block rules
+  combat/StaminaSystem.ts    stamina cost, regeneration, fatigue
   world/Arena.ts             cage, mat, stands, instanced crowd
   world/CameraController.ts  broadcast camera
   ui/PerformanceMonitor.ts   performance overlay
   ui/UIManager.ts            HUD and settings overlay
+  ui/CombatHud.ts            health / stamina bars and hit popups
 ```
 
-The remaining modules from the specification (CombatSystem, StrikeSystem, HitDetection, DamageSystem, StaminaSystem, DefenseSystem, GrapplingSystem, KnockdownSystem, AIController, FightManager, AudioManager) arrive with the phases that need them.
+The remaining modules from the specification (DamageSystem, GrapplingSystem, KnockdownSystem, AIController, FightManager, AudioManager) arrive with the phases that need them.
 
 ### Decisions and limitations
 
 - **No GLB character assets exist in the repository.** As a stand-in, the fighters are procedural primitive rigs skinned to a named skeleton. A GLB with the same bone names, or a retargeting map, can replace them later; gameplay code would not change.
-- **Rapier is not used yet.** Fighter-to-fighter and cage collision are analytic: circles and octagon half-planes. That is cheaper and fully deterministic, and nothing in Phase 1 needs a physics engine. Hit detection in Phase 2 will use simple capsule and sphere tests as the specification asks. Rapier will be added only if a later feature needs it.
+- **Rapier is not used yet.** Fighter-to-fighter and cage collision are analytic: circles and octagon half-planes. That is cheaper and fully deterministic, and nothing in Phase 1 needs a physics engine. Hit detection (Phase 2) uses simple capsule and sphere tests as the specification asks. Rapier will be added only if a later feature needs it.
+- **The master specification was not available for Phase 2.** It is not in the repository. Phase 2 follows the scope in the table above, the archetype data and the Phase 1 decisions. The following are initial tuning choices, to be checked against the specification and in balance testing: the strike list, the key bindings, all timing and damage numbers, the block rules (±75°, 15% chip, leg kicks not blockable) and the stamina model.
+- **Strike reach:** hits land up to about 1.3 m centre to centre (kicks up to about 1.4 m). At the striker's preferred range of 1.8 m every strike misses until the fighter steps in.
 - **The attribute totals from the specification differ:** striker 1059, wrestler 1176, BJJ 1150. That is within 11%, which counts as "broadly comparable", but it should be revisited during balance testing in Phase 7.

@@ -8,8 +8,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc",
     "test": "vitest run",
-    "test:e2e": "node scripts/e2e-phase1.mjs",
-    "test:e2e:gpu": "node scripts/e2e-phase1.mjs test-results/gpu --gpu"
+    "test:e2e": "node scripts/e2e-phase1.mjs && node scripts/e2e-phase2.mjs",
+    "test:e2e:gpu": "node scripts/e2e-phase1.mjs test-results/gpu --gpu && node scripts/e2e-phase2.mjs test-results/gpu-phase2 --gpu"
   },
   "repository": {
     "type": "git",

@@ -5,6 +5,14 @@
 const GAME_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'Space',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  // Phase 2 combat: player strikes, body level (Q), block (Space, above).
+  'KeyJ', 'KeyK', 'KeyU', 'KeyI', 'KeyO', 'KeyN', 'KeyM', 'KeyL', 'KeyQ',
+  // Debug opponent on the numpad.
+  'Numpad0', 'Numpad1', 'Numpad2', 'Numpad4', 'Numpad5', 'Numpad6',
+  'Numpad7', 'Numpad8', 'Numpad9', 'NumpadDecimal',
+  // Perf panel (F3 opens the browser's find bar by default). KeyR is left out on
+  // purpose: plain R has no default action and preventing it would block Ctrl+R.
+  'F3',
 ]);
 
 export class InputManager {

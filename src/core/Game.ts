@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import { CombatSystem } from '../combat/CombatSystem';
+import type { StrikeId } from '../combat/CombatTypes';
+import {
+  DEBUG_BLOCK_KEY,
+  DEBUG_BODY_LEVEL_KEY,
+  DEBUG_STRIKE_KEYS,
+  PLAYER_BLOCK_KEY,
+  PLAYER_BODY_LEVEL_KEY,
+  PLAYER_STRIKE_KEYS,
+} from '../combat/StrikeData';
 import { Fighter } from '../fighter/Fighter';
 import { ARCHETYPES, type ArchetypeId } from '../fighter/FighterAttributes';
 import { separateFighters } from '../fighter/FighterMovement';
@@ -14,7 +24,8 @@ const START_SEPARATION = 3.0;
 
 /**
  * Composition root: owns renderer, scene, systems and the fixed-step loop.
- * Phase 1 scope: arena, two fighters, movement, camera, performance monitoring.
+ * Phase 1: arena, two fighters, movement, camera, performance monitoring.
+ * Phase 2: striking, hit detection, blocking, health and stamina (CombatSystem).
  */
 export class Game {
   renderer!: THREE.WebGLRenderer;
@@ -30,6 +41,11 @@ export class Game {
   blue!: Fighter;
   quality: QualityPreset;
   p2Manual = true;
+  /** Debug: the opponent holds its guard up permanently. */
+  autoBlock = false;
+  readonly combat = new CombatSystem();
+  /** Running totals of combat events (for tests and debugging). */
+  readonly combatStats = { hits: 0, blocked: 0 };
   /** Elapsed simulation time (s). */
   simTime = 0;
 
@@ -79,13 +95,23 @@ export class Game {
       onQualityChange: (q) => this.setQuality(q),
       onTogglePerf: () => this.perf.toggle(),
       onToggleP2Control: (on) => (this.p2Manual = on),
-      onResetPositions: () => this.resetPositions(),
+      onResetPositions: () => this.resetFight(),
+      onToggleAutoBlock: (on) => (this.autoBlock = on),
     });
     this.ui.setQuality(this.quality.level);
 
     this.input.onPress('F3', () => this.perf.toggle());
     this.input.onPress('Backquote', () => this.perf.toggle());
-    this.input.onPress('KeyR', () => this.resetPositions());
+    this.input.onPress('KeyR', () => this.resetFight());
+    // Strike keys are edges: queue the strike for the next fixed step.
+    for (const [code, id] of Object.entries(PLAYER_STRIKE_KEYS)) {
+      this.input.onPress(code, () => this.queueStrike(this.red, id));
+    }
+    for (const [code, id] of Object.entries(DEBUG_STRIKE_KEYS)) {
+      this.input.onPress(code, () => {
+        if (this.p2Manual) this.queueStrike(this.blue, id);
+      });
+    }
 
     this.setFighters('striker', 'wrestler');
     this.applyQuality();
@@ -106,7 +132,19 @@ export class Game {
     this.blue = new Fighter(ARCHETYPES[blueId], 'blue', this.fighterMaterial);
     this.scene.add(this.red.object, this.blue.object);
     this.ui.setFighters(this.red, this.blue);
+    this.resetFight();
+  }
+
+  /** Reset positions, health, stamina and any strike in progress. */
+  resetFight(): void {
+    this.red.resetCombat();
+    this.blue.resetCombat();
+    this.combat.reset(this.red, this.blue);
     this.resetPositions();
+  }
+
+  private queueStrike(f: Fighter, id: StrikeId): void {
+    f.commands.strike = id;
   }
 
   resetPositions(): void {
@@ -189,6 +227,14 @@ export class Game {
       this.writeIntent(this.blue, 0, 0, false);
     }
 
+    this.red.commands.block = input.isDown(PLAYER_BLOCK_KEY);
+    this.red.commands.bodyLevel = input.isDown(PLAYER_BODY_LEVEL_KEY);
+    this.blue.commands.block = this.autoBlock || (this.p2Manual && input.isDown(DEBUG_BLOCK_KEY));
+    this.blue.commands.bodyLevel = this.p2Manual && input.isDown(DEBUG_BODY_LEVEL_KEY);
+
+    // Combat before movement: strike state machines, stamina, guard and movement modifiers.
+    this.combat.preStep(dt, this.red, this.blue);
+
     this.red.fixedUpdate(dt, this.blue);
     this.blue.fixedUpdate(dt, this.red);
     separateFighters(this.red.movement, this.blue.movement);
@@ -198,6 +244,16 @@ export class Game {
     separateFighters(this.red.movement, this.blue.movement);
     this.arena.bounds.constrain(this.red.movement);
     this.arena.bounds.constrain(this.blue.movement);
+
+    // Combat after movement: hit detection against the final positions of this step.
+    this.combat.postStep(dt, this.red, this.blue);
+    const events = this.combat.events;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e.type === 'hit') this.combatStats.hits++;
+      else this.combatStats.blocked++;
+      this.ui.showCombatEvent(e, e.attacker === 0 ? 'red' : 'blue');
+    }
   };
 
   private writeIntent(f: Fighter, sx: number, sy: number, fast: boolean): void {
@@ -218,6 +274,7 @@ export class Game {
     const t1 = performance.now();
     this.renderer.render(this.scene, this.cameraCtl.camera);
     const t2 = performance.now();
+    this.ui.updateCombat(this.red, this.blue, t2);
     this.perf.frame(t2, t2 - t0, t1 - t0, this.renderer);
   };
 
