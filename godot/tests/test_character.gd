@@ -117,3 +117,124 @@ static func pose_global(sk: Skeleton3D, b: int) -> Transform3D:
 		t = sk.get_bone_pose(p) * t
 		p = sk.get_bone_parent(p)
 	return t
+
+
+# --- Phase 3: knockdowns ----------------------------------------------------------
+
+## Lowest bone height (world metres) of the visual, from its actual local bone poses and the
+## model (root) transform.
+static func lowest_bone(v: FighterVisual) -> float:
+	var sk := v.skeleton
+	var xf := v.model.transform
+	var low := INF
+	for b in sk.get_bone_count():
+		var y := (xf * pose_global(sk, b).origin).y
+		low = minf(low, y)
+	return low
+
+
+## Runs fall -> down -> (get-up) and returns the lowest bone height seen while not standing.
+static func run_knockdown(v: FighterVisual, kind: StringName, side: float, ko: bool) -> float:
+	var a := CombatAnimState.new()
+	for i in 10:
+		v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+	a.fall_kind = kind
+	a.fall_side = side
+	a.ko = ko
+	var low := INF
+	var dt := 1.0 / 60.0
+	a.down_state = &"falling"
+	a.down_time = 0.0
+	while a.down_time < DamageSystem.FALL_TIME:
+		v.update_visual(dt, 0.0, 0.0, a)
+		low = minf(low, lowest_bone(v))
+		a.down_time += dt
+	a.down_state = &"down"
+	a.down_time = 0.0
+	while a.down_time < 3.0:
+		v.update_visual(dt, 0.0, 0.0, a)
+		low = minf(low, lowest_bone(v))
+		a.down_time += dt
+	if not ko:
+		a.down_state = &"getting_up"
+		a.down_time = 0.0
+		while a.down_time < DamageSystem.GETUP_TIME:
+			v.update_visual(dt, 0.0, 0.0, a)
+			low = minf(low, lowest_bone(v))
+			a.down_time += dt
+	return low
+
+
+func test_knockdowns_stay_above_the_mat() -> void:
+	for arch: StringName in [&"striker", &"wrestler", &"bjj"]:
+		var v := _make(arch)
+		var worst := INF
+		for kind: StringName in [&"back", &"front"]:
+			for side: float in [-0.7, 0.0, 0.7]:
+				var low := run_knockdown(v, kind, side, false)
+				worst = minf(worst, low)
+				assert_gt(low, -0.02, "%s %s fall (side %.1f): lowest bone %.3f m" % [arch, kind, side, low])
+		var low_ko := run_knockdown(v, &"back", 0.3, true)
+		assert_gt(low_ko, -0.02, "%s KO: lowest bone %.3f m" % [arch, low_ko])
+		print("  %s knockdowns: lowest bone %.3f m (falls + get-ups), %.3f m (KO)" % [arch, worst, low_ko])
+		v.free()
+
+
+## Model-space fists and ankles of a visual (sim frame, metres).
+static func end_points(v: FighterVisual) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var sk := v.skeleton
+	var xf := v.model.transform
+	for s in 2:
+		out.append(xf * (pose_global(sk, v.rig.b_hand[s]) * Vector3(0.0, FighterRig.FIST_OFFSET, 0.0)))
+		out.append(xf * pose_global(sk, v.rig.b_foot[s]).origin)
+	return out
+
+
+static func max_dist(a: PackedVector3Array, b: PackedVector3Array) -> float:
+	var m := 0.0
+	for i in a.size():
+		m = maxf(m, a[i].distance_to(b[i]))
+	return m
+
+
+func test_getup_ends_exactly_in_stance() -> void:
+	for kind: StringName in [&"back", &"front"]:
+		var ref := _make(&"striker")
+		var a0 := CombatAnimState.new()
+		ref.update_visual(1.0 / 60.0, 0.0, 0.0, a0)
+		var stance := end_points(ref)
+		var v := _make(&"striker")
+		run_knockdown(v, kind, 0.4, false)
+		var a := CombatAnimState.new()
+		a.fall_kind = kind
+		a.fall_side = 0.4
+		a.down_state = &"getting_up"
+		a.down_time = DamageSystem.GETUP_TIME
+		v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+		var d_end := max_dist(end_points(v), stance)
+		assert_lt(d_end, 0.02, "%s get-up end vs stance %.4f m" % [kind, d_end])
+		a.down_state = &""
+		a.down_time = 0.0
+		v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+		var d_after := max_dist(end_points(v), stance)
+		assert_lt(d_after, 0.02, "%s first standing frame vs stance %.4f m" % [kind, d_after])
+		assert_true(v.animator.root_xf.is_equal_approx(Transform3D.IDENTITY), "root back to identity")
+		print("  get-up (%s): end %.4f m, first standing frame %.4f m from the stance" % [kind, d_end, d_after])
+		ref.free()
+		v.free()
+
+
+func test_reset_snaps_from_ko_to_stance() -> void:
+	var ref := _make(&"wrestler")
+	ref.update_visual(1.0 / 60.0, 0.0, 0.0, CombatAnimState.new())
+	var stance := end_points(ref)
+	var v := _make(&"wrestler")
+	run_knockdown(v, &"back", -0.5, true)
+	# Fight reset: every state back to "" in one frame.
+	v.update_visual(1.0 / 60.0, 0.0, 0.0, CombatAnimState.new())
+	var d := max_dist(end_points(v), stance)
+	assert_lt(d, 0.02, "after reset %.4f m from the stance" % d)
+	assert_true(v.animator.root_xf.is_equal_approx(Transform3D.IDENTITY), "root identity after reset")
+	ref.free()
+	v.free()

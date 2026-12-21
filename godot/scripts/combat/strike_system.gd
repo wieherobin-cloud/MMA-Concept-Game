@@ -35,7 +35,7 @@ static func strike_speed_factor(speed_attr: float) -> float:
 ## Full time scale for a strike started now.
 static func strike_time_scale(def: Dictionary, s: FighterCombatState) -> float:
 	var attr: float = s.attributes.punch_speed if def.kind == &"punch" else s.attributes.kick_speed
-	return strike_speed_factor(attr) * StaminaSystem.fatigue_time_factor(s.stamina)
+	return strike_speed_factor(attr) * StaminaSystem.fatigue_time_factor(s.stamina) * (1.0 + DamageSystem.ROCKED_SLOW if s.rocked else 1.0)
 
 
 ## World-space hit-sphere centre of a strike at active progress p (0..1).

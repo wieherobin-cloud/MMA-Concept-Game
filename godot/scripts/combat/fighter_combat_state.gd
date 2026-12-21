@@ -58,6 +58,38 @@ var last_hit_strength: float = 0.0
 var last_hit_side: float = 0.0
 var last_hit_blocked: bool = false
 
+# --- Phase 3 damage state (DamageSystem) ---------------------------------------
+## Short-term head trauma; see DamageSystem.
+var daze: float = 0.0
+## Seconds until daze starts to recover.
+var daze_delay: float = 0.0
+## Seconds left doubled over after a hurting body shot.
+var body_hurt: float = 0.0
+## Seconds after a body hurt during which it cannot happen again.
+var body_hurt_cooldown: float = 0.0
+var knockdowns: int = 0
+## &"" standing, &"falling", &"down", &"getting_up".
+var down_state: StringName = &""
+var down_timer: float = 0.0
+var prev_down_timer: float = 0.0
+## How long this knockdown keeps the fighter on the ground (s).
+var down_duration: float = 0.0
+var fall_kind: StringName = &"back"
+var fall_side: float = 0.0
+var ko: bool = false
+## A leg that has already given way once.
+var leg_out_l: bool = false
+var leg_out_r: bool = false
+## Won the fight; celebrate_timer counts from the end of the fight.
+var won: bool = false
+var celebrate_timer: float = 0.0
+## Animation values refreshed every step by DamageSystem.step (need health).
+## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
+var rocked: bool = false
+var rocked_anim: float = 0.0
+var limp_anim: float = 0.0
+var limp_leg: int = 0
+
 
 func _init(p_attributes: Dictionary) -> void:
 	attributes = p_attributes
@@ -88,6 +120,26 @@ func reset() -> void:
 	last_hit_strength = 0.0
 	last_hit_side = 0.0
 	last_hit_blocked = false
+	daze = 0.0
+	daze_delay = 0.0
+	body_hurt = 0.0
+	body_hurt_cooldown = 0.0
+	knockdowns = 0
+	down_state = &""
+	down_timer = 0.0
+	prev_down_timer = 0.0
+	down_duration = 0.0
+	fall_kind = &"back"
+	fall_side = 0.0
+	ko = false
+	leg_out_l = false
+	leg_out_r = false
+	won = false
+	celebrate_timer = 0.0
+	rocked = false
+	rocked_anim = 0.0
+	limp_anim = 0.0
+	limp_leg = 0
 
 
 ## Guard weight 0..1.
@@ -95,9 +147,9 @@ func block_weight() -> float:
 	return guard
 
 
-## Performing a strike or in hit/blockstun.
+## Performing a strike, in hit/blockstun, hurt or on the ground.
 func busy() -> bool:
-	return strike != &"" or hitstun > 0.0 or blockstun > 0.0
+	return strike != &"" or hitstun > 0.0 or blockstun > 0.0 or body_hurt > 0.0 or down_state != &""
 
 
 func in_hitstun() -> bool:
@@ -124,3 +176,13 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 		out.hit_strength = 0.0
 		out.hit_side = 0.0
 		out.hit_blocked = false
+	out.rocked = rocked_anim
+	out.body_hurt = clampf(body_hurt / 0.3, 0.0, 1.0)
+	out.limp = limp_anim
+	out.limp_leg = limp_leg
+	out.down_state = down_state
+	out.down_time = prev_down_timer + (down_timer - prev_down_timer) * alpha if down_state != &"" else 0.0
+	out.ko = ko
+	out.fall_kind = fall_kind
+	out.fall_side = fall_side
+	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0

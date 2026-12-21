@@ -3,7 +3,9 @@ extends RefCounted
 ## Combat event emitted by CombatSystem in the step it happened. Instances are pooled
 ## by the CombatSystem and are only valid until the next pre_step(); copy what you keep.
 
-## &"hit" or &"blocked".
+## &"hit", &"blocked", or a Phase 3 state change of the defender (the fighter that was
+## not `attacker`): &"rocked", &"body_hurt", &"knockdown", &"ko", &"tko". State-change events
+## follow the hit that caused them in the same step and copy its fields.
 var type: StringName = &"hit"
 ## Index of the attacker in the pair passed to CombatSystem (0 = a, 1 = b).
 var attacker: int = 0

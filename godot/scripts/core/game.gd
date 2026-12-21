@@ -6,6 +6,12 @@ extends Node3D
 const START_SEPARATION := 3.0
 ## Crowd excitement at rest (0..1); hard hits raise it, then it settles back.
 const CROWD_IDLE := 0.25
+## KO slow motion: time scale, real seconds at that scale, then real seconds to ramp back.
+const SLOWMO_SCALE := 0.3
+const SLOWMO_HOLD := 1.4
+const SLOWMO_RAMP := 0.6
+## Real seconds after the KO before the result panel appears.
+const RESULT_DELAY := 1.6
 
 const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
@@ -22,6 +28,7 @@ var arena: Arena
 var environment_node: ArenaEnvironment
 var camera: CameraController
 var hud: Hud
+var banner: FightBanner
 var perf: PerfOverlay
 var red: Fighter
 var blue: Fighter
@@ -35,6 +42,9 @@ var auto_block := false
 var _render_time := 0.0
 var _crowd_hype := CROWD_IDLE
 var _benchmark: Benchmark
+var _slowmo_start_us := -1
+var _result_at_us := -1
+var _finish := ""
 
 
 func _ready() -> void:
@@ -55,6 +65,8 @@ func _ready() -> void:
 	hud.auto_block_toggled.connect(func(on: bool) -> void: auto_block = on)
 	hud.p2_control_toggled.connect(func(on: bool) -> void: p2_manual = on)
 	hud.reset_requested.connect(reset_fight)
+	banner = FightBanner.new()
+	hud.add_child(banner)
 
 	GameSettings.quality_changed.connect(_on_quality_changed)
 	_on_quality_changed(GameSettings.quality)
@@ -84,6 +96,11 @@ func set_fighters(red_id: StringName, blue_id: StringName) -> void:
 
 ## Reset positions, health, stamina and any strike in progress.
 func reset_fight() -> void:
+	Engine.time_scale = 1.0
+	_slowmo_start_us = -1
+	_result_at_us = -1
+	if banner:
+		banner.clear()
 	red.reset_combat()
 	blue.reset_combat()
 	combat.reset(red, blue)
@@ -156,13 +173,71 @@ func _physics_process(dt: float) -> void:
 	# Combat after movement: hit detection against this step's final positions.
 	combat.post_step(dt, red, blue)
 	for e: CombatEvent in combat.events:
-		if e.type == &"hit":
+		_on_combat_event(e)
+
+
+func _on_combat_event(e: CombatEvent) -> void:
+	var att := red if e.attacker == 0 else blue
+	var dfd := blue if e.attacker == 0 else red
+	var att_color := FightBanner.RED if e.attacker == 0 else FightBanner.BLUE
+	match e.type:
+		&"hit":
 			combat_stats.hits += 1
 			camera.shake(clampf(e.damage / 20.0, 0.1, 1.0))
 			_crowd_hype = minf(1.0, _crowd_hype + e.damage / 25.0)
-		else:
+			hud.show_combat_event(e, att.corner)
+		&"blocked":
 			combat_stats.blocked += 1
-		hud.show_combat_event(e, &"red" if e.attacker == 0 else &"blue")
+			hud.show_combat_event(e, att.corner)
+		&"rocked":
+			banner.show_callout("ROCKED", "%s is hurt" % _short_name(dfd), att_color)
+			_crowd_hype = 1.0
+		&"body_hurt":
+			banner.show_callout("BODY SHOT", "%s doubles over" % _short_name(dfd), att_color)
+			_crowd_hype = maxf(_crowd_hype, 0.8)
+		&"knockdown":
+			var n := dfd.combat.knockdowns
+			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
+			camera.shake(1.0)
+			_crowd_hype = 1.0
+		&"ko", &"tko":
+			camera.shake(1.0)
+			_crowd_hype = 1.0
+			_finish = String(StrikeData.STRIKES[e.strike].name) if e.type == &"ko" else "Referee stoppage"
+			_slowmo_start_us = Time.get_ticks_usec()
+			_result_at_us = _slowmo_start_us + int(RESULT_DELAY * 1e6)
+			Engine.time_scale = SLOWMO_SCALE
+
+
+## Nickname if the name has one ('Mateo "Viper" Reyes' -> Viper), else the last name.
+static func _short_name(f: Fighter) -> String:
+	var n := String(f.def.name)
+	var q := n.find("\"")
+	if q >= 0:
+		var q2 := n.find("\"", q + 1)
+		if q2 > q:
+			return n.substr(q + 1, q2 - q - 1)
+	var parts := n.split(" ")
+	return parts[parts.size() - 1]
+
+
+func _update_slowmo() -> void:
+	if _slowmo_start_us < 0:
+		return
+	var now := Time.get_ticks_usec()
+	var t := float(now - _slowmo_start_us) / 1e6
+	if t < SLOWMO_HOLD:
+		Engine.time_scale = SLOWMO_SCALE
+	elif t < SLOWMO_HOLD + SLOWMO_RAMP:
+		Engine.time_scale = lerpf(SLOWMO_SCALE, 1.0, (t - SLOWMO_HOLD) / SLOWMO_RAMP)
+	else:
+		Engine.time_scale = 1.0
+	if _result_at_us >= 0 and now >= _result_at_us:
+		_result_at_us = -1
+		var w := red if combat.winner == 0 else blue
+		banner.show_result(combat.method, String(w.def.name), FightBanner.RED if combat.winner == 0 else FightBanner.BLUE, _finish, combat.fight_time)
+	if t >= SLOWMO_HOLD + SLOWMO_RAMP and _result_at_us < 0:
+		_slowmo_start_us = -1
 
 
 func _write_intent(f: Fighter, b: PackedFloat32Array, sx: float, sy: float, fast: bool) -> void:
@@ -176,6 +251,7 @@ func _write_intent(f: Fighter, b: PackedFloat32Array, sx: float, sy: float, fast
 
 
 func _process(delta: float) -> void:
+	_update_slowmo()
 	var alpha := Engine.get_physics_interpolation_fraction()
 	_render_time += delta
 	red.render_update(alpha, delta)

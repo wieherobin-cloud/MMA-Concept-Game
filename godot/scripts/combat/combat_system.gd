@@ -22,6 +22,10 @@ extends RefCounted
 ## Blockstun: no new strikes, guard held, movement x 0.5.
 ## Knockback: defender velocity += attacker forward x knockback x strength.
 ##
+## Phase 3 (DamageSystem): hurt states, knockdowns, KO / TKO. A fighter on the ground cannot
+## act or be hit. When the fight ends (fight_over), nobody can strike any more; the winner can
+## still walk and celebrates.
+##
 ## Allocation-free in steady state: events come from a pool, scratch objects are reused.
 
 const COUNTER_MUL := 1.25
@@ -44,6 +48,13 @@ var _pool: Array[CombatEvent] = []
 var _vol := HurtVolumes.new()
 var _hit := HitDetection.new()
 
+## Fight result. winner is 0 (a) or 1 (b); method &"ko" or &"tko".
+var fight_over := false
+var winner := -1
+var method: StringName = &""
+## Seconds of fight time (stops when the fight ends).
+var fight_time := 0.0
+
 
 func _init() -> void:
 	for i in 4:
@@ -52,6 +63,8 @@ func _init() -> void:
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	events.clear()
+	if not fight_over:
+		fight_time += dt
 	_pre_fighter(dt, a)
 	_pre_fighter(dt, b)
 
@@ -63,6 +76,10 @@ func post_step(_dt: float, a: Variant, b: Variant) -> void:
 
 func reset(a: Variant, b: Variant) -> void:
 	events.clear()
+	fight_over = false
+	winner = -1
+	method = &""
+	fight_time = 0.0
 	_reset_fighter(a)
 	_reset_fighter(b)
 
@@ -83,11 +100,22 @@ func _pre_fighter(dt: float, c: Variant) -> void:
 	var s: FighterCombatState = c.combat
 	var cmd: CombatCommands = c.commands
 	var mv: FighterMovement = c.movement
+	var h: HealthZones = c.health
+	DamageSystem.step(s, dt, h)
+	var out := DamageSystem.incapacitated(s) or fight_over
+	if out:
+		# No strikes: drop the key press and the buffer.
+		cmd.strike = &""
+		s.queued = &""
 	StrikeSystem.step_strike_machine(s, dt, cmd)
+	if DamageSystem.is_down(s):
+		mv.vx = 0.0
+		mv.vz = 0.0
 
 	var striking := s.strike != &""
 	s.prev_guard = s.guard
-	var guard_held := (cmd.block and not striking and s.hitstun <= 0.0) or s.blockstun > 0.0
+	var guard_held := ((cmd.block and not striking and s.hitstun <= 0.0) or s.blockstun > 0.0) \
+			and not DamageSystem.incapacitated(s)
 	s.guard = DefenseSystem.step_guard(s.guard, guard_held, dt)
 
 	# Regen delay counts from the END of a strike.
@@ -109,6 +137,9 @@ func _pre_fighter(dt: float, c: Variant) -> void:
 		spd = minf(spd, BLOCKSTUN_MOVE_MUL)
 	spd *= 1.0 - (1.0 - DefenseSystem.GUARD_MOVE_MUL) * s.guard
 	spd *= StaminaSystem.fatigue_move_factor(s.stamina)
+	spd *= DamageSystem.move_factor(s, h)
+	if DamageSystem.is_down(s):
+		rotate = false
 	var m: MoveModifiers = c.modifiers
 	m.speed_mul = spd
 	m.accel_mul = 1.0
@@ -119,6 +150,9 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var s: FighterCombatState = att.combat
 	if s.strike == &"" or s.has_hit:
 		return
+	var ds: FighterCombatState = dfd.combat
+	if DamageSystem.is_down(ds) or DamageSystem.is_down(s):
+		return  # nobody can be hit on the ground (ground strikes come with Phase 5)
 	var def := s.def
 	var ts := s.time_scale
 	var startup: float = def.startup
@@ -162,7 +196,6 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		return
 	s.has_hit = true
 
-	var ds: FighterCombatState = dfd.combat
 	var zone: StringName
 	if part == HitDetection.PART_HEAD:
 		zone = &"head"
@@ -199,14 +232,18 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 
 	# Health / stamina.
 	var h: HealthZones = dfd.health
+	var body_before := h.body
+	var leg := -1
 	if zone == &"head":
 		h.head = maxf(0.0, h.head - damage)
 	elif zone == &"body":
 		h.body = maxf(0.0, h.body - damage)
 	elif part == HitDetection.PART_LEG_L:
 		h.leg_l = maxf(0.0, h.leg_l - damage)
+		leg = 0
 	else:
 		h.leg_r = maxf(0.0, h.leg_r - damage)
+		leg = 1
 	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
 
 	# Animation info: side from the strike origin in the defender's frame (+ = defender's left).
@@ -241,3 +278,31 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	e.counter = counter
 	e.position = impact
 	events.append(e)
+
+	# Phase 3: hurt states, knockdowns, the end of the fight.
+	if blocked or fight_over:
+		return
+	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before)
+	if result == &"":
+		return
+	if DamageSystem.is_down(ds):
+		ds.fall_side = ds.last_hit_side
+		dm.vx = 0.0
+		dm.vz = 0.0
+	if result == &"ko" or result == &"tko":
+		fight_over = true
+		winner = attacker_index
+		method = result
+		s.won = true
+		s.celebrate_timer = 0.0
+	var e2 := _next_event()
+	e2.copy_from(e)
+	e2.type = result
+	events.append(e2)
+
+
+func _next_event() -> CombatEvent:
+	var idx := events.size()
+	if idx >= _pool.size():
+		_pool.append(CombatEvent.new())
+	return _pool[idx]

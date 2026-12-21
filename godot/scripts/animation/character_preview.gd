@@ -6,6 +6,14 @@ extends Node3D
 ## screenshot of each to user://char_<name>.png and to godot/build/screens/, then quits.
 ## Optional `-- --screenshot --close` uses a close-up camera on the striker.
 
+## Phase 3 damage / knockdown states (`-- --screenshot --phase3`).
+const STATES3: Array[StringName] = [
+	&"rocked", &"body_hurt", &"limp", &"celebrate", &"fall_back_0", &"fall_back_30",
+	&"fall_back_60", &"fall_back_100", &"down_back", &"ko_50", &"ko_down", &"fall_front_30",
+	&"fall_front_60", &"fall_front_100", &"down_front", &"getup_back_30", &"getup_back_60",
+	&"getup_back_90", &"getup_front_30", &"getup_front_60", &"getup_front_100",
+]
+
 const STATES: Array[StringName] = [
 	&"guard", &"walk", &"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut", &"leg_kick",
 	&"body_kick", &"head_kick", &"jab_body", &"block", &"head_hit", &"body_hit", &"leg_hit",
@@ -88,7 +96,14 @@ func _build_stage() -> void:
 
 
 func _set_camera() -> void:
-	if _side:
+	var p3 := OS.get_cmdline_user_args().has("--phase3")
+	if _side and p3:
+		camera.look_at_from_position(Vector3(3.4, 1.35, -0.45), Vector3(0.0, 0.55, -0.5))
+	elif p3 and _close:
+		camera.look_at_from_position(Vector3(2.4, 1.6, 2.0), Vector3(0.0, 0.3, -0.5))
+	elif p3:
+		camera.look_at_from_position(Vector3(2.6, 2.2, 3.6), Vector3(0.0, 0.6, -0.5))
+	elif _side:
 		camera.look_at_from_position(Vector3(2.6, 1.1, 0.55), Vector3(0.0, 1.0, 0.55))
 	elif _close:
 		camera.look_at_from_position(Vector3(1.25, 1.35, 2.25), Vector3(0.0, 1.0, 0.45))
@@ -128,6 +143,12 @@ func _pose_state(state: StringName) -> void:
 		a.strike = &""
 		a.block = 0.0
 		a.hit_zone = &""
+		a.rocked = 0.0
+		a.body_hurt = 0.0
+		a.limp = 0.0
+		a.down_state = &""
+		a.ko = false
+		a.celebrate = 0.0
 		for k in 40:
 			v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
 		var strike := state
@@ -163,19 +184,25 @@ func _pose_state(state: StringName) -> void:
 			while a.hit_age < 0.1:
 				a.hit_age += 1.0 / 120.0
 				v.update_visual(1.0 / 120.0, 0.0, 0.0, a)
+		else:
+			_pose_phase3(v, a, String(state))
 
 
 func _run_screenshots() -> void:
 	var out_dir := ProjectSettings.globalize_path("res://build/screens")
 	DirAccess.make_dir_recursive_absolute(out_dir)
-	var sheet := Image.create(1920, 1080, false, Image.FORMAT_RGB8)
+	var list := STATES3 if OS.get_cmdline_user_args().has("--phase3") else STATES
+	var cols := 4 if list.size() <= 16 else 5
+	var cw := 1920 / cols
+	var chh := cw * 9 / 16
+	var sheet := Image.create(1920, chh * ceili(list.size() / float(cols)), false, Image.FORMAT_RGB8)
 	var idx := 0
 	var suffix := "_side" if _side else ("_close" if _close else "")
 	var only := PackedStringArray()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			only = arg.substr(7).split(",")
-	for state in STATES:
+	for state in list:
 		if not only.is_empty() and not only.has(String(state)):
 			continue
 		_pose_state(state)
@@ -187,8 +214,50 @@ func _run_screenshots() -> void:
 		img.save_png(out_dir.path_join(fname))
 		print("saved ", out_dir.path_join(fname))
 		img.convert(Image.FORMAT_RGB8)
-		img.resize(480, 270)
-		sheet.blit_rect(img, Rect2i(0, 0, 480, 270), Vector2i((idx % 4) * 480, (idx / 4) * 270))
+		img.resize(cw, chh)
+		sheet.blit_rect(img, Rect2i(0, 0, cw, chh), Vector2i((idx % cols) * cw, (idx / cols) * chh))
 		idx += 1
-	sheet.save_png(out_dir.path_join("char_sheet%s.png" % suffix))
+	sheet.save_png(out_dir.path_join("char_sheet%s%s.png" % ["_p3" if list == STATES3 else "", suffix]))
 	get_tree().quit()
+
+
+## Phase 3 states: rocked / body_hurt / limp / celebrate, fall_<back|front>_<pct>,
+## down_<back|front>, ko_<pct>, ko_down, getup_<back|front>_<pct>.
+func _pose_phase3(v: FighterVisual, a: CombatAnimState, s: String) -> void:
+	var parts := s.split("_")
+	match s:
+		"rocked":
+			a.rocked = 1.0
+			for k in 50:
+				v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+			return
+		"body_hurt":
+			a.body_hurt = 1.0
+			for k in 30:
+				v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+			return
+		"limp":
+			a.limp = 1.0
+			a.limp_leg = 0
+			for k in 50:
+				v.update_visual(1.0 / 60.0, 1.2, 0.0, a)
+			return
+		"celebrate":
+			a.celebrate = 1.0
+			for k in 60:
+				v.update_visual(1.0 / 60.0, 0.0, 0.0, a)
+			return
+	a.fall_side = 0.4
+	a.fall_kind = &"front" if s.contains("front") else &"back"
+	a.ko = s.begins_with("ko")
+	var pct := float(parts[parts.size() - 1]) / 100.0 if parts[parts.size() - 1].is_valid_int() else 1.0
+	if s.begins_with("fall") or (a.ko and s != "ko_down"):
+		a.down_state = &"falling"
+		a.down_time = pct * DamageSystem.FALL_TIME
+	elif s.begins_with("down") or s == "ko_down":
+		a.down_state = &"down"
+		a.down_time = 1.0
+	else:
+		a.down_state = &"getting_up"
+		a.down_time = pct * DamageSystem.GETUP_TIME
+	v.update_visual(1.0 / 60.0, 0.0, 0.0, a)

@@ -63,6 +63,9 @@ func setup(def: Dictionary) -> void:
 
 func update_visual(delta: float, loco_forward: float, loco_right: float, anim: CombatAnimState) -> void:
 	animator.update(delta, loco_forward, loco_right, anim)
+	# Root motion of falls / lying / celebration (body space -> scaled model).
+	var r := animator.root_xf
+	model.transform = Transform3D(r.basis * height_scale, r.origin * height_scale)
 
 
 # -----------------------------------------------------------------------------

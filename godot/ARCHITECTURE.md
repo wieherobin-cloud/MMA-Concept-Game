@@ -88,6 +88,13 @@ class_name CombatSystem extends RefCounted
 #   pre_step(dt, a, b) -> void   # before movement; writes a.modifiers / b.modifiers
 #   post_step(dt, a, b) -> void  # after movement + separation + cage constraint
 #   reset(a, b) -> void
+#   fight_over: bool, winner: int (0 = a, 1 = b), method: StringName (&"ko"/&"tko"), fight_time
+class_name DamageSystem  # Phase 3 (static): daze, rocked, body hurt, limp, knockdowns, KO/TKO
+#   rules and numbers in the file header; state lives in FighterCombatState
+#   (daze, knockdowns, down_state, ko, won, ...). CombatEvent.type adds &"rocked",
+#   &"body_hurt", &"knockdown", &"ko", &"tko" (state changes of the defender).
+#   CombatAnimState adds rocked, body_hurt, limp, limp_leg, down_state, down_time, ko,
+#   fall_kind, fall_side, celebrate.
 ```
 
 A "combatant" is any object with: `movement: FighterMovement`, `attributes: Dictionary`,
@@ -123,6 +130,8 @@ class_name Hud extends CanvasLayer
 #   update_combat(red, blue, now_ms: float)          # objects with health: HealthZones, stamina, max_stamina, block_weight()
 #   show_combat_event(e: CombatEvent, attacker_corner: StringName)
 #   signals: quality_selected(q: int), perf_toggled, auto_block_toggled(on: bool), p2_control_toggled(on: bool), reset_requested
+class_name FightBanner extends Control  # ROCKED / KNOCKDOWN callouts, KO / TKO result panel
+#   show_callout(title, sub, color), show_result(method, winner_name, color, finish, seconds), clear()
 class_name PerfOverlay extends Control  # FPS, avg, 1% low, frame ms, draw calls, primitives, VRAM
 ```
 

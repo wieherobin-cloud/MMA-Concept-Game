@@ -19,27 +19,42 @@ godot --path godot -- --benchmark                                         # FPS 
 
 The controls are the same as in the table below; F1 also shows or hides the help.
 
-It covers Phases 1 and 2 with the same rules and numbers as the browser version:
+It covers Phases 1 to 3. Phases 1 and 2 use the same rules and numbers as the browser version:
 - **Simulation:** fixed 60 Hz GDScript logic, independent of rendering, which interpolates between steps.
 - **Fighters:** rigged CC0 character model with a skin shader, hair and open-finger gloves. Strikes, guard, footwork and hit reactions are procedural, and the fist or ankle meets the simulated hit path within 1 cm.
 - **Arena:** cage with a near side that fades out in front of the fighters, two-tier stands, up to 10,000 instanced spectators who react to hard hits, LED boards, volumetric light.
 - **Quality presets:** Low, Medium, High (default) and Ultra. The choice is saved.
 - **Camera:** as in the browser version, but with a 35° field of view so the fighters are larger on screen.
 
+**Phase 3 – damage, hurt states, knockdowns, KO** (Godot only; rules and numbers in
+[`damage_system.gd`](godot/scripts/combat/damage_system.gd)):
+- **Head:** clean head shots build up short-term "daze". Heavy shots count for much more than jabs, and counters for more again. Daze recovers 1.5 s after the last real shot. How much a fighter takes depends on their head defence, remaining head health and earlier knockdowns.
+  - Rocked: slower strikes, slower movement, and a visible wobble.
+  - Knockdown: the fighter falls backwards.
+  - KO: one shot that pushes daze very high, or head health reaching 0.
+- **Body:** a hurting body shot doubles the fighter over for 0.9 s, with no strikes and no guard. It cannot repeat within 2.5 s, so there is no stun-lock. Body damage lowers maximum stamina, and body health at 0 means a knockdown.
+- **Legs:** leg damage slows movement and causes a visible limp. A leg at 0 gives way.
+- **On the ground:** a fighter who is down can neither hit nor be hit; ground strikes come with Phase 5. They get up after 1.6–3.5 s, unsteady but no longer rocked.
+- **End of the fight:** the third knockdown is a TKO. A KO or TKO ends the fight with slow motion, a result panel showing method, finishing strike and time, and the winner celebrating. R starts a rematch.
+- **Animation:** procedural, on the same rig: wobble, doubled over, limp, falls backwards and forwards, lying, getting up, a limp KO fall and the celebration. No bone goes more than 1.3 cm below the mat (toe and thumb tips), and getting up ends exactly in the fighting stance.
+
+Tests: 72 unit tests, and 23 checks in the `--smoke` run, which plays a knockdown, getting up, a KO and a rematch through key presses.
+Without an opponent AI, the damage numbers are only checked against an opponent that does not fight back. In that check, a 1-2-hook-hook combination knocks the opponent down after 2.3 s, and repeated combinations end the fight in 10–20 s. Real balancing comes with the AI in Phase 4.
+
 Measured with `--benchmark` while both fighters move and strike: 1920×1080, AMD Radeon RX 7700 XT, vsync off, 6 s per preset. No lower-end GPU has been measured yet.
 
 | Preset | Average FPS | 1% low | p99 frame | Draw calls | Video memory |
 | --- | --- | --- | --- | --- | --- |
-| Low | 694 | 574 | 1.7 ms | 236 | 285 MB |
-| Medium | 343 | 321 | 3.0 ms | 235 | 463 MB |
-| High | 213 | 205 | 4.8 ms | 258 | 600 MB |
-| Ultra | 121 | 120 | 8.3 ms | 256 | 1249 MB |
+| Low | 637 | 364 | 2.2 ms | 232 | 289 MB |
+| Medium | 313 | 270 | 3.5 ms | 235 | 467 MB |
+| High | 202 | 172 | 5.6 ms | 258 | 604 MB |
+| Ultra | 115 | 105 | 9.1 ms | 260 | 1253 MB |
 
 Conventions and module interfaces are in [`godot/ARCHITECTURE.md`](godot/ARCHITECTURE.md). All
 third-party assets are CC0 and listed in [`godot/assets/CREDITS.md`](godot/assets/CREDITS.md).
 
 Known limits: all fighters share one body shape, only height, colours and hair differ. There is
-no opponent AI and no knockout yet, and no exported `.exe`.
+no opponent AI yet, and no exported `.exe`.
 
 ## Browser version (reference)
 
@@ -80,14 +95,14 @@ The settings bar has an "Opponent auto-block" checkbox for testing blocks.
 
 ## Phase status
 
-Phases 1 and 2 are done in both versions. The details below describe the browser version.
+Phases 1 and 2 are done in both versions, Phase 3 only in the Godot version. The details below describe the browser version.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Project setup, optimised arena, two fighter models, movement, camera, performance monitoring | **Done and tested** |
 | 2 | Striking, hit detection, blocking, health, stamina | **Done and tested** |
-| 3 | Damage, hurt states, knockdowns, knockouts | Next (Godot only) |
-| 4 | AI, three archetypes, difficulty levels | — |
+| 3 | Damage, hurt states, knockdowns, knockouts | **Done and tested** (Godot only) |
+| 4 | AI, three archetypes, difficulty levels | Next |
 | 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | — |
 | 6 | Menus, fighter select, settings, results, restart | — |
 | 7 | Animation refinement, audio, polish, optimisation, balance | — |

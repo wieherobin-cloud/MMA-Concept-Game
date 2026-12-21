@@ -52,7 +52,17 @@ var _ball_axis: Array[Vector3] = [Vector3.RIGHT, Vector3.RIGHT]
 var fist_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var ankle_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var head_pos := Vector3.ZERO
+var pelvis_pos := Vector3.ZERO
+var elbow_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var wrist_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var knee_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var chest_xf := Transform3D.IDENTITY
+## Optional floor (model space, set by the animator while a fighter is down): feet are pitched
+## about the ankle so the toe tips stay at least FLOOR_TOE_MARGIN above it.
+var floor_on := false
+var floor_plane := Plane(Vector3.UP, 0.0)
+const FLOOR_TOE_MARGIN := 0.012
+var _toe_local: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 
 # Scratch globals of the last apply (rotation part = global basis incl. rest).
 var _g_pelvis := Transform3D.IDENTITY
@@ -110,6 +120,9 @@ func setup(skel: Skeleton3D) -> void:
 		var ln0 := la0.cross(lp0).normalized()
 		_leg_lo0[s] = _frame(lc0, ln0).transposed()
 		_ball_axis[s] = rest_g[b_ball[s]].basis.inverse() * Vector3.RIGHT
+		var leaf := skeleton.find_bone("ball_leaf" + ("_l" if s == 0 else "_r"))
+		var tip := rest_g[leaf].origin if leaf >= 0 else rest_g[b_ball[s]].origin + Vector3(0, 0, 0.06)
+		_toe_local[s] = rest_g[b_foot[s]].basis.inverse() * (tip - an)
 	_curl_fingers()
 
 
@@ -221,6 +234,7 @@ func apply(p: FighterPose) -> void:
 	# Pelvis.
 	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
 	_g_pelvis = Transform3D(q * rest_g[b_pelvis].basis, hip_pos)
+	pelvis_pos = hip_pos
 	var local_pelvis := rest_g[b_root].affine_inverse() * _g_pelvis
 	sk.set_bone_pose_position(b_pelvis, local_pelvis.origin)
 	sk.set_bone_pose_rotation(b_pelvis, local_pelvis.basis.get_rotation_quaternion())
@@ -316,6 +330,8 @@ func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l
 	if arm:
 		g_end = Basis(c, extra.x) * Basis(n, extra.y) * lo_delta * rest_g[b_end].basis
 		fist_pos[s] = end
+		elbow_pos[s] = elbow
+		wrist_pos[s] = end - c * FIST_OFFSET
 	else:
 		var planted := Basis.from_euler(extra, EULER_ORDER_YXZ) * rest_g[b_end].basis
 		if follow > 0.001:
@@ -323,7 +339,10 @@ func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l
 			g_end = Basis(planted.get_rotation_quaternion().slerp(pointed.get_rotation_quaternion(), clampf(follow, 0.0, 1.0)))
 		else:
 			g_end = planted
+		if floor_on:
+			g_end = _keep_toes_up(end, g_end, s)
 		ankle_pos[s] = end
+		knee_pos[s] = elbow
 	sk.set_bone_pose_rotation(b_end, (g_lo.inverse() * g_end).get_rotation_quaternion())
 
 
@@ -335,3 +354,20 @@ func _rest_global(b: int, done: PackedByteArray) -> Transform3D:
 	rest_g[b] = r if parent < 0 else _rest_global(parent, done) * r
 	done[b] = 1
 	return rest_g[b]
+
+
+## Pitches the foot about the ankle so its toe tip stays above the floor plane.
+func _keep_toes_up(ankle: Vector3, g_end: Basis, s: int) -> Basis:
+	var r := g_end * _toe_local[s]
+	var len := r.length()
+	var n := floor_plane.normal
+	var tip_h := floor_plane.distance_to(ankle + r)
+	if tip_h >= FLOOR_TOE_MARGIN or len < 1e-4:
+		return g_end
+	var axis := r.cross(n)
+	if axis.length_squared() < 1e-10:
+		return g_end
+	axis = axis.normalized()
+	var e := asin(clampf(r.dot(n) / len, -1.0, 1.0))
+	var e_t := asin(clampf((FLOOR_TOE_MARGIN - floor_plane.distance_to(ankle)) / len, -1.0, 1.0))
+	return Basis(axis, e_t - e) * g_end

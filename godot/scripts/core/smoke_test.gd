@@ -43,6 +43,16 @@ func _place(dist: float, blocking := false) -> void:
 	await _steps(15)
 
 
+## In a window (not --headless): save a screenshot to godot/build/screens/.
+func _shot(file_name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var dir := ProjectSettings.globalize_path("res://build/screens")
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_png(dir.path_join(file_name))
+
+
 func _check(label: String, ok: bool, detail := "") -> void:
 	_count += 1
 	if not ok:
@@ -122,6 +132,45 @@ func _run() -> void:
 	await _tap(KEY_R)
 	await _steps(3)
 	_check("R resets the fight", blue.health.head == 100.0 and absf(red.movement.x + 1.5) < 0.05)
+
+	# Phase 3: knockdown, getting up, KO, result, rematch.
+	await _place(0.9)
+	blue.combat.daze = 60.0
+	await _tap(KEY_K)
+	await _steps(40)
+	await _steps(12)
+	await _shot("game_knockdown.png")
+	await _steps(38)
+	_check("hurt fighter is knocked down", blue.combat.down_state != &"", "state %s" % blue.combat.down_state)
+	var head := blue.health.head
+	await _tap(KEY_J)
+	await _tap(KEY_KP_2)
+	await _steps(40)
+	_check("no hits on the ground", blue.health.head == head and red.health.head == 100.0)
+	var waited := 0
+	while blue.combat.down_state != &"" and waited < 400:
+		await _steps(10)
+		waited += 10
+	_check("fighter gets back up", blue.combat.down_state == &"" and blue.combat.knockdowns == 1, "after %d steps" % waited)
+	_check("unsteady but not rocked after getting up", not blue.combat.rocked and blue.combat.rocked_anim > 0.0)
+
+	await _place(0.9)
+	blue.health.head = 3.0
+	await _tap(KEY_K)
+	await _steps(40)
+	_check("KO ends the fight", _game.combat.fight_over and _game.combat.winner == 0 and blue.combat.ko)
+	await _shot("game_ko_impact.png")
+	_check("KO slow motion", Engine.time_scale < 1.0, "time scale %.2f" % Engine.time_scale)
+	await get_tree().create_timer(FightBanner.RESULT_FADE + Game.RESULT_DELAY + 0.3, true, false, true).timeout
+	_check("result panel shows", _game.banner.is_result_visible())
+	await get_tree().create_timer(1.5, true, false, true).timeout
+	await _shot("game_ko_result.png")
+	await _tap(KEY_J)
+	await _steps(20)
+	_check("no strikes after the fight", red.combat.strike == &"")
+	await _tap(KEY_R)
+	await _steps(3)
+	_check("R starts a rematch", not _game.combat.fight_over and not _game.banner.is_result_visible() and Engine.time_scale == 1.0 and blue.combat.down_state == &"")
 
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])
 	get_tree().quit(1 if _failed > 0 else 0)
