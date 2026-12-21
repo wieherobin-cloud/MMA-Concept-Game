@@ -1,1 +1,130 @@
-# MMA-Concept-Game
+# MMA Concept Game
+
+A browser-based 3D MMA fighting game: Three.js rendering, TypeScript gameplay,
+HTML/CSS menus. It is built in the phases set out in the master specification.
+
+## Running
+
+```bash
+npm install
+npm run dev          # dev server at http://localhost:5173
+npm run build        # type-check and production build into dist/
+npm run preview      # serve the build at http://localhost:4173
+npm test             # unit tests (vitest)
+npm run build && npm run test:e2e       # headless software-WebGL Phase 1 test, writes test-results/
+npm run build && npm run test:e2e:gpu   # same test on the real GPU in a visible Edge window, writes test-results/gpu/
+```
+
+The e2e script uses Playwright, which is a dev dependency.
+- The default `test:e2e` needs Playwright's headless shell (`npx playwright install chromium-headless-shell`). To use an installed browser instead, set `MMA_E2E_CHANNEL=msedge`.
+- `test:e2e:gpu` uses Edge by default, with D3D11 ANGLE and vsync on. `MMA_E2E_CHANNEL` changes the browser, and `MMA_E2E_UNCAPPED=1` turns vsync off.
+
+Add `?debug` to the URL to expose `window.__mma` (the `Game` instance) in a production build.
+
+### Controls (Phase 1)
+
+| Key | Action |
+| --- | --- |
+| W A S D | Move, relative to the screen |
+| Shift | Fast movement |
+| Arrow keys | Move the opponent (debug only, until the AI arrives in Phase 4) |
+| R | Reset positions |
+| F3 or ` | Show or hide the performance panel |
+
+## Phase status
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Project setup, optimised arena, two fighter models, movement, camera, performance monitoring | **Done and tested** |
+| 2 | Striking, hit detection, blocking, health, stamina | Next |
+| 3 | Damage, hurt states, knockdowns, knockouts | — |
+| 4 | AI, three archetypes, difficulty levels | — |
+| 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | — |
+| 6 | Menus, fighter select, settings, results, restart | — |
+| 7 | Animation refinement, audio, polish, optimisation, balance | — |
+
+### What Phase 1 contains
+
+- **Fixed-timestep loop** (`src/core/GameLoop.ts`). The simulation runs at exactly 1/60 s per step. Rendering runs every display frame and interpolates between steps. Long frames are capped at 0.25 s and at 6 steps, so the loop cannot fall into a "spiral of death".
+- **Movement** (`src/fighter/FighterMovement.ts`):
+  - Top speeds: 2.0 m/s forward, 1.7 m/s backward, 1.8 m/s lateral, 3.2 m/s fast.
+  - Acceleration is 8 m/s² and deceleration is 10 m/s².
+  - Each fighter turns to face the opponent at up to 360°/s. Rotation can be frozen while an attack is committed (`canRotate`).
+  - Hooks for leg-damage and stamina speed modifiers (`speedMul`, `accelMul`).
+  - Body circles keep the fighters from overlapping, and an octagon boundary keeps them inside the cage.
+- **Fighters** (`src/fighter/FighterModel.ts`, `src/animation/AnimationController.ts`):
+  - Each fighter is a procedural low-poly rig: one merged `SkinnedMesh` with 17 bones, about 5k triangles and 1 draw call.
+  - Animation is procedural and layered: stance, stride cycle and idle motion, with exponential blending so poses never snap.
+  - Each archetype has its own stance: the striker bounces upright, the wrestler is crouched with low hands, and the BJJ fighter is square and mid-crouch.
+- **Archetype data** (`src/fighter/FighterAttributes.ts`): all three archetypes with the specified attributes and preferred ranges.
+- **Arena** (`src/world/Arena.ts`):
+  - Octagon mat drawn on a canvas texture.
+  - Chain-link fence using alpha-tested textures. Fence panels near the camera fade with a screen-door dither, so the fence does not hide the fight and needs no transparency sorting.
+  - Instanced posts, rails, pads and lighting truss.
+  - An instanced crowd of 24 triangles per spectator, animated in the vertex shader at zero CPU cost.
+- **Camera** (`src/world/CameraController.ts`):
+  - Broadcast profile view at 3.5 m height, 7 m base distance and 45° FOV.
+  - The distance adjusts to fighter separation.
+  - The orbit is damped and limited to 1.4 rad/s.
+  - When the fight is near the fence, the camera moves to the inside of the cage, so it never looks through the fence.
+- **Quality presets** (`src/core/QualitySettings.ts`): Low, Medium and High. They change antialiasing, pixel ratio, shadow resolution and softness (512, 1024 or 2048), crowd density (450, 900 or 1250) and whether the fill light is on. Gameplay and animation are the same on every preset.
+- **Performance panel** (`src/ui/PerformanceMonitor.ts`):
+  - Shows FPS, average FPS, the lowest 1-second FPS, frame ms, p99 frame ms, CPU ms, animation and camera ms, draw calls, triangles, GPU geometries and textures, and JS heap.
+  - It updates the DOM 4 times a second and allocates nothing per frame.
+
+### Measured budgets (Phase 1, from the automated test)
+
+| Preset | Draw calls | Triangles | Lights | Shadow map |
+| --- | --- | --- | --- | --- |
+| Low | 16 | 30,560 | 2 | 512 |
+| Medium | 16 | 41,360 | 2 | 1024 |
+| High | 16 | 49,760 | 3 | 2048 |
+
+The limits are 120 draw calls, 200k triangles, 3 dynamic lights and 1 shadow-casting light.
+
+Other measurements:
+- Animation and camera update: about 0.1 ms per frame.
+- JS heap: stable at about 7 MB over 20 s of continuous movement.
+- GPU geometry count: unchanged after repeated quality switches, so there is no leak.
+
+**Frame rate on a real GPU** (`npm run test:e2e:gpu`): 1920×1080, AMD Radeon RX 7700 XT, D3D11, 144 Hz display, vsync on. FPS is counted over each preset's 3.4 s movement window.
+
+| Preset | FPS | Worst frame | Frames > 20 ms | CPU ms per frame |
+| --- | --- | --- | --- | --- |
+| Low | 144.0 | 7.1 ms | 0 | 0.31 |
+| Medium | 144.0 | 7.1 ms | 0 | 0.40 |
+| High | 144.0 | 7.1 ms | 0 | 0.40 |
+
+- Every preset runs at the display refresh rate.
+- With vsync off, a frame takes about 0.3 ms, so this class of GPU has a very large margin over the 60 FPS target.
+- No lower-end GPU has been measured yet.
+
+The default `test:e2e` renders WebGL in software (SwiftShader on the CPU). Its 4–7 FPS at 1080p does not show real hardware performance.
+
+## Architecture
+
+```
+src/
+  main.ts                    entry point
+  core/Game.ts               composition root: renderer, scene, systems, loop
+  core/GameLoop.ts           fixed 1/60 s simulation with interpolated rendering
+  core/InputManager.ts       keyboard state (one listener per event type)
+  core/QualitySettings.ts    Low / Medium / High presets
+  fighter/Fighter.ts         fighter = simulation state + visual model
+  fighter/FighterAttributes.ts  archetype data and attribute modifiers
+  fighter/FighterMovement.ts movement, facing, fighter separation, octagon bounds
+  fighter/FighterModel.ts    procedural skinned rig (one draw call per fighter)
+  animation/AnimationController.ts  layered procedural animation
+  world/Arena.ts             cage, mat, stands, instanced crowd
+  world/CameraController.ts  broadcast camera
+  ui/PerformanceMonitor.ts   performance overlay
+  ui/UIManager.ts            HUD and settings overlay
+```
+
+The remaining modules from the specification (CombatSystem, StrikeSystem, HitDetection, DamageSystem, StaminaSystem, DefenseSystem, GrapplingSystem, KnockdownSystem, AIController, FightManager, AudioManager) arrive with the phases that need them.
+
+### Decisions and limitations
+
+- **No GLB character assets exist in the repository.** As a stand-in, the fighters are procedural primitive rigs skinned to a named skeleton. A GLB with the same bone names, or a retargeting map, can replace them later; gameplay code would not change.
+- **Rapier is not used yet.** Fighter-to-fighter and cage collision are analytic: circles and octagon half-planes. That is cheaper and fully deterministic, and nothing in Phase 1 needs a physics engine. Hit detection in Phase 2 will use simple capsule and sphere tests as the specification asks. Rapier will be added only if a later feature needs it.
+- **The attribute totals from the specification differ:** striker 1059, wrestler 1176, BJJ 1150. That is within 11%, which counts as "broadly comparable", but it should be revisited during balance testing in Phase 7.
