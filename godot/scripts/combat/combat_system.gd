@@ -47,6 +47,9 @@ var events: Array[CombatEvent] = []
 var _pool: Array[CombatEvent] = []
 var _vol := HurtVolumes.new()
 var _hit := HitDetection.new()
+var _down_at_start: Array[bool] = [false, false]
+var _interrupt: Array[bool] = [false, false]
+var _flip := false
 
 ## Fight result. winner is 0 (a) or 1 (b); method &"ko" or &"tko".
 var fight_over := false
@@ -70,14 +73,34 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 
 
 func post_step(_dt: float, a: Variant, b: Variant) -> void:
-	_resolve(0, a, b)
-	_resolve(1, b, a)
+	# Both fighters are resolved against the state at the start of this step, so neither
+	# corner wins a simultaneous exchange just by being resolved first: strikes that
+	# connect in the same step both land (a trade), and counter interrupts are applied after.
+	# Knockdowns and body hurts still act at once, so the order alternates every step.
+	var sa: FighterCombatState = a.combat
+	var sb: FighterCombatState = b.combat
+	_down_at_start[0] = DamageSystem.is_down(sa)
+	_down_at_start[1] = DamageSystem.is_down(sb)
+	_interrupt[0] = false
+	_interrupt[1] = false
+	_flip = not _flip
+	if _flip:
+		_resolve(1, b, a)
+		_resolve(0, a, b)
+	else:
+		_resolve(0, a, b)
+		_resolve(1, b, a)
+	if _interrupt[0]:
+		StrikeSystem.interrupt_strike(sa)
+	if _interrupt[1]:
+		StrikeSystem.interrupt_strike(sb)
 
 
 func reset(a: Variant, b: Variant) -> void:
 	events.clear()
 	fight_over = false
 	winner = -1
+	_flip = false
 	method = &""
 	fight_time = 0.0
 	_reset_fighter(a)
@@ -151,7 +174,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	if s.strike == &"" or s.has_hit:
 		return
 	var ds: FighterCombatState = dfd.combat
-	if DamageSystem.is_down(ds) or DamageSystem.is_down(s):
+	if _down_at_start[0] or _down_at_start[1] or DamageSystem.is_down(ds):
 		return  # nobody can be hit on the ground (ground strikes come with Phase 5)
 	var def := s.def
 	var ts := s.time_scale
@@ -225,7 +248,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	else:
 		if counter:
 			damage *= COUNTER_MUL
-			StrikeSystem.interrupt_strike(ds)
+			_interrupt[1 - attacker_index] = true
 		if zone == &"body":
 			stamina_damage = damage * StaminaSystem.BODY_HIT_DRAIN
 		ds.hitstun = maxf(ds.hitstun, def.hitstun)

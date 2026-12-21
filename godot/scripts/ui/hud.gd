@@ -12,6 +12,9 @@ signal perf_toggled
 signal auto_block_toggled(on: bool)
 signal p2_control_toggled(on: bool)
 signal reset_requested
+## Phase 4 fight setup: a fighter picked for a corner (&"red"/&"blue"), AI difficulty.
+signal fighter_selected(corner: StringName, id: StringName)
+signal ai_level_selected(level: int)
 
 const MAX_HEALTH := 100.0
 const TRAIL_HOLD_MS := 600.0
@@ -48,6 +51,9 @@ const STRIKE_NAMES := {
 }
 
 const QUALITY_NAMES: Array[String] = ["Low", "Medium", "High", "Ultra"]
+const FIGHTER_IDS: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
+const FIGHTER_LABELS: Array[String] = ["Viper Reyes (Striker)", "Anvil Volkov (Wrestler)", "Octopus Lima (BJJ)"]
+const AI_LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 
 ## Controls help: `[Key]` becomes a keycap.
 const HELP_RED: Array[String] = [
@@ -62,7 +68,7 @@ const HELP_BLUE: Array[String] = [
 	"Num [1][2][4][5][6] punches",
 	"Num [7][8][9] kicks   [0] block",
 	"Num [.] body level",
-	"[R] reset   [F3] perf   [F1] help",
+	"[R] reset  [F2] AI vs AI  [F3] perf  [F1] help",
 ]
 
 
@@ -139,6 +145,9 @@ var _quality: OptionButton
 var _perf_btn: Button
 var _auto_block: CheckBox
 var _p2_control: CheckBox
+var _red_pick: OptionButton
+var _blue_pick: OptionButton
+var _ai_level: OptionButton
 var _active_popups := 0
 var _sb_guard_on: StyleBoxFlat
 var _sb_guard_off: StyleBoxFlat
@@ -267,6 +276,14 @@ func set_auto_block(on: bool) -> void:
 
 func set_p2_control(on: bool) -> void:
 	_p2_control.set_pressed_no_signal(on)
+	_ai_level.disabled = on
+
+
+## Show the current fight setup without emitting signals.
+func set_fight_setup(red_id: StringName, blue_id: StringName, ai_level: int) -> void:
+	_red_pick.select(FIGHTER_IDS.find(red_id))
+	_blue_pick.select(FIGHTER_IDS.find(blue_id))
+	_ai_level.select(ai_level)
 
 
 func set_perf_visible(on: bool) -> void:
@@ -469,6 +486,20 @@ func _check_icon(on: bool) -> Texture2D:
 			for dy in 2:
 				img.set_pixel(pt.x, clampi(pt.y + dy, 0, size - 1), Color.WHITE)
 	return ImageTexture.create_from_image(img)
+
+
+func _setting_option(parent: Container, caption: String, items: Array[String], selected: int, width: float) -> OptionButton:
+	var l := _label(caption, _font_caps, 12, TEXT_DIM)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(l)
+	var o := OptionButton.new()
+	for i in items.size():
+		o.add_item(items[i], i)
+	o.select(selected)
+	o.focus_mode = Control.FOCUS_NONE
+	o.custom_minimum_size.x = width
+	parent.add_child(o)
+	return o
 
 
 static func _flat(bg: Color, border: Color, bw: int, radius: int) -> StyleBoxFlat:
@@ -901,8 +932,24 @@ func _build_settings() -> void:
 	sb.content_margin_top = 8
 	sb.content_margin_bottom = 8
 	panel.add_theme_stylebox_override(&"panel", sb)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override(&"separation", 8)
+	panel.add_child(rows)
+
+	# Row 1: fight setup.
+	var f := _hbox(14)
+	f.alignment = BoxContainer.ALIGNMENT_END
+	rows.add_child(f)
+	_red_pick = _setting_option(f, "YOU", FIGHTER_LABELS, 0, 230)
+	_red_pick.item_selected.connect(func(i: int) -> void: fighter_selected.emit(&"red", FIGHTER_IDS[i]))
+	_blue_pick = _setting_option(f, "OPPONENT", FIGHTER_LABELS, 1, 230)
+	_blue_pick.item_selected.connect(func(i: int) -> void: fighter_selected.emit(&"blue", FIGHTER_IDS[i]))
+	_ai_level = _setting_option(f, "AI", AI_LEVEL_NAMES, 1, 110)
+	_ai_level.item_selected.connect(func(i: int) -> void: ai_level_selected.emit(i))
+
+	# Row 2: graphics and debug options.
 	var h := _hbox(14)
-	panel.add_child(h)
+	rows.add_child(h)
 
 	var ql := _label("GRAPHICS", _font_caps, 12, TEXT_DIM)
 	ql.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -924,9 +971,11 @@ func _build_settings() -> void:
 
 	_p2_control = CheckBox.new()
 	_p2_control.text = "Arrows / numpad control opponent"
-	_p2_control.button_pressed = true
+	_p2_control.button_pressed = false
 	_p2_control.focus_mode = Control.FOCUS_NONE
-	_p2_control.toggled.connect(func(on: bool) -> void: p2_control_toggled.emit(on))
+	_p2_control.toggled.connect(func(on: bool) -> void:
+		_ai_level.disabled = on
+		p2_control_toggled.emit(on))
 	h.add_child(_p2_control)
 
 	_perf_btn = Button.new()

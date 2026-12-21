@@ -102,6 +102,17 @@ A "combatant" is any object with: `movement: FighterMovement`, `attributes: Dict
 `height_scale: float`, `combat: FighterCombatState`. `Fighter` (node) provides these; tests
 use a small `TestCombatant extends RefCounted`.
 
+### AI (Phase 4, pure, RefCounted)
+
+```gdscript
+class_name AIStyles      # LEVELS (Easy/Normal/Hard), STYLES per archetype, REACH table
+class_name AIController extends RefCounted
+#   _init(archetype, level, seed); configure(archetype, level); reset(seed)
+#   step(dt, me, opp, bounds: OctagonBounds, intent: MoveIntent, fight_over) -> void
+#   writes me.commands (strike, body_level, block) and intent, like player input
+class_name AIDuel extends RefCounted  # headless AI-vs-AI fight (tests, tests/ai_league.gd)
+```
+
 ### World
 
 ```gdscript

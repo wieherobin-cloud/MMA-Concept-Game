@@ -61,6 +61,8 @@ func _check(label: String, ok: bool, detail := "") -> void:
 
 
 func _run() -> void:
+	# Phase 1-3 checks drive the opponent by hand (numpad); the AI is checked at the end.
+	_game.p2_manual = true
 	await _steps(30)
 	var red := _game.red
 	var blue := _game.blue
@@ -171,6 +173,27 @@ func _run() -> void:
 	await _tap(KEY_R)
 	await _steps(3)
 	_check("R starts a rematch", not _game.combat.fight_over and not _game.banner.is_result_visible() and Engine.time_scale == 1.0 and blue.combat.down_state == &"")
+
+	# Phase 4: the AI opponent.
+	_game.p2_manual = false
+	_game.hud.fighter_selected.emit(&"blue", &"bjj")
+	_game.hud.ai_level_selected.emit(AIStyles.Level.HARD)
+	await _steps(3)
+	_check("opponent and difficulty can be picked", _game.blue.def.id == &"bjj" and _game.ai_blue.archetype == &"bjj" and _game.ai_blue.level == AIStyles.Level.HARD)
+	await _place(2.5)
+	var hits0: int = _game.combat_stats.hits
+	await _steps(600)
+	_check("AI opponent attacks", _game.red.health.head < 100.0 or _game.red.health.body < 100.0 or minf(_game.red.health.leg_l, _game.red.health.leg_r) < 100.0, "hits %d" % (_game.combat_stats.hits - hits0))
+	await _tap(KEY_F2)
+	await _steps(3)
+	_check("F2 starts AI vs AI", _game.ai_red != null)
+	hits0 = _game.combat_stats.hits
+	await _steps(900)
+	await _shot("game_ai_duel.png")
+	_check("both AIs fight", _game.combat_stats.hits - hits0 >= 6, "hits %d" % (_game.combat_stats.hits - hits0))
+	await _tap(KEY_F2)
+	await _steps(3)
+	_check("F2 again gives control back", _game.ai_red == null)
 
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])
 	get_tree().quit(1 if _failed > 0 else 0)

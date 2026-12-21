@@ -251,3 +251,20 @@ func test_anim_state_reports_damage_states() -> void:
 	assert_gt(a.limp, 0.6)
 	assert_eq(a.limp_leg, 0)
 	assert_eq(a.down_state, &"")
+
+
+func test_simultaneous_strikes_trade_instead_of_favouring_red() -> void:
+	# Both throw the same strike in the same step: both must land, whoever is resolved first.
+	for flip in 2:
+		var f := _setup(1.0)
+		if flip == 1:
+			_run(f, 1)  # shifts the alternating resolve order
+		f.a.commands.strike = &"cross"
+		f.b.commands.strike = &"cross"
+		var ev := _run(f, 40)
+		var hits := 0
+		for e in ev:
+			if e.type == &"hit":
+				hits += 1
+		assert_eq(hits, 2, "both crosses land (order %d)" % flip)
+		assert_close(f.a.health.head, f.b.health.head, 3, "equal damage")

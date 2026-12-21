@@ -8,7 +8,6 @@ extends Node
 
 const SECONDS_PER_PRESET := 6.0
 const WARMUP := 1.5
-const STRIKES: Array[StringName] = [&"jab", &"cross", &"leg_kick", &"lead_hook", &"body_kick", &"rear_hook", &"head_kick", &"uppercut"]
 
 var _game: Game
 var _presets: Array[int] = []
@@ -18,9 +17,6 @@ var _frames: PackedFloat32Array = PackedFloat32Array()
 var _draws := 0
 var _prims := 0
 var _results: Array[Dictionary] = []
-var _strike_timer := 0.0
-var _strike_i := 0
-var _move_t := 0.0
 
 
 func _init(game: Game) -> void:
@@ -69,19 +65,16 @@ func _process(delta: float) -> void:
 		_next()
 
 
-## Keep both fighters busy: circling and alternating strikes from both corners.
-func _drive_fighters(delta: float) -> void:
-	_move_t += delta
-	_strike_timer -= delta
-	if _strike_timer <= 0.0:
-		_strike_timer = 0.35
-		_game.red.commands.strike = STRIKES[_strike_i % STRIKES.size()]
-		_game.blue.commands.strike = STRIKES[(_strike_i + 3) % STRIKES.size()]
-		_strike_i += 1
-	# Health would hit 0 quickly; keep it topped up (Phase 3 adds knockdowns).
-	if _game.red.health.head < 30.0 or _game.blue.health.head < 30.0:
-		_game.red.health.reset()
-		_game.blue.health.reset()
+## The AI fights both corners (Game runs in demo mode during the benchmark). Health is
+## kept topped up so the fight keeps going instead of ending in a KO mid-measurement.
+func _drive_fighters(_delta: float) -> void:
+	if _game.combat.fight_over:
+		_game.reset_fight()
+	for f: Fighter in [_game.red, _game.blue]:
+		if f.health.head < 40.0 or f.health.body < 40.0 or minf(f.health.leg_l, f.health.leg_r) < 40.0:
+			f.health.reset()
+		f.combat.daze = 0.0
+		f.combat.knockdowns = 0
 
 
 func _record() -> void:

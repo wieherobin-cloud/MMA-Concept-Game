@@ -15,11 +15,13 @@ godot --path godot                                                        # play
 godot --headless --path godot --script res://tests/test_runner.gd         # unit tests
 godot --headless --path godot -- --smoke                                  # plays the whole game through key events
 godot --path godot -- --benchmark                                         # FPS per preset, writes godot/build/
+godot --path godot -- --demo                                              # AI vs AI (also F2 in the game)
+godot --headless --path godot --script res://tests/ai_league.gd           # AI-vs-AI balance report
 ```
 
-The controls are the same as in the table below; F1 also shows or hides the help.
+The controls are the same as in the table below. F1 shows or hides the help, and F2 switches AI vs AI on or off. The settings bar chooses your fighter, the opponent and the AI difficulty. "Arrows / numpad control opponent" switches the AI off so the opponent can be driven by hand.
 
-It covers Phases 1 to 3. Phases 1 and 2 use the same rules and numbers as the browser version:
+It covers Phases 1 to 4. Phases 1 and 2 use the same rules and numbers as the browser version:
 - **Simulation:** fixed 60 Hz GDScript logic, independent of rendering, which interpolates between steps.
 - **Fighters:** rigged CC0 character model with a skin shader, hair and open-finger gloves. Strikes, guard, footwork and hit reactions are procedural, and the fist or ankle meets the simulated hit path within 1 cm.
 - **Arena:** cage with a near side that fades out in front of the fighters, two-tier stands, up to 10,000 instanced spectators who react to hard hits, LED boards, volumetric light.
@@ -41,20 +43,42 @@ It covers Phases 1 to 3. Phases 1 and 2 use the same rules and numbers as the br
 Tests: 72 unit tests, and 23 checks in the `--smoke` run, which plays a knockdown, getting up, a KO and a rematch through key presses.
 Without an opponent AI, the damage numbers are only checked against an opponent that does not fight back. In that check, a 1-2-hook-hook combination knocks the opponent down after 2.3 s, and repeated combinations end the fight in 10–20 s. Real balancing comes with the AI in Phase 4.
 
-Measured with `--benchmark` while both fighters move and strike: 1920×1080, AMD Radeon RX 7700 XT, vsync off, 6 s per preset. No lower-end GPU has been measured yet.
+**Phase 4 – AI opponent** ([`ai_controller.gd`](godot/scripts/ai/ai_controller.gd), data in [`ai_styles.gd`](godot/scripts/ai/ai_styles.gd)):
+- **Same input as a player:** the AI writes the same commands as a player's keys (movement, strikes, guard), so it follows every combat rule.
+- **Perception:** it sees what the opponent does late (0.36 / 0.26 / 0.14 s on Easy / Normal / Hard) and misjudges distance by up to 22 / 12 / 0 cm.
+- **Attack:** it keeps its distance, steps in and throws combinations weighted by its style, then steps back out. It goes for the finish when the opponent is rocked or doubled over.
+- **Defence:** it blocks strikes it sees coming or steps out of them, and steps out of leg kicks, which cannot be blocked. It counters blocked or missed strikes, backs off and covers up when hurt, keeps a stamina reserve and steers away from the fence.
+- **Styles:**
+  - Striker: outside at 1.8 m, circles, jab-cross combinations, leg and head kicks.
+  - Wrestler: walks the opponent down behind a high guard, with hooks and uppercuts.
+  - BJJ: patient at 1.5 m, jabs, leg kicks and body kicks.
+- **Difficulty:** Easy, Normal and Hard also differ in block and counter chance, how often it attacks, combination length and how readily it goes for the finish.
+- **Determinism:** all randomness comes from a seeded generator, so the same seed gives the same fight.
+
+AI-vs-AI results (`tests/ai_league.gd`, 20 fights per pairing, at most 180 s, a fight without a finish goes to the fighter with more health left):
+- **Difficulty** (averaged over both corners): Hard beats Normal in 73–78 % of fights, Normal beats Easy in 68–90 %, and Hard beats Easy in 95–100 %.
+- **Pace:** striker and wrestler fights end by KO or TKO after about 40–90 s. BJJ fights at Normal and Hard take about 100–115 s; with an Easy BJJ fighter, only 15–50 % end inside the limit.
+- **Fairness:** over 100 fights of identical fighters, red won 47 % and 54 %, so neither corner has an advantage.
+- **Archetypes:** in pure stand-up the striker wins clearly (about 95 % against wrestler and BJJ), and BJJ beats the wrestler. The wrestler's and BJJ fighter's strengths are wrestling and grappling, which come with Phase 5; the matchups have to be balanced again then.
+
+Phase 4 also fixed a combat rule that favoured the red corner. When both fighters' strikes connected in the same step, red was resolved first and could cut off blue's strike. Now both land (a trade), and the resolve order alternates every step for knockdowns.
+
+Tests: 81 unit tests, and 28 checks in the `--smoke` run (choosing fighter and difficulty, the AI attacking, AI vs AI).
+
+Measured with `--benchmark` (from Phase 4 on, two Normal AIs fighting, so the camera moves more than in earlier measurements): 1920×1080, AMD Radeon RX 7700 XT, vsync off, 6 s per preset. No lower-end GPU has been measured yet.
 
 | Preset | Average FPS | 1% low | p99 frame | Draw calls | Video memory |
 | --- | --- | --- | --- | --- | --- |
-| Low | 637 | 364 | 2.2 ms | 232 | 289 MB |
-| Medium | 313 | 270 | 3.5 ms | 235 | 467 MB |
-| High | 202 | 172 | 5.6 ms | 258 | 604 MB |
-| Ultra | 115 | 105 | 9.1 ms | 260 | 1253 MB |
+| Low | 597 | 263 | 3.3 ms | 244 | 288 MB |
+| Medium | 326 | 201 | 4.5 ms | 247 | 466 MB |
+| High | 201 | 136 | 6.7 ms | 272 | 602 MB |
+| Ultra | 115 | 78 | 12.0 ms | 268 | 1251 MB |
 
 Conventions and module interfaces are in [`godot/ARCHITECTURE.md`](godot/ARCHITECTURE.md). All
 third-party assets are CC0 and listed in [`godot/assets/CREDITS.md`](godot/assets/CREDITS.md).
 
-Known limits: all fighters share one body shape, only height, colours and hair differ. There is
-no opponent AI yet, and no exported `.exe`.
+Known limits: all fighters share one body shape, only height, colours and hair differ. There is no
+exported `.exe` yet.
 
 ## Browser version (reference)
 
@@ -95,15 +119,15 @@ The settings bar has an "Opponent auto-block" checkbox for testing blocks.
 
 ## Phase status
 
-Phases 1 and 2 are done in both versions, Phase 3 only in the Godot version. The details below describe the browser version.
+Phases 1 and 2 are done in both versions, Phases 3 and 4 only in the Godot version. The details below describe the browser version.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Project setup, optimised arena, two fighter models, movement, camera, performance monitoring | **Done and tested** |
 | 2 | Striking, hit detection, blocking, health, stamina | **Done and tested** |
 | 3 | Damage, hurt states, knockdowns, knockouts | **Done and tested** (Godot only) |
-| 4 | AI, three archetypes, difficulty levels | Next |
-| 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | — |
+| 4 | AI, three archetypes, difficulty levels | **Done and tested** (Godot only) |
+| 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | Next |
 | 6 | Menus, fighter select, settings, results, restart | — |
 | 7 | Animation refinement, audio, polish, optimisation, balance | — |
 

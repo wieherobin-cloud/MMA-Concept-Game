@@ -12,6 +12,8 @@ const SLOWMO_HOLD := 1.4
 const SLOWMO_RAMP := 0.6
 ## Real seconds after the KO before the result panel appears.
 const RESULT_DELAY := 1.6
+## Demo mode (AI vs AI): seconds after the result before the next fight starts.
+const DEMO_REMATCH_DELAY := 4.0
 
 const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
@@ -36,7 +38,14 @@ var combat := CombatSystem.new()
 var combat_stats := { "hits": 0, "blocked": 0 }
 var sim_time := 0.0
 var step_count := 0
-var p2_manual := true
+## Arrows / numpad drive the blue fighter instead of the AI (debug).
+var p2_manual := false
+## Phase 4: the AI drives the blue fighter (and the red one too in demo mode).
+var ai_level: int = AIStyles.Level.NORMAL
+var ai_blue := AIController.new(&"wrestler", AIStyles.Level.NORMAL, 1)
+var ai_red: AIController = null
+var red_id: StringName = &"striker"
+var blue_id: StringName = &"wrestler"
 var auto_block := false
 
 var _render_time := 0.0
@@ -45,6 +54,8 @@ var _benchmark: Benchmark
 var _slowmo_start_us := -1
 var _result_at_us := -1
 var _finish := ""
+var _fight_seed := 0
+var _demo_rematch_us := -1
 
 
 func _ready() -> void:
@@ -63,14 +74,25 @@ func _ready() -> void:
 	perf = hud.perf_overlay  # owned and toggled (F3 / `) by the Hud
 	hud.quality_selected.connect(func(q: int) -> void: GameSettings.set_quality(q))
 	hud.auto_block_toggled.connect(func(on: bool) -> void: auto_block = on)
-	hud.p2_control_toggled.connect(func(on: bool) -> void: p2_manual = on)
+	hud.p2_control_toggled.connect(func(on: bool) -> void:
+		p2_manual = on
+		ai_blue.reset(_fight_seed * 2))  # forget what it saw before
 	hud.reset_requested.connect(reset_fight)
+	hud.fighter_selected.connect(func(corner: StringName, id: StringName) -> void:
+		if corner == &"red":
+			set_fighters(id, blue_id)
+		else:
+			set_fighters(red_id, id))
+	hud.ai_level_selected.connect(set_ai_level)
+	hud.set_p2_control(p2_manual)
 	banner = FightBanner.new()
 	hud.add_child(banner)
 
 	GameSettings.quality_changed.connect(_on_quality_changed)
 	_on_quality_changed(GameSettings.quality)
 
+	if "--demo" in OS.get_cmdline_user_args() or "--benchmark" in OS.get_cmdline_user_args():
+		set_demo(true)
 	set_fighters(&"striker", &"wrestler")
 
 	if "--benchmark" in OS.get_cmdline_user_args():
@@ -80,7 +102,12 @@ func _ready() -> void:
 		add_child(SmokeTest.new(self))
 
 
-func set_fighters(red_id: StringName, blue_id: StringName) -> void:
+func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
+	red_id = p_red_id
+	blue_id = p_blue_id
+	ai_blue.configure(blue_id, ai_level)
+	if ai_red:
+		ai_red.configure(red_id, ai_level)
 	for f: Fighter in [red, blue]:
 		if f:
 			f.queue_free()
@@ -91,11 +118,31 @@ func set_fighters(red_id: StringName, blue_id: StringName) -> void:
 	add_child(red)
 	add_child(blue)
 	hud.set_fighters(red.def, blue.def)
+	hud.set_fight_setup(red_id, blue_id, ai_level)
 	reset_fight()
+
+
+func set_ai_level(level: int) -> void:
+	ai_level = level
+	ai_blue.configure(blue_id, ai_level)
+	if ai_red:
+		ai_red.configure(red_id, ai_level)
+	hud.set_fight_setup(red_id, blue_id, ai_level)
+
+
+## Demo mode: the AI fights both corners, and a new fight starts after each finish.
+func set_demo(on: bool) -> void:
+	ai_red = AIController.new(red_id, ai_level, 1) if on else null
+	_demo_rematch_us = -1
 
 
 ## Reset positions, health, stamina and any strike in progress.
 func reset_fight() -> void:
+	_fight_seed += 1
+	ai_blue.reset(_fight_seed * 2)
+	if ai_red:
+		ai_red.reset(_fight_seed * 2 + 1)
+	_demo_rematch_us = -1
 	Engine.time_scale = 1.0
 	_slowmo_start_us = -1
 	_result_at_us = -1
@@ -127,6 +174,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed(&"reset_fight"):
 		reset_fight()
+	elif event is InputEventKey and event.pressed and (event as InputEventKey).keycode == KEY_F2:
+		set_demo(ai_red == null)
+		reset_fight()
 	else:
 		# Strike keys are edges: queue the strike for the next fixed step.
 		for action: StringName in PLAYER_STRIKES:
@@ -147,18 +197,22 @@ func _physics_process(dt: float) -> void:
 
 	var px := Input.get_axis(&"move_left", &"move_right")
 	var py := Input.get_axis(&"move_down", &"move_up")
-	_write_intent(red, basis, px, py, Input.is_action_pressed(&"move_fast"))
+	if ai_red:
+		ai_red.step(dt, red, blue, arena.bounds, red.intent, combat.fight_over)
+	else:
+		_write_intent(red, basis, px, py, Input.is_action_pressed(&"move_fast"))
+		red.commands.block = Input.is_action_pressed(&"block")
+		red.commands.body_level = Input.is_action_pressed(&"body_level")
 	if p2_manual:
 		var qx := Input.get_axis(&"p2_move_left", &"p2_move_right")
 		var qy := Input.get_axis(&"p2_move_down", &"p2_move_up")
 		_write_intent(blue, basis, qx, qy, Input.is_action_pressed(&"p2_move_fast"))
+		blue.commands.block = Input.is_action_pressed(&"p2_block")
+		blue.commands.body_level = Input.is_action_pressed(&"p2_body_level")
 	else:
-		_write_intent(blue, basis, 0.0, 0.0, false)
-
-	red.commands.block = Input.is_action_pressed(&"block")
-	red.commands.body_level = Input.is_action_pressed(&"body_level")
-	blue.commands.block = auto_block or (p2_manual and Input.is_action_pressed(&"p2_block"))
-	blue.commands.body_level = p2_manual and Input.is_action_pressed(&"p2_body_level")
+		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
+	if auto_block:
+		blue.commands.block = true
 
 	# Combat before movement: strike state machines, stamina, guard, movement modifiers.
 	combat.pre_step(dt, red, blue)
@@ -204,6 +258,8 @@ func _on_combat_event(e: CombatEvent) -> void:
 			camera.shake(1.0)
 			_crowd_hype = 1.0
 			_finish = String(StrikeData.STRIKES[e.strike].name) if e.type == &"ko" else "Referee stoppage"
+			if _benchmark:
+				return  # no slow motion while measuring frame times
 			_slowmo_start_us = Time.get_ticks_usec()
 			_result_at_us = _slowmo_start_us + int(RESULT_DELAY * 1e6)
 			Engine.time_scale = SLOWMO_SCALE
@@ -222,6 +278,8 @@ static func _short_name(f: Fighter) -> String:
 
 
 func _update_slowmo() -> void:
+	if _demo_rematch_us >= 0 and Time.get_ticks_usec() >= _demo_rematch_us:
+		reset_fight()
 	if _slowmo_start_us < 0:
 		return
 	var now := Time.get_ticks_usec()
@@ -234,6 +292,8 @@ func _update_slowmo() -> void:
 		Engine.time_scale = 1.0
 	if _result_at_us >= 0 and now >= _result_at_us:
 		_result_at_us = -1
+		if ai_red:
+			_demo_rematch_us = now + int(DEMO_REMATCH_DELAY * 1e6)
 		var w := red if combat.winner == 0 else blue
 		banner.show_result(combat.method, String(w.def.name), FightBanner.RED if combat.winner == 0 else FightBanner.BLUE, _finish, combat.fight_time)
 	if t >= SLOWMO_HOLD + SLOWMO_RAMP and _result_at_us < 0:
