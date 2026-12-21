@@ -3,7 +3,7 @@ extends TestCase
 ## start of the active phase lands on the strike's hit path end point (StrikeData `to`,
 ## y += body_drop for body-level punches), measured on the skeleton's actual bone poses.
 
-const TOLERANCE := 0.10
+const TOLERANCE := 0.01
 
 
 func _make(archetype: StringName) -> FighterVisual:
