@@ -26,6 +26,12 @@ extends RefCounted
 ## act or be hit. When the fight ends (fight_over), nobody can strike any more; the winner can
 ## still walk and celebrates.
 ##
+## Phase 5 (GrappleSystem, `grapple`): clinch, takedowns, ground positions, ground strikes and
+## the rear-naked choke (docs/phase5_grappling.md). In a grapple state the standing strike
+## machine and (except in the clinch) the guard are off and the movement is frozen; the
+## GrappleSystem places the fighters itself. A clean standing hit on a shooting fighter is a
+## counter and stuffs the shot.
+##
 ## Allocation-free in steady state: events come from a pool, scratch objects are reused.
 
 const COUNTER_MUL := 1.25
@@ -51,7 +57,10 @@ var _down_at_start: Array[bool] = [false, false]
 var _interrupt: Array[bool] = [false, false]
 var _flip := false
 
-## Fight result. winner is 0 (a) or 1 (b); method &"ko" or &"tko".
+## Phase 5 grappling (shares the event list and pool).
+var grapple := GrappleSystem.new()
+
+## Fight result. winner is 0 (a) or 1 (b); method &"ko", &"tko" or &"submission".
 var fight_over := false
 var winner := -1
 var method: StringName = &""
@@ -62,17 +71,20 @@ var fight_time := 0.0
 func _init() -> void:
 	for i in 4:
 		_pool.append(CombatEvent.new())
+	grapple.bind_events(events, _pool)
 
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	events.clear()
 	if not fight_over:
 		fight_time += dt
-	_pre_fighter(dt, a)
-	_pre_fighter(dt, b)
+	_sync_grapple_result()
+	grapple.pre_step(dt, a, b)
+	_pre_fighter(dt, a, 0)
+	_pre_fighter(dt, b, 1)
 
 
-func post_step(_dt: float, a: Variant, b: Variant) -> void:
+func post_step(dt: float, a: Variant, b: Variant) -> void:
 	# Both fighters are resolved against the state at the start of this step, so neither
 	# corner wins a simultaneous exchange just by being resolved first: strikes that
 	# connect in the same step both land (a trade), and counter interrupts are applied after.
@@ -84,27 +96,42 @@ func post_step(_dt: float, a: Variant, b: Variant) -> void:
 	_interrupt[0] = false
 	_interrupt[1] = false
 	_flip = not _flip
-	if _flip:
-		_resolve(1, b, a)
-		_resolve(0, a, b)
-	else:
-		_resolve(0, a, b)
-		_resolve(1, b, a)
+	if not grapple.active():
+		if _flip:
+			_resolve(1, b, a)
+			_resolve(0, a, b)
+		else:
+			_resolve(0, a, b)
+			_resolve(1, b, a)
 	if _interrupt[0]:
 		StrikeSystem.interrupt_strike(sa)
 	if _interrupt[1]:
 		StrikeSystem.interrupt_strike(sb)
+	_sync_grapple_result()
+	grapple.post_step(dt, a, b)
+	if grapple.fight_over and not fight_over:
+		fight_over = true
+		winner = grapple.winner
+		method = grapple.method
 
 
-func reset(a: Variant, b: Variant) -> void:
+## `seed` seeds the GrappleSystem's rolls (the default keeps old call sites working).
+func reset(a: Variant, b: Variant, seed: int = 0) -> void:
 	events.clear()
 	fight_over = false
 	winner = -1
 	_flip = false
 	method = &""
 	fight_time = 0.0
+	grapple.reset(seed)
 	_reset_fighter(a)
 	_reset_fighter(b)
+
+
+func _sync_grapple_result() -> void:
+	grapple.fight_over = fight_over
+	grapple.winner = winner
+	grapple.method = method
 
 
 # ------------------------------------------------------------------------------
@@ -117,15 +144,16 @@ func _reset_fighter(c: Variant) -> void:
 	m.reset()
 	var cmd: CombatCommands = c.commands
 	cmd.strike = &""
+	cmd.grapple = &""
 
 
-func _pre_fighter(dt: float, c: Variant) -> void:
+func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	var s: FighterCombatState = c.combat
 	var cmd: CombatCommands = c.commands
 	var mv: FighterMovement = c.movement
 	var h: HealthZones = c.health
 	DamageSystem.step(s, dt, h)
-	var out := DamageSystem.incapacitated(s) or fight_over
+	var out := DamageSystem.incapacitated(s) or fight_over or grapple.locks_strikes(index)
 	if out:
 		# No strikes: drop the key press and the buffer.
 		cmd.strike = &""
@@ -139,6 +167,10 @@ func _pre_fighter(dt: float, c: Variant) -> void:
 	s.prev_guard = s.guard
 	var guard_held := ((cmd.block and not striking and s.hitstun <= 0.0) or s.blockstun > 0.0) \
 			and not DamageSystem.incapacitated(s)
+	var g_guard := grapple.guard_override(index, cmd.block)
+	if g_guard >= 0:
+		# Covering up / hand fighting on the ground also works while doubled over.
+		guard_held = g_guard == 1 and not s.ko and s.down_state == &""
 	s.guard = DefenseSystem.step_guard(s.guard, guard_held, dt)
 
 	# Regen delay counts from the END of a strike.
@@ -167,6 +199,7 @@ func _pre_fighter(dt: float, c: Variant) -> void:
 	m.speed_mul = spd
 	m.accel_mul = 1.0
 	m.can_rotate = rotate
+	grapple.apply_modifiers(index, m)
 
 
 func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
@@ -227,8 +260,11 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	else:
 		zone = &"legs"
 	var defender_striking := ds.strike != &""
-	var blocked := DefenseSystem.is_blocked(ds.guard, defender_striking, zone, dm.x, dm.z, dm.yaw, am.x, am.z)
-	var counter := not blocked and defender_striking and ds.phase == &"startup"
+	# A shooting defender cannot block; a clean hit stuffs the shot and counts as a counter.
+	var shooting := grapple.is_shooting(1 - attacker_index)
+	var blocked := not shooting \
+			and DefenseSystem.is_blocked(ds.guard, defender_striking, zone, dm.x, dm.z, dm.yaw, am.x, am.z)
+	var counter := not blocked and ((defender_striking and ds.phase == &"startup") or shooting)
 
 	var is_punch: bool = def.kind == &"punch"
 	var level_mul := BODY_PUNCH_MUL if is_punch and body else 1.0
@@ -301,6 +337,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	e.counter = counter
 	e.position = impact
 	events.append(e)
+	if shooting and not blocked:
+		grapple.on_clean_standing_hit(1 - attacker_index)
 
 	# Phase 3: hurt states, knockdowns, the end of the fight.
 	if blocked or fight_over:

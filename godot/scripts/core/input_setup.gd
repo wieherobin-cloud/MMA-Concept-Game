@@ -2,7 +2,7 @@ class_name InputSetup
 ## Registers every InputMap action of the game in code (layout independent).
 ##
 ## Keyboard bindings use `physical_keycode`, so they stay on the same physical keys on
-## QWERTY, QWERTZ, AZERTY, ... The player (red corner) also gets gamepad bindings.
+## QWERTY, QWERTZ, AZERTY, ... Gamepads are handled by PadInput, not by the InputMap.
 ## `register_actions()` is idempotent: existing actions are erased and rebuilt.
 
 const DEADZONE := 0.2
@@ -24,6 +24,10 @@ const PLAYER_KEYS := {
 	&"strike_head_kick": [KEY_L],
 	&"body_level": [KEY_Q],
 	&"block": [KEY_SPACE],
+	# Phase 5 grappling (edge-triggered commands).
+	&"grapple_clinch": [KEY_E],
+	&"grapple_takedown": [KEY_F],
+	&"grapple_advance": [KEY_G],
 }
 
 ## Debug opponent (blue corner) keyboard bindings.
@@ -42,6 +46,9 @@ const P2_KEYS := {
 	&"p2_strike_head_kick": [KEY_KP_9],
 	&"p2_block": [KEY_KP_0],
 	&"p2_body_level": [KEY_KP_PERIOD],
+	&"p2_grapple_clinch": [KEY_KP_DIVIDE],
+	&"p2_grapple_takedown": [KEY_KP_MULTIPLY],
+	&"p2_grapple_advance": [KEY_KP_SUBTRACT],
 }
 
 ## Global / debug bindings.
@@ -49,21 +56,6 @@ const GLOBAL_KEYS := {
 	&"reset_fight": [KEY_R],
 	&"toggle_perf": [KEY_F3, KEY_QUOTELEFT],
 	&"toggle_help": [KEY_F1],
-}
-
-## Player gamepad buttons (Xbox layout names).
-const PAD_BUTTONS := {
-	&"strike_jab": JOY_BUTTON_X,
-	&"strike_cross": JOY_BUTTON_Y,
-	&"strike_lead_hook": JOY_BUTTON_A,
-	&"strike_rear_hook": JOY_BUTTON_B,
-	&"strike_uppercut": JOY_BUTTON_DPAD_UP,
-	&"strike_leg_kick": JOY_BUTTON_DPAD_DOWN,
-	&"strike_body_kick": JOY_BUTTON_DPAD_LEFT,
-	&"strike_head_kick": JOY_BUTTON_DPAD_RIGHT,
-	&"block": JOY_BUTTON_RIGHT_SHOULDER,
-	&"body_level": JOY_BUTTON_LEFT_SHOULDER,
-	&"reset_fight": JOY_BUTTON_BACK,
 }
 
 
@@ -94,17 +86,8 @@ static func register_actions() -> void:
 	rctrl.location = KEY_LOCATION_RIGHT
 	InputMap.action_add_event(&"p2_move_fast", rctrl)
 
-	# Gamepad (player): left stick, face buttons / d-pad strikes, shoulders, right trigger.
-	_add_axis(&"move_left", JOY_AXIS_LEFT_X, -1.0)
-	_add_axis(&"move_right", JOY_AXIS_LEFT_X, 1.0)
-	_add_axis(&"move_up", JOY_AXIS_LEFT_Y, -1.0)
-	_add_axis(&"move_down", JOY_AXIS_LEFT_Y, 1.0)
-	_add_axis(&"move_fast", JOY_AXIS_TRIGGER_RIGHT, 1.0)
-	for a: StringName in PAD_BUTTONS:
-		var jb := InputEventJoypadButton.new()
-		jb.button_index = PAD_BUTTONS[a] as JoyButton
-		jb.device = -1
-		InputMap.action_add_event(a, jb)
+	# Gamepads are not in the InputMap: PadInput reads each device directly (per-player
+	# DualShock 4 layout, no double bindings with the keyboard actions).
 
 
 static func _add_key(action: StringName, k: int) -> void:
@@ -112,12 +95,4 @@ static func _add_key(action: StringName, k: int) -> void:
 		return
 	var ev := InputEventKey.new()
 	ev.physical_keycode = k as Key
-	InputMap.action_add_event(action, ev)
-
-
-static func _add_axis(action: StringName, axis: JoyAxis, dir: float) -> void:
-	var ev := InputEventJoypadMotion.new()
-	ev.axis = axis
-	ev.axis_value = dir
-	ev.device = -1
 	InputMap.action_add_event(action, ev)

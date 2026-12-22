@@ -90,7 +90,9 @@ func test_hard_defends_more_than_easy() -> void:
 
 
 func test_no_strikes_at_a_downed_opponent_or_after_the_fight() -> void:
-	var duel := _vs_dummy(&"striker", AIStyles.Level.HARD, 1.0)
+	# Normal: since Phase 5 a Hard striker may dive on a downed opponent (and then strike on
+	# the ground legitimately); dives are tested in test_ai_grapple.gd.
+	var duel := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.0)
 	duel.b.combat.down_state = &"down"
 	duel.b.combat.down_duration = 100.0
 	for i in 120:

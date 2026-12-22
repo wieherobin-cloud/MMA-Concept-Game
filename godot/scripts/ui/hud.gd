@@ -48,7 +48,31 @@ const STRIKE_NAMES := {
 	# camelCase ids of the TS prototype, in case they leak through
 	&"leadHook": "LEAD HOOK", &"rearHook": "REAR HOOK", &"legKick": "LEG KICK",
 	&"bodyKick": "BODY KICK", &"headKick": "HEAD KICK",
+	# Phase 5 ground / clinch strikes
+	&"g_punch": "G&P", &"g_elbow": "ELBOW", &"g_body": "BODY", &"g_up_punch": "UP PUNCH",
+	&"knee": "KNEE", &"short_punch": "SHORT",
 }
+
+## Phase 5 grapple states as shown in the position label under the VS badge.
+const GRAPPLE_STATE_NAMES := {
+	&"clinch": "CLINCH", &"takedown": "TAKEDOWN", &"guard": "GUARD", &"half_guard": "HALF GUARD",
+	&"side_control": "SIDE CONTROL", &"mount": "MOUNT", &"back": "BACK CONTROL",
+	&"standup": "STAND-UP",
+}
+## States whose label names the top corner ("MOUNT · RED TOP"); `back` gets "· RED" only.
+const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount"]
+## Grapple CombatEvent types shown as a line in the event feed. `position` / `sweep` show
+## the new state (event `strike`) instead. `submission` is left to the FightBanner.
+const GRAPPLE_EVENT_NAMES := {
+	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
+	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
+	&"standup": "STAND-UP", &"choke": "CHOKE LOCKED", &"choke_escape": "CHOKE ESCAPE",
+}
+## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
+const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
+const CORNER_TAGS: Array[String] = ["RED", "BLUE", "REF"]
+const GRAPPLE_TOP := 74.0
+const CHOKE_W := 360.0
 
 const QUALITY_NAMES: Array[String] = ["Low", "Medium", "High", "Ultra"]
 const FIGHTER_IDS: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
@@ -62,14 +86,65 @@ const HELP_RED: Array[String] = [
 	"[I] rear hook   [O] uppercut",
 	"[N] leg   [M] body   [L] head kick",
 	"hold [Q] body shots   hold [Space] block",
+	"[E] clinch   [F] takedown / sprawl",
+	"[G] advance / escape / fight hands",
 ]
 const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
 	"Num [1][2][4][5][6] punches",
 	"Num [7][8][9] kicks   [0] block",
 	"Num [.] body level",
+	"Num [/] clinch  [*] takedown  [-] advance",
 	"[R] reset  [F2] AI vs AI  [F3] perf  [F1] help",
 ]
+## Controller help (PS4 / DualShock 4, see PadInput). `{sq}` `{tri}` `{x}` `{o}` become drawn
+## face-button glyphs (font independent), `[L1]` etc. keycaps.
+const HELP_PAD: Array[String] = [
+	"[L-STICK] move   hold [R1] fast",
+	"{sq} jab   {tri} cross   {x} leg kick   {o} body kick",
+	"hold [L1] + {sq} lead hook   {tri} rear hook",
+	"hold [L1] + {x} uppercut   {o} head kick",
+	"hold [R2] block   hold [L2] body shots",
+	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
+	"[R-STICK] flick ← → advance / escape / hands",
+]
+const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
+const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
+const PAD_GLYPHS := {"sq": 0, "tri": 1, "x": 2, "o": 3}
+
+
+## A DualShock face button: dark round cap with the coloured □ / △ / ✕ / ○ drawn as lines,
+## so it does not depend on the font having those glyphs.
+class PadGlyph extends Control:
+	const COLORS: Array[Color] = [Color(0.96, 0.56, 0.78), Color(0.3, 0.88, 0.72),
+		Color(0.5, 0.7, 1.0), Color(1.0, 0.42, 0.42)]
+	var shape := 0
+
+	func _init(s: int) -> void:
+		shape = s
+		custom_minimum_size = Vector2(22, 22)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		draw_circle(c, r, Color(0.12, 0.125, 0.155))
+		draw_circle(c, r - 0.5, Color(1, 1, 1, 0.26), false, 1.0, true)
+		var col := COLORS[shape]
+		var k := r * 0.48
+		match shape:
+			0:
+				draw_rect(Rect2(c - Vector2(k, k) * 0.9, Vector2(k, k) * 1.8), col, false, 1.8)
+			1:
+				var pts := PackedVector2Array([c + Vector2(0, -k * 1.05), c + Vector2(k * 1.0, k * 0.72),
+					c + Vector2(-k * 1.0, k * 0.72), c + Vector2(0, -k * 1.05)])
+				draw_polyline(pts, col, 1.8, true)
+			2:
+				draw_line(c + Vector2(-k, -k), c + Vector2(k, k), col, 2.0, true)
+				draw_line(c + Vector2(k, -k), c + Vector2(-k, k), col, 2.0, true)
+			3:
+				draw_circle(c, k, col, false, 1.8, true)
 
 
 ## Per-zone bar state (damage trail etc.).
@@ -141,8 +216,11 @@ var _font_caps: FontVariation
 var _health_grad: Gradient
 var _plates: Array = [] # [red Plate, blue Plate]
 var _help: Control
+var _help_keys: Array[Control] = [] # [red, blue] keyboard help lines
+var _help_pad: Array[Control] = []  # [red, blue] controller help lines
 var _quality: OptionButton
 var _perf_btn: Button
+var _settings_panel: Control
 var _auto_block: CheckBox
 var _p2_control: CheckBox
 var _red_pick: OptionButton
@@ -153,6 +231,22 @@ var _sb_guard_on: StyleBoxFlat
 var _sb_guard_off: StyleBoxFlat
 var _sb_tag_counter: StyleBoxFlat
 var _sb_tag_blocked: StyleBoxFlat
+var _sb_tag_corner: Array[StyleBoxFlat] = [] # [red, blue, referee]
+
+# Phase 5 grapple position label + choke meter (cached: Controls only touched on change).
+var _grapple_box: VBoxContainer
+var _pos_panel: PanelContainer
+var _pos_label: Label
+var _pos_sb: Array[StyleBoxFlat] = [] # [red, blue, neutral]
+var _choke_panel: PanelContainer
+var _choke_bar: HudBar
+var _choke_caption: Label
+var _choke_tap: Label
+var _g_state: StringName = &""
+var _g_corner: StringName = &""
+var _g_choke_pm := 0
+var _g_choke_corner: StringName = &""
+var _g_tap_hot := false
 
 
 static func to_permille(v: float, max_v: float) -> int:
@@ -184,6 +278,7 @@ func _ready() -> void:
 	_plates.append(_build_plate(false))
 	_plates.append(_build_plate(true))
 	_build_center_badge()
+	_build_grapple()
 	_build_help()
 	_build_settings()
 
@@ -222,19 +317,22 @@ func update_combat(red: Object, blue: Object, now_ms: float) -> void:
 	_update_plate(_plates[1], blue, now_ms)
 
 
-## Duck-typed CombatEvent: `type` (&"hit"/&"blocked"), `strike`, `damage`, `counter`.
+## Duck-typed CombatEvent: `type`, `attacker` (optional; -1 = referee), `strike`, `damage`,
+## `counter`. `&"hit"` / `&"blocked"` show a hit popup under the defender's plate. Phase 5
+## grapple types (GRAPPLE_EVENT_NAMES) show a short line, tagged with the corner that won the
+## exchange, under the plate of the fighter it happened to (referee lines go to both feeds).
+## Every other type (rocked, ko, submission, ...) is ignored: the FightBanner shows those.
 func show_combat_event(e: Object, attacker_corner: StringName) -> void:
+	var type: StringName = StringName(e.get(&"type"))
+	if GRAPPLE_EVENT_NAMES.has(type):
+		_show_grapple_event(e, type, attacker_corner)
+		return
+	if type != &"hit" and type != &"blocked":
+		return
 	var defender: Plate = _plates[1] if attacker_corner == &"red" else _plates[0]
-	var p: HitPopup = defender.popups[defender.next_popup]
-	defender.next_popup = (defender.next_popup + 1) % POPUPS_PER_SIDE
-	var row := defender.row_counter % POPUP_ROWS
-	defender.row_counter += 1
-	# A new popup takes over its row: retire whatever still sits there.
-	for other: HitPopup in defender.popups:
-		if other != p and other.age >= 0.0 and is_equal_approx(other.base_y, row * POPUP_ROW_H):
-			other.age = POPUP_LIFE_S
+	var p := _claim_popup(defender)
 
-	var blocked: bool = e.get(&"type") == &"blocked"
+	var blocked: bool = type == &"blocked"
 	var counter: bool = bool(e.get(&"counter"))
 	var dmg: float = float(e.get(&"damage"))
 	var strike: StringName = StringName(e.get(&"strike"))
@@ -255,12 +353,60 @@ func show_combat_event(e: Object, attacker_corner: StringName) -> void:
 	p.dmg.text = "-%.1f" % dmg
 	p.dmg.add_theme_color_override(&"font_color",
 		Color(0.67, 0.7, 0.78) if blocked else Color(1.0, 0.42, 0.36))
-	p.base_y = row * POPUP_ROW_H
-	if p.age < 0.0:
-		_active_popups += 1
-	p.age = 0.0
-	p.row.visible = true
-	_animate_popup(p)
+	_start_popup(p)
+
+
+## Phase 5: grapple position label and RNC meter. Call every frame. `state` is
+## GrappleSystem.state (&"" = free: hidden), `top_corner` &"red"/&"blue" (the top / control
+## fighter, i.e. the choker), `choke` 0..1 (meter shown while > 0). Nothing is touched
+## unless a shown value changed.
+func update_grapple(state: StringName, top_corner: StringName, choke: float) -> void:
+	if state != _g_state or top_corner != _g_corner:
+		_g_state = state
+		_g_corner = top_corner
+		_pos_panel.visible = state != &""
+		if state != &"":
+			_pos_label.text = grapple_label(state, top_corner)
+			var ci := _corner_index(top_corner)
+			_pos_panel.add_theme_stylebox_override(&"panel", _pos_sb[ci])
+			_pos_label.add_theme_color_override(&"font_color",
+				TEXT if ci == 2 else (RED if ci == 0 else BLUE).lightened(0.55))
+	var pm := to_permille(choke, 1.0)
+	if pm != _g_choke_pm or (pm > 0 and top_corner != _g_choke_corner):
+		var was_on := _g_choke_pm > 0
+		_g_choke_pm = pm
+		_choke_panel.visible = pm > 0
+		if pm > 0:
+			if top_corner != _g_choke_corner or not was_on:
+				_g_choke_corner = top_corner
+				var c := BLUE if top_corner == &"blue" else RED
+				_choke_bar.track_color = Color(c, 0.14)
+				_choke_bar.queue_redraw()
+			var col := BLUE if _g_choke_corner == &"blue" else RED
+			# Attacker's colour, brightening as the tap gets close.
+			_choke_bar.set_values(pm, pm, col.lightened(0.3 * clampf((choke - 0.5) / 0.5, 0.0, 1.0)))
+			var hot := pm >= 750
+			if hot != _g_tap_hot:
+				_g_tap_hot = hot
+				_choke_tap.add_theme_color_override(&"font_color", Color(1.0, 0.8, 0.25) if hot else TEXT_DIM)
+	if _g_tap_hot and _g_choke_pm > 0:
+		# Urgent pulse on the TAP end, from the shared clock.
+		_choke_tap.modulate.a = lerpf(0.45, 1.0, 0.5 + 0.5 * cos(Time.get_ticks_msec() / 220.0 * PI))
+	elif _choke_tap.modulate.a != 1.0:
+		_choke_tap.modulate.a = 1.0
+
+
+## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).
+static func grapple_label(state: StringName, top_corner: StringName) -> String:
+	var n: String = GRAPPLE_STATE_NAMES.get(state, String(state).replace("_", " ").to_upper())
+	if top_corner == &"":
+		return n
+	var c := String(top_corner).to_upper()
+	if state in GRAPPLE_TOP_STATES:
+		return "%s  ·  %s TOP" % [n, c]
+	if state == &"back":
+		return "%s  ·  %s" % [n, c]
+	return n
 
 
 ## Reflects the current quality without emitting `quality_selected`.
@@ -296,8 +442,51 @@ func toggle_perf() -> void:
 	perf_toggled.emit()
 
 
+## While a corner's gamepad is connected, its help column shows the controller layout.
+func set_pad_connected(p1: bool, p2: bool) -> void:
+	for side in 2:
+		var pad := p1 if side == 0 else p2
+		if _help_pad[side].visible != pad:
+			_help_pad[side].visible = pad
+			_help_keys[side].visible = not pad
+	_help.reset_size()
+
+
 func set_help_visible(on: bool) -> void:
 	_help.visible = on
+
+
+func is_help_visible() -> bool:
+	return _help.visible
+
+
+## Debug UI: the controls help (F1 / touchpad still toggle it), the settings bar (fighter /
+## AI / quality dropdowns) and the perf overlay (F3 still toggles it). Game turns it off when
+## the Phase 6 menu drives the fights; it stays on for --nomenu, --smoke, --benchmark, --demo.
+func set_debug_ui(on: bool) -> void:
+	_help.visible = on
+	_settings_panel.visible = on
+	set_perf_visible(on)
+
+
+func is_settings_bar_visible() -> bool:
+	return _settings_panel.visible
+
+
+## Retires every hit / grapple popup at once (new fight: nothing from the last one lingers).
+func clear_events() -> void:
+	for plate: Plate in _plates:
+		for p: HitPopup in plate.popups:
+			p.age = -1.0
+			p.row.visible = false
+		plate.next_popup = 0
+		plate.row_counter = 0
+	_active_popups = 0
+
+
+## Number of popups currently showing (tests).
+func active_popup_count() -> int:
+	return _active_popups
 
 
 # ------------------------------------------------------------------------------ per frame
@@ -336,6 +525,61 @@ func _animate_popup(p: HitPopup) -> void:
 	p.row.position.y = p.base_y + y
 	p.panel.pivot_offset = p.panel.size * 0.5
 	p.panel.scale = Vector2(s, s)
+
+
+## Next pooled popup of a plate's feed; retires whatever still sits in its row.
+func _claim_popup(plate: Plate) -> HitPopup:
+	var p: HitPopup = plate.popups[plate.next_popup]
+	plate.next_popup = (plate.next_popup + 1) % POPUPS_PER_SIDE
+	var row := plate.row_counter % POPUP_ROWS
+	plate.row_counter += 1
+	for other: HitPopup in plate.popups:
+		if other != p and other.age >= 0.0 and is_equal_approx(other.base_y, row * POPUP_ROW_H):
+			other.age = POPUP_LIFE_S
+	p.base_y = row * POPUP_ROW_H
+	return p
+
+
+func _start_popup(p: HitPopup) -> void:
+	if p.age < 0.0:
+		_active_popups += 1
+	p.age = 0.0
+	p.row.visible = true
+	_animate_popup(p)
+
+
+static func _corner_index(corner: StringName) -> int:
+	if corner == &"red":
+		return 0
+	if corner == &"blue":
+		return 1
+	return 2
+
+
+func _show_grapple_event(e: Object, type: StringName, attacker_corner: StringName) -> void:
+	var att: Variant = e.get(&"attacker")
+	var referee := att != null and int(att) < 0
+	var credit := 2 if referee else _corner_index(attacker_corner)
+	if credit < 2 and type in GRAPPLE_EVENTS_CREDIT_OTHER:
+		credit = 1 - credit
+	var text: String = GRAPPLE_EVENT_NAMES[type]
+	if type == &"position":
+		var st := StringName(e.get(&"strike"))
+		text = GRAPPLE_STATE_NAMES.get(st, text)
+	elif type == &"clinch_break" and referee:
+		text = "BREAK"
+	for i in 2:
+		# Line goes under the plate of the fighter it happened to (like hits); referee: both.
+		if credit < 2 and i == credit:
+			continue
+		var p := _claim_popup(_plates[i])
+		p.name_label.text = text
+		p.tag.text = CORNER_TAGS[credit]
+		p.tag_panel.add_theme_stylebox_override(&"panel", _sb_tag_corner[credit])
+		p.tag.add_theme_color_override(&"font_color", Color.WHITE if credit < 2 else Color(0.08, 0.07, 0.05))
+		p.tag_panel.visible = true
+		p.dmg.visible = false
+		_start_popup(p)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -750,6 +994,10 @@ func _build_popups(p: Plate, mirrored: bool, defender_accent: Color) -> void:
 		_sb_tag_counter.content_margin_right = 7
 		_sb_tag_blocked = _sb_tag_counter.duplicate() as StyleBoxFlat
 		_sb_tag_blocked.bg_color = Color(0.18, 0.43, 0.72)
+		for c: Color in [RED, BLUE, Color(0.85, 0.85, 0.88)]:
+			var t := _sb_tag_counter.duplicate() as StyleBoxFlat
+			t.bg_color = c
+			_sb_tag_corner.append(t)
 
 	var sb := _flat(Color(0.04, 0.045, 0.06, 0.9), defender_accent, 0, 3)
 	if mirrored:
@@ -827,6 +1075,67 @@ func _build_center_badge() -> void:
 	_root.add_child(badge)
 
 
+## Position label + choke meter, centred under the VS badge (between the two plates).
+func _build_grapple() -> void:
+	_grapple_box = VBoxContainer.new()
+	_grapple_box.name = "Grapple"
+	_grapple_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grapple_box.add_theme_constant_override(&"separation", 8)
+	_grapple_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_grapple_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_grapple_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_grapple_box.offset_top = GRAPPLE_TOP
+	_root.add_child(_grapple_box)
+
+	for c: Color in [RED, BLUE, Color(0.85, 0.85, 0.9)]:
+		var sb := _flat(Color(0.045, 0.05, 0.065, 0.86), Color(c, 0.9), 0, 3)
+		sb.border_width_bottom = 2
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 3
+		sb.shadow_color = Color(0, 0, 0, 0.4)
+		sb.shadow_size = 6
+		_pos_sb.append(sb)
+	_pos_panel = PanelContainer.new()
+	_pos_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pos_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_pos_panel.add_theme_stylebox_override(&"panel", _pos_sb[2])
+	_pos_label = _label("", _font_caps, 15, TEXT)
+	_pos_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pos_panel.add_child(_pos_label)
+	_pos_panel.visible = false
+	_grapple_box.add_child(_pos_panel)
+
+	_choke_panel = PanelContainer.new()
+	_choke_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_choke_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var csb := _flat(Color(0.045, 0.05, 0.065, 0.86), Color(1, 1, 1, 0.1), 1, 3)
+	csb.content_margin_left = 12
+	csb.content_margin_right = 12
+	csb.content_margin_top = 5
+	csb.content_margin_bottom = 6
+	csb.shadow_color = Color(0, 0, 0, 0.4)
+	csb.shadow_size = 6
+	_choke_panel.add_theme_stylebox_override(&"panel", csb)
+	var h := _hbox(10)
+	_choke_panel.add_child(h)
+	_choke_caption = _label("CHOKE", _font_caps, 12, TEXT_DIM)
+	_choke_caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_choke_bar = HudBar.new()
+	_choke_bar.ticks = 4
+	_choke_bar.custom_minimum_size = Vector2(CHOKE_W - 120.0, 12)
+	_choke_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_choke_bar.set_values(0, 0, RED)
+	_choke_tap = _label("TAP", _font_name, 22, TEXT_DIM)
+	_choke_tap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(_choke_caption)
+	h.add_child(_choke_bar)
+	h.add_child(_choke_tap)
+	_choke_panel.visible = false
+	_grapple_box.add_child(_choke_panel)
+
+
 func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	var n: String = str(def.get(&"name", def.get("name", "Fighter")))
 	var a: String = str(def.get(&"archetype", def.get("archetype", "")))
@@ -851,22 +1160,36 @@ func _keycap(text: String) -> PanelContainer:
 	return pc
 
 
+func _help_block(lines: Array[String]) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override(&"separation", 4)
+	for line: String in lines:
+		v.add_child(_help_line(line))
+	return v
+
+
+## `[Key]` becomes a keycap, `{sq}` / `{tri}` / `{x}` / `{o}` a drawn DualShock face button.
 func _help_line(spec: String) -> HBoxContainer:
 	var h := _hbox(3)
 	var i := 0
 	var buf := ""
 	while i < spec.length():
 		var ch := spec[i]
-		if ch == "[":
-			var j := spec.find("]", i + 1)
+		if ch == "[" or ch == "{":
+			var j := spec.find("]" if ch == "[" else "}", i + 1)
 			if buf.strip_edges() != "":
 				h.add_child(_label(" " + buf.strip_edges() + " ", _font_reg, 14, Color(1, 1, 1, 0.78)))
 			elif buf != "" and h.get_child_count() > 0:
 				h.add_child(_spacer(4))
 			buf = ""
-			var cap := _keycap(spec.substr(i + 1, j - i - 1))
-			cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			h.add_child(cap)
+			var token := spec.substr(i + 1, j - i - 1)
+			if ch == "{":
+				h.add_child(PadGlyph.new(PAD_GLYPHS[token]))
+			else:
+				var cap := _keycap(token)
+				cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				h.add_child(cap)
 			i = j + 1
 		else:
 			buf += ch
@@ -912,8 +1235,15 @@ func _build_help() -> void:
 		th.add_child(dot)
 		th.add_child(_label("YOU · RED" if side == 0 else "OPPONENT · BLUE (DEBUG)", _font_caps, 12, TEXT_DIM))
 		v.add_child(th)
-		for line: String in (HELP_RED if side == 0 else HELP_BLUE):
-			v.add_child(_help_line(line))
+		var keys := _help_block(HELP_RED if side == 0 else HELP_BLUE)
+		v.add_child(keys)
+		var pad_lines: Array[String] = HELP_PAD.duplicate()
+		pad_lines.append(HELP_PAD_P1_GLOBAL if side == 0 else HELP_KEYS_GLOBAL)
+		var pad := _help_block(pad_lines)
+		pad.visible = false
+		v.add_child(pad)
+		_help_keys.append(keys)
+		_help_pad.append(pad)
 	_root.add_child(panel)
 	_help = panel
 
@@ -921,6 +1251,7 @@ func _build_help() -> void:
 func _build_settings() -> void:
 	var panel := PanelContainer.new()
 	panel.name = "Settings"
+	_settings_panel = panel
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN

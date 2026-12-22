@@ -47,7 +47,7 @@ func assert_ne(actual: Variant, unexpected: Variant, msg: String = "") -> bool:
 func assert_near(actual: float, expected: float, eps: float, msg: String = "") -> bool:
 	var ok := absf(actual - expected) <= eps
 	if not ok:
-		fail("expected %.9f +- %g, got %.9f%s" % [expected, eps, actual, _ctx(msg)])
+		fail("expected %.9f +- %s, got %.9f%s" % [expected, eps, actual, _ctx(msg)])
 	return ok
 
 

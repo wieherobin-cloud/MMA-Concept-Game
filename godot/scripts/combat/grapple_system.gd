@@ -1,0 +1,1235 @@
+class_name GrappleSystem
+extends RefCounted
+## Phase 5 grappling: clinch, takedowns, ground positions, ground strikes, the rear-naked
+## choke, referee stand-ups. Contract and numbers: docs/phase5_grappling.md and GrappleData.
+## Owned by CombatSystem as `combat.grapple`; CombatSystem calls
+##   pre_step(dt, a, b)   before the strike machines: timers, consumes commands.grapple and
+##                        (in grapple states) the strike keys, starts timed actions
+##   post_step(dt, a, b)  after movement + separation + cage: resolves actions, ground strikes,
+##                        the choke, pair timers, writes the layout and the per-fighter view
+## and asks it for movement modifiers (apply_modifiers), the guard (guard_override) and
+## whether standing strikes are locked (locks_strikes).
+##
+## Each fighter has one timed action slot (contract section 5). Position actions (advance,
+## escape, sweep, getup) are rolled when they start and the outcome is revealed at their end
+## (`action_ok_of`); a finished action stays visible for that one step. Strikes land when
+## their time crosses `windup`.
+##
+## Deterministic: every roll comes from the seeded RandomNumberGenerator (reset(seed)).
+## Test hook: force_roll >= 0 replaces the random number (0 = always succeeds, 0.99 = always
+## fails, since chances are clamped to [0.05, 0.95]). No allocations per step.
+
+## Pair state: &"", &"clinch", &"takedown", &"guard", &"half_guard", &"side_control",
+## &"mount", &"back", &"standup".
+var state: StringName = &""
+## Top fighter on the ground / shooter in a takedown / `control` in the clinch; -1 when free.
+var top: int = -1
+var prev_state: StringName = &""
+var prev_top: int = -1
+## Seconds since the current state began (and its value one step earlier).
+var state_time: float = 0.0
+var prev_state_time: float = 0.0
+## Layout anchor: the bottom (clinch: held) fighter's hips and facing.
+var anchor_x: float = 0.0
+var anchor_z: float = 0.0
+var anchor_yaw: float = 0.0
+## RNC progress 0..1 and whether the choke is locked.
+var choke: float = 0.0
+var prev_choke: float = 0.0
+var choke_active: bool = false
+## Seconds until the top may try to sink a choke again.
+var choke_cooldown: float = 0.0
+## Seconds on the ground without a landed strike or position change.
+var stall_time: float = 0.0
+## Index of the fighter who tapped, -1 none.
+var tapped: int = -1
+var cage_inradius: float = GrappleData.CAGE_INRADIUS
+## Test hook, see the header.
+var force_roll: float = -1.0
+## Clamped chance of the most recent roll (tests, debugging).
+var last_chance: float = 0.0
+
+## Fight result. CombatSystem mirrors its own result into these before each call and copies
+## a finish decided here (submission, ground-and-pound) back.
+var fight_over: bool = false
+var winner: int = -1
+var method: StringName = &""
+
+var _rng := RandomNumberGenerator.new()
+var _events: Array[CombatEvent] = []
+var _pool: Array[CombatEvent] = []
+var _c: Array = [null, null]
+var _dt: float = 1.0 / 60.0
+var _flip: bool = false
+## Takedown state: length, the state it lands in, and whether it slams (shoot / trip).
+var _takedown_len: float = GrappleData.TAKEDOWN_TIME
+var _landing: StringName = &""
+var _slam: bool = false
+var _post_fight: float = 0.0
+## Loser frozen in its last grapple pose after a finish on the ground (-1 none).
+var _frozen: int = -1
+
+# Per fighter.
+var _act: Array[StringName] = [&"", &""]
+var _act_time := PackedFloat64Array([0.0, 0.0])
+var _act_prev := PackedFloat64Array([0.0, 0.0])
+var _act_len := PackedFloat64Array([0.0, 0.0])
+var _act_ok: Array[bool] = [false, false]
+var _act_done: Array[bool] = [false, false]
+## Pre-rolled outcome of a position action.
+var _act_pending: Array[bool] = [false, false]
+## shoot / trip: the opponent sprawled; choke_sink: the bottom blocked; strikes: landed.
+var _act_flag: Array[bool] = [false, false]
+var _break_cd := PackedFloat64Array([0.0, 0.0])
+var _sweep_cd := PackedFloat64Array([0.0, 0.0])
+## Start-of-step snapshot: the fighter was shooting (free) / tripping (clinch). Sprawls are
+## decided from it, so the order in which the two commands are read does not matter.
+var _was_shooting: Array[bool] = [false, false]
+var _was_tripping: Array[bool] = [false, false]
+# Layout poses and stand-up targets.
+var _px := PackedFloat64Array([0.0, 0.0])
+var _pz := PackedFloat64Array([0.0, 0.0])
+var _pyaw := PackedFloat64Array([0.0, 0.0])
+var _sx := PackedFloat64Array([0.0, 0.0])
+var _sz := PackedFloat64Array([0.0, 0.0])
+var _syaw := PackedFloat64Array([0.0, 0.0])
+var _tgx: float = 0.0
+var _tgz: float = 0.0
+var _tgyaw: float = 0.0
+var _nx := PackedFloat64Array()
+var _nz := PackedFloat64Array()
+
+
+func _init() -> void:
+	_nx.resize(8)
+	_nz.resize(8)
+	for k in 8:
+		_nx[k] = sin(float(k) * PI / 4.0)
+		_nz[k] = cos(float(k) * PI / 4.0)
+
+
+## Share CombatSystem's event list and pool (events are appended as pool[events.size()]).
+func bind_events(events: Array[CombatEvent], pool: Array[CombatEvent]) -> void:
+	_events = events
+	_pool = pool
+
+
+func reset(seed: int) -> void:
+	_rng.seed = seed
+	state = &""
+	top = -1
+	prev_state = &""
+	prev_top = -1
+	state_time = 0.0
+	prev_state_time = 0.0
+	anchor_x = 0.0
+	anchor_z = 0.0
+	anchor_yaw = 0.0
+	choke = 0.0
+	prev_choke = 0.0
+	choke_active = false
+	choke_cooldown = 0.0
+	stall_time = 0.0
+	tapped = -1
+	last_chance = 0.0
+	force_roll = -1.0
+	fight_over = false
+	winner = -1
+	method = &""
+	_flip = false
+	_takedown_len = GrappleData.TAKEDOWN_TIME
+	_landing = &""
+	_slam = false
+	_post_fight = 0.0
+	_frozen = -1
+	for i in 2:
+		_clear_action(i)
+		_break_cd[i] = 0.0
+		_sweep_cd[i] = 0.0
+
+
+# ------------------------------------------------------------------------------
+# Queries
+
+func active() -> bool:
+	return state != &""
+
+
+## Any grapple state except the standing clinch.
+func on_ground() -> bool:
+	return state != &"" and state != &"clinch"
+
+
+func role_of(i: int) -> StringName:
+	return _role_in(state, top, i)
+
+
+func action_of(i: int) -> StringName:
+	return _act[i]
+
+
+func action_time_of(i: int) -> float:
+	return _act_time[i]
+
+
+## Total length of the current action; 0 for the open-ended &"choking".
+func action_len_of(i: int) -> float:
+	return _act_len[i]
+
+
+## Outcome of the action, known at its end (false until then).
+func action_ok_of(i: int) -> bool:
+	return _act_ok[i]
+
+
+## Fighter i runs a shoot right now (a clean standing hit stuffs it).
+func is_shooting(i: int) -> bool:
+	return _act[i] == &"shoot" and not _act_done[i]
+
+
+## Standing strikes are off for fighter i (grapple state, or a free-state grapple action).
+func locks_strikes(i: int) -> bool:
+	return state != &"" or i == _frozen or (_act[i] != &"" and not _act_done[i])
+
+
+## Guard override for CombatSystem: -1 = normal guard machine, 0 = no guard, 1 = guard held
+## (the ground bottom covering up / hand fighting).
+func guard_override(i: int, block_held: bool) -> int:
+	if i == _frozen:
+		return 0
+	var id := _act[i] if not _act_done[i] else &""
+	if state == &"":
+		if id == &"shoot" or id == &"sprawl" or id == &"stuffed" or id == &"clinch_reach":
+			return 0
+		return -1
+	if state == &"clinch":
+		return 0 if id != &"" else -1
+	if not GrappleData.is_ground_state(state) or i == top:
+		return 0
+	if id == &"escape" or id == &"sweep" or id == &"getup" or id == &"g_up_punch":
+		return 0
+	return 1 if block_held else 0
+
+
+## Movement: frozen in every grapple state (the layout places the fighters) and during the
+## shoot, the sprawl and a stuffed shot.
+func apply_modifiers(i: int, m: MoveModifiers) -> void:
+	var id := _act[i] if not _act_done[i] else &""
+	if state != &"" or i == _frozen or id == &"shoot" or id == &"sprawl" or id == &"stuffed":
+		m.speed_mul = 0.0
+		m.accel_mul = 1.0
+		m.can_rotate = false
+
+
+## A clean standing hit landed on fighter i (CombatSystem). It stuffs a running shoot.
+func on_clean_standing_hit(i: int) -> void:
+	if state == &"" and is_shooting(i):
+		_clear_action(i)
+		_stuff(i, GrappleData.STUFFED_TIME, GrappleData.STUFFED_STAMINA)
+
+
+## Test / debug helper: put the pair straight into `new_state` with `new_top` on top
+## (clinch: control), anchored at the current positions like a real entry.
+func debug_enter(new_state: StringName, new_top: int, a: Variant, b: Variant) -> void:
+	_c[0] = a
+	_c[1] = b
+	_enter_grapple(new_state, new_top, 1 - new_top)
+
+
+# ------------------------------------------------------------------------------
+# Chances (clamped by _roll)
+
+static func att(attrs: Dictionary, key: StringName) -> float:
+	return float(attrs[key]) / 100.0
+
+
+## Fighter a wins a simultaneous press (both tie up / shoot / trip in the same step).
+static func scramble_chance(a_attrs: Dictionary, b_attrs: Dictionary) -> float:
+	return GrappleData.SCRAMBLE_BASE \
+			+ (att(a_attrs, &"wrestling") - att(b_attrs, &"wrestling")) * GrappleData.SCRAMBLE_MUL
+
+
+static func clinch_chance(me: Dictionary, opp: Dictionary) -> float:
+	return GrappleData.CLINCH_BASE + (att(me, &"wrestling") - att(opp, &"wrestling")) * GrappleData.CLINCH_MUL
+
+
+static func break_chance(me: Dictionary, opp: Dictionary, held: bool) -> float:
+	var c := GrappleData.BREAK_BASE + (att(me, &"wrestling") - att(opp, &"wrestling")) * GrappleData.BREAK_MUL
+	return c - GrappleData.BREAK_HELD_PENALTY if held else c
+
+
+## Shoot / trip chance before the sprawl multiplier and the trip's control bonus.
+static func takedown_chance(me: Dictionary, opp: Dictionary, opp_hurt: bool, opp_stamina_frac: float,
+		own_stamina_frac: float) -> float:
+	var c := GrappleData.TAKEDOWN_BASE \
+			+ (att(me, &"wrestling") - att(opp, &"takedown_defense")) * GrappleData.TAKEDOWN_MUL
+	if opp_hurt:
+		c += GrappleData.TAKEDOWN_HURT_BONUS
+	c += GrappleData.TAKEDOWN_OPP_FATIGUE * (1.0 - opp_stamina_frac)
+	c -= GrappleData.TAKEDOWN_OWN_FATIGUE * (1.0 - own_stamina_frac)
+	return c
+
+
+static func advance_chance(me: Dictionary, opp: Dictionary, bottom_covers: bool, in_guard: bool) -> float:
+	var c := GrappleData.ADVANCE_BASE \
+			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ADVANCE_MUL
+	if bottom_covers:
+		c += GrappleData.ADVANCE_COVER_BONUS
+	if in_guard:
+		c -= GrappleData.ADVANCE_GUARD_PENALTY
+	return c
+
+
+static func escape_chance(me: Dictionary, opp: Dictionary, st: StringName) -> float:
+	var hold: float = GrappleData.POSITION_HOLD.get(st, 0.0)
+	return GrappleData.ESCAPE_BASE \
+			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ESCAPE_MUL - hold
+
+
+static func sweep_chance(me: Dictionary, opp: Dictionary, in_guard: bool) -> float:
+	var c := GrappleData.SWEEP_BASE \
+			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.SWEEP_MUL
+	return c + GrappleData.SWEEP_GUARD_BONUS if in_guard else c
+
+
+static func getup_chance(me: Dictionary, opp: Dictionary) -> float:
+	return GrappleData.GETUP_BASE \
+			+ (att(me, &"takedown_defense") - att(opp, &"ground_control")) * GrappleData.GETUP_MUL
+
+
+static func sink_chance(me: Dictionary, opp: Dictionary, bottom_blocked: bool) -> float:
+	var c := GrappleData.SINK_BASE \
+			+ (att(me, &"submission_attack") - att(opp, &"submission_defense")) * GrappleData.SINK_MUL
+	return c - GrappleData.SINK_BLOCK_PENALTY if bottom_blocked else c
+
+
+## Choke progress per second.
+static func choke_rate(me: Dictionary, opp_stamina_frac: float, bottom_blocks: bool) -> float:
+	var r := GrappleData.CHOKE_RATE \
+			* (GrappleData.CHOKE_ATTACK_BASE + att(me, &"submission_attack") * GrappleData.CHOKE_ATTACK_MUL) \
+			* (GrappleData.CHOKE_STAMINA_BASE - GrappleData.CHOKE_STAMINA_MUL * opp_stamina_frac)
+	return r * GrappleData.CHOKE_BLOCK_MUL if bottom_blocks else r
+
+
+# ------------------------------------------------------------------------------
+# pre_step
+
+func pre_step(dt: float, a: Variant, b: Variant) -> void:
+	_c[0] = a
+	_c[1] = b
+	_dt = dt
+	_flip = not _flip
+	prev_state_time = state_time
+	if state != &"":
+		state_time += dt
+	prev_choke = choke
+	if choke_cooldown > 0.0:
+		choke_cooldown = maxf(0.0, choke_cooldown - dt)
+	for i in 2:
+		if _act_done[i]:
+			_clear_action(i)
+		elif _act[i] != &"":
+			_act_prev[i] = _act_time[i]
+			_act_time[i] += dt
+		if _break_cd[i] > 0.0:
+			_break_cd[i] = maxf(0.0, _break_cd[i] - dt)
+		if _sweep_cd[i] > 0.0:
+			_sweep_cd[i] = maxf(0.0, _sweep_cd[i] - dt)
+	# The bottom blocking at any time during the sink makes it harder.
+	if state == &"back" and _act[top] == &"choke_sink":
+		var bc: CombatCommands = _c[1 - top].commands
+		if bc.block:
+			_act_flag[top] = true
+	# Read both commands first; decide from the state at the start of the step.
+	var ca: CombatCommands = a.commands
+	var cb: CombatCommands = b.commands
+	var g0 := ca.grapple
+	var g1 := cb.grapple
+	ca.grapple = &""
+	cb.grapple = &""
+	for i in 2:
+		_was_shooting[i] = is_shooting(i)
+		_was_tripping[i] = _act[i] == &"trip" and not _act_done[i]
+	# The same press by both in the same step (both tie up, both shoot, both trip): a seeded
+	# scramble decides who gets it, weighted by wrestling; the other press is dropped.
+	if g0 != &"" and g0 == g1 and not fight_over and _act[0] == &"" and _act[1] == &"" \
+			and ((state == &"" and (g0 == &"clinch" or g0 == &"takedown")) \
+			or (state == &"clinch" and g0 == &"takedown")):
+		if _roll(scramble_chance(a.attributes, b.attributes)):
+			g1 = &""
+		else:
+			g0 = &""
+	_commands(0, g0)
+	_commands(1, g1)
+
+
+func _commands(i: int, g: StringName) -> void:
+	var me: Variant = _c[i]
+	var cmd: CombatCommands = me.commands
+	var s: FighterCombatState = me.combat
+	if state == &"":
+		if i == _frozen:
+			cmd.strike = &""
+			return
+		if _act[i] != &"":
+			# Busy with a standing grapple action: no strikes, no new actions.
+			cmd.strike = &""
+			return
+		if g == &"" or fight_over:
+			return
+		if _free_command(i, g):
+			cmd.strike = &""
+			s.queued = &""
+		return
+	# Grapple state: strike keys are mapped (or dropped), the strike machine stays idle.
+	var strike := cmd.strike
+	cmd.strike = &""
+	s.queued = &""
+	if fight_over or s.ko:
+		return
+	# Doubled over: no actions, except fighting the hands of a locked choke.
+	if s.body_hurt > 0.0 and not (choke_active and i != top):
+		return
+	if g == &"" and strike == &"":
+		return
+	if state == &"clinch":
+		_clinch_command(i, g, strike)
+	elif GrappleData.is_ground_state(state):
+		_ground_command(i, g, strike, cmd.body_level)
+
+
+## Standing (free) commands. Returns true if an action started.
+func _free_command(i: int, g: StringName) -> bool:
+	var me: Variant = _c[i]
+	var opp: Variant = _c[1 - i]
+	var s: FighterCombatState = me.combat
+	var os: FighterCombatState = opp.combat
+	var dist := _dist()
+	if g == &"clinch":
+		if not _can_start_standing(s, os) or dist > GrappleData.CLINCH_RANGE:
+			return false
+		_start(i, &"clinch_reach", GrappleData.CLINCH_REACH_TIME, _dt)
+		_spend(s, GrappleData.CLINCH_COST)
+		return true
+	if g == &"takedown":
+		if _was_shooting[1 - i] and is_shooting(1 - i):
+			if DamageSystem.incapacitated(s):
+				return false
+			StrikeSystem.interrupt_strike(s)
+			_start(i, &"sprawl", GrappleData.SPRAWL_TIME, _dt)
+			_act_flag[1 - i] = true
+			_emit(&"sprawl", 1 - i, &"")
+			return true
+		if not _can_start_standing(s, os) or dist > GrappleData.SHOOT_RANGE:
+			return false
+		_start(i, &"shoot", GrappleData.SHOOT_TIME, _dt)
+		_spend(s, GrappleData.SHOOT_COST)
+		s.guard = 0.0  # no guard during the shoot, from its first frame
+		return true
+	if g == &"advance":
+		if os.down_state != &"down" or os.ko or DamageSystem.incapacitated(s) or s.strike != &"" \
+				or dist > GrappleData.DIVE_RANGE:
+			return false
+		# The downed fighter is now in the grapple and no longer counts as down.
+		os.down_state = &""
+		os.down_timer = 0.0
+		os.prev_down_timer = 0.0
+		os.down_duration = 0.0
+		_enter_grapple(&"takedown", i, 1 - i)
+		_takedown_len = GrappleData.DIVE_TIME
+		_landing = &"side_control"
+		_slam = false
+		_start(i, &"dive", GrappleData.DIVE_TIME, _dt)
+		_emit(&"takedown", i, &"side_control")
+		return true
+	return false
+
+
+func _can_start_standing(s: FighterCombatState, os: FighterCombatState) -> bool:
+	return s.strike == &"" and s.hitstun <= 0.0 and s.blockstun <= 0.0 \
+			and not DamageSystem.incapacitated(s) and os.down_state == &""
+
+
+func _clinch_command(i: int, g: StringName, strike: StringName) -> void:
+	if _act[i] != &"":
+		return
+	var s: FighterCombatState = _c[i].combat
+	if g == &"clinch":
+		if _break_cd[i] > 0.0:
+			return
+		_start(i, &"break", GrappleData.BREAK_TIME, _dt)
+		_spend(s, GrappleData.BREAK_COST)
+	elif g == &"takedown":
+		if _was_tripping[1 - i] and _act[1 - i] == &"trip" and not _act_done[1 - i]:
+			_start(i, &"sprawl", GrappleData.SPRAWL_TIME, _dt)
+			_act_flag[1 - i] = true
+			_emit(&"sprawl", 1 - i, &"")
+			return
+		_start(i, &"trip", GrappleData.TRIP_TIME, _dt)
+		_spend(s, GrappleData.TRIP_COST)
+	elif g == &"" and strike != &"":
+		_start_strike(i, GrappleData.map_strike(state, role_of(i), strike))
+
+
+func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool) -> void:
+	var me: Variant = _c[i]
+	var opp: Variant = _c[1 - i]
+	var s: FighterCombatState = me.combat
+	var os: FighterCombatState = opp.combat
+	var is_top := i == top
+	if not is_top and choke_active:
+		if g == &"advance":
+			# Hand fighting.
+			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF
+					* (GrappleData.HAND_FIGHT_BASE + att(me.attributes, &"submission_defense")))
+			_spend(s, GrappleData.HAND_FIGHT_COST)
+			_start(i, &"hand_fight", GrappleData.HAND_FIGHT_TIME, _dt)
+		return
+	if _act[i] != &"":
+		return
+	if is_top:
+		if choke_active:
+			return
+		if g == &"clinch":
+			_start_position(i, &"standup", GrappleData.DISENGAGE_TIME, true)
+		elif g == &"advance":
+			if state == &"back":
+				if choke_cooldown > 0.0:
+					return
+				_start_position(i, &"choke_sink", GrappleData.CHOKE_SINK_TIME, false)
+				var bc: CombatCommands = opp.commands
+				_act_flag[i] = bc.block
+			else:
+				var covers := os.guard >= GrappleData.COVER_THRESHOLD
+				_start_position(i, &"advance", GrappleData.ADVANCE_TIME,
+						_roll(advance_chance(me.attributes, opp.attributes, covers, state == &"guard")))
+		elif g == &"" and strike != &"":
+			var id := GrappleData.map_strike(state, &"top", strike)
+			if id != &"" and body_level and StrikeData.STRIKES[strike].kind == &"punch":
+				id = &"g_body"
+			_start_strike(i, id)
+		return
+	# Bottom.
+	if g == &"clinch":
+		if state == &"guard":
+			_start_position(i, &"getup", GrappleData.GETUP_TIME,
+					_roll(getup_chance(me.attributes, opp.attributes)))
+	elif g == &"takedown":
+		if (state == &"guard" or state == &"half_guard") and _sweep_cd[i] <= 0.0:
+			_start_position(i, &"sweep", GrappleData.SWEEP_TIME,
+					_roll(sweep_chance(me.attributes, opp.attributes, state == &"guard")))
+	elif g == &"advance":
+		if GrappleData.ESCAPE_TO.has(state):
+			_start_position(i, &"escape", GrappleData.ESCAPE_TIME,
+					_roll(escape_chance(me.attributes, opp.attributes, state)))
+	elif strike != &"":
+		_start_strike(i, GrappleData.map_strike(state, &"bottom", strike))
+
+
+func _start_position(i: int, id: StringName, length: float, ok: bool) -> void:
+	_start(i, id, length, _dt)
+	_act_pending[i] = ok
+	var s: FighterCombatState = _c[i].combat
+	var os: FighterCombatState = _c[1 - i].combat
+	_spend(s, GrappleData.ACTION_COST)
+	_spend(os, GrappleData.SCRAMBLE_COST)
+
+
+func _start_strike(i: int, id: StringName) -> void:
+	if id == &"":
+		return
+	var d: Dictionary = GrappleData.STRIKES[id]
+	_start(i, id, float(d.windup) + float(d.recovery), _dt)
+	_spend(_c[i].combat, GrappleData.STRIKE_COST)
+
+
+# ------------------------------------------------------------------------------
+# post_step
+
+func post_step(dt: float, a: Variant, b: Variant) -> void:
+	_c[0] = a
+	_c[1] = b
+	_dt = dt
+	var sa: FighterCombatState = a.combat
+	var sb: FighterCombatState = b.combat
+	if state == &"":
+		for i in 2:
+			var s: FighterCombatState = _c[i].combat
+			if _act[i] != &"" and not _act_done[i] and (fight_over or DamageSystem.is_down(s)):
+				_clear_action(i)
+			if is_shooting(i):
+				_lunge(i, dt)
+	elif state == &"clinch" and (DamageSystem.is_down(sa) or DamageSystem.is_down(sb)):
+		_set_state(&"", -1)
+	if _flip:
+		_resolve_action(1)
+		_resolve_action(0)
+	else:
+		_resolve_action(0)
+		_resolve_action(1)
+	_step_pair(dt)
+	if fight_over and _frozen < 0 and (GrappleData.is_ground_state(state) or state == &"takedown"):
+		_post_fight += dt
+		if _post_fight >= GrappleData.POST_FIGHT_STANDUP_DELAY - 1e-9:
+			_winner_stands_up()
+	_write_layout(dt)
+	_sync(0, sa, dt)
+	_sync(1, sb, dt)
+
+
+func _resolve_action(i: int) -> void:
+	var id := _act[i]
+	if id == &"" or _act_done[i] or id == &"choking":
+		return
+	if GrappleData.STRIKES.has(id):
+		_resolve_strike(i, id)
+		return
+	if _act_time[i] < _act_len[i] - 1e-9:
+		return
+	var me: Variant = _c[i]
+	var opp: Variant = _c[1 - i]
+	var s: FighterCombatState = me.combat
+	var os: FighterCombatState = opp.combat
+	match id:
+		&"clinch_reach":
+			var ok := not fight_over and os.down_state == &"" and not DamageSystem.incapacitated(s) \
+					and _dist() <= GrappleData.CLINCH_RANGE \
+					and _roll(clinch_chance(me.attributes, opp.attributes))
+			_finish(i, ok)
+			if ok:
+				_enter_grapple(&"clinch", i, 1 - i)
+				_emit(&"clinch", i, &"")
+			else:
+				_start(i, &"whiff", GrappleData.WHIFF_TIME, 0.0)
+		&"shoot":
+			var ok := false
+			if not fight_over and os.down_state == &"" and _dist() <= GrappleData.SHOOT_FINISH_RANGE:
+				var c := _takedown_chance(i)
+				if _act_flag[i]:
+					c *= GrappleData.SPRAWL_MUL
+				ok = _roll(c)
+			_finish(i, ok)
+			if ok:
+				_begin_takedown(i)
+			else:
+				_stuff(i, GrappleData.STUFFED_TIME, GrappleData.STUFFED_STAMINA)
+		&"trip":
+			var c2 := _takedown_chance(i)
+			if i == top:
+				c2 += GrappleData.TRIP_CONTROL_BONUS
+			if _act_flag[i]:
+				c2 *= GrappleData.SPRAWL_MUL
+			var ok2 := _roll(c2)
+			_finish(i, ok2)
+			if ok2:
+				_begin_takedown(i)
+			else:
+				_stuff(i, GrappleData.TRIP_STUFFED_TIME, 0.0)
+		&"break":
+			var ok3 := _roll(break_chance(me.attributes, opp.attributes, i != top))
+			_break_cd[i] = GrappleData.BREAK_COOLDOWN
+			_finish(i, ok3)
+			if ok3:
+				_emit(&"clinch_break", i, &"")
+				_separate()
+		&"advance":
+			var ok4 := _act_pending[i]
+			_finish(i, ok4)
+			if ok4 and GrappleData.ADVANCE_TO.has(state):
+				_set_state(GrappleData.ADVANCE_TO[state], top)
+				_emit(&"position", i, state)
+		&"escape":
+			var ok5 := _act_pending[i] and not choke_active
+			_finish(i, ok5)
+			if ok5 and GrappleData.ESCAPE_TO.has(state):
+				s.ground_hurt = 0
+				_set_state(GrappleData.ESCAPE_TO[state], top)
+				_emit(&"position", i, state)
+		&"sweep":
+			var ok6 := _act_pending[i] and not choke_active
+			_finish(i, ok6)
+			if ok6:
+				s.ground_hurt = 0
+				# Roles swap; re-anchor on the new bottom (the old top) to keep the motion short.
+				var nb := 1 - i
+				anchor_yaw = FighterMovement.wrap_angle(_pyaw[nb])
+				_set_anchor((_px[0] + _px[1]) * 0.5, (_pz[0] + _pz[1]) * 0.5)
+				_sweep_cd[0] = GrappleData.SWEEP_COOLDOWN
+				_sweep_cd[1] = GrappleData.SWEEP_COOLDOWN
+				_set_state(GrappleData.SWEEP_TO[state], i)
+				_emit(&"sweep", i, state)
+		&"getup":
+			var ok7 := _act_pending[i] and not choke_active
+			_finish(i, ok7)
+			if ok7:
+				s.ground_hurt = 0
+				_emit(&"standup", i, &"")
+				_begin_standup()
+		&"standup":
+			_finish(i, true)
+			_emit(&"standup", i, &"")
+			_begin_standup()
+		&"choke_sink":
+			var ok8 := not fight_over and _roll(sink_chance(me.attributes, opp.attributes, _act_flag[i]))
+			_finish(i, ok8)
+			if ok8:
+				# A position action the bottom started during the sink is lost.
+				var bi := 1 - i
+				if _act[bi] != &"" and not _act_done[bi]:
+					_clear_action(bi)
+				choke_active = true
+				choke = GrappleData.CHOKE_START
+				stall_time = 0.0
+				_emit(&"choke", i, &"")
+				_start(i, &"choking", 0.0, 0.0)
+			else:
+				choke_cooldown = GrappleData.SINK_FAIL_COOLDOWN
+		_:
+			# dive, whiff, sprawl, stuffed, hand_fight: just end.
+			_finish(i, true)
+
+
+func _takedown_chance(i: int) -> float:
+	var s: FighterCombatState = _c[i].combat
+	var os: FighterCombatState = _c[1 - i].combat
+	var opp_hurt := os.rocked or os.body_hurt > 0.0
+	return takedown_chance(_c[i].attributes, _c[1 - i].attributes, opp_hurt,
+			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina))
+
+
+func _resolve_strike(i: int, id: StringName) -> void:
+	var d: Dictionary = GrappleData.STRIKES[id]
+	var windup: float = d.windup
+	if not _act_flag[i] and _act_time[i] >= windup - 1e-9:
+		_act_flag[i] = true
+		_land_strike(i, d)
+		if _act[i] != id:
+			return  # the hit changed the state (knockdown in the clinch) or ended the fight
+	if _act_time[i] >= _act_len[i] - 1e-9:
+		_finish(i, true)
+
+
+func _land_strike(i: int, d: Dictionary) -> void:
+	if fight_over:
+		return
+	var j := 1 - i
+	var att_c: Variant = _c[i]
+	var dfd: Variant = _c[j]
+	var s: FighterCombatState = att_c.combat
+	var ds: FighterCombatState = dfd.combat
+	# A defender who started a successful position change is already gone.
+	var da := _act[j]
+	if (da == &"escape" or da == &"sweep" or da == &"getup") and _act_pending[j] and not choke_active:
+		return
+	var zone: StringName = d.zone
+	var base: float = d.damage
+	var damage := base * FighterAttributes.attribute_modifier(float(att_c.attributes.punch_power)) \
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
+			* float(GrappleData.POSITION_STRIKE_MUL.get(state, 1.0))
+	var blocked := false
+	var stamina_damage := 0.0
+	if state == &"clinch":
+		var striking := GrappleData.STRIKES.has(da) and not _act_done[j]
+		if ds.guard >= GrappleData.COVER_THRESHOLD and not striking:
+			blocked = true
+			damage *= GrappleData.CLINCH_BLOCK_MUL
+			stamina_damage = base * DefenseSystem.BLOCK_STAMINA_MUL
+	elif j != top and zone == &"head" and ds.guard >= GrappleData.COVER_THRESHOLD:
+		blocked = true
+		damage *= GrappleData.COVER_HEAD_MUL
+	if not blocked and zone == &"body":
+		stamina_damage = damage * StaminaSystem.BODY_HIT_DRAIN
+	var h: HealthZones = dfd.health
+	var body_before := h.body
+	if zone == &"head":
+		h.head = maxf(0.0, h.head - damage)
+	else:
+		h.body = maxf(0.0, h.body - damage)
+	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
+	if blocked:
+		ds.regen_delay = StaminaSystem.REGEN_DELAY
+	else:
+		stall_time = 0.0  # covered or blocked hits do not count: a turtled bottom gets stood up
+
+	# Hit reaction (same fields as standing strikes).
+	var am: FighterMovement = att_c.movement
+	var dm: FighterMovement = dfd.movement
+	var lateral := (am.x - dm.x) * cos(dm.yaw) - (am.z - dm.z) * sin(dm.yaw)
+	var strength := minf(1.0, damage / CombatSystem.STRENGTH_REF)
+	ds.last_hit_zone = zone
+	ds.last_hit_age = 0.0
+	ds.prev_last_hit_age = 0.0
+	ds.last_hit_strength = strength
+	ds.last_hit_side = clampf(lateral / CombatSystem.SIDE_REF, -1.0, 1.0)
+	ds.last_hit_blocked = blocked
+
+	var e := _emit(&"blocked" if blocked else &"hit", i, d.id)
+	e.zone = zone
+	e.damage = damage
+	e.stamina_damage = stamina_damage
+	e.position = _impact_point(j, zone)
+	var grounded := state != &"clinch"
+	# Covered hits on the ground still go through DamageSystem with the reduced damage (daze,
+	# KO at 0 head health); a blocked clinch strike only can knock out an empty head.
+	if blocked and not (grounded or h.head <= 0.0):
+		return
+	# A clean hit interrupts the defender's own grapple strike before it lands.
+	if not blocked and GrappleData.STRIKES.has(da) and not _act_flag[j] and not _act_done[j]:
+		_clear_action(j)
+	var result := DamageSystem.on_clean_hit(ds, h, zone, -1, damage, false, body_before, grounded)
+	if result == &"":
+		return
+	if state == &"clinch" and DamageSystem.is_down(ds):
+		# Knocked down out of the clinch: the Phase 3 fall takes over.
+		ds.fall_side = ds.last_hit_side
+		_set_state(&"", -1)
+		dm.vx = 0.0
+		dm.vz = 0.0
+	var e2 := _emit(result, i, d.id)
+	e2.copy_from(e)
+	e2.type = result
+	if result == &"ko" or result == &"tko":
+		_finish_fight(i, result)
+
+
+func _impact_point(j: int, zone: StringName) -> Vector3:
+	var m: FighterMovement = _c[j].movement
+	var hs: float = _c[j].height_scale
+	if state == &"clinch":
+		return Vector3(m.x + sin(m.yaw) * 0.15, (1.6 if zone == &"head" else 1.1) * hs, m.z + cos(m.yaw) * 0.15)
+	if zone == &"head" and j != top and state != &"back":
+		# Lying: the head is about 0.75 m behind the hips.
+		return Vector3(m.x - sin(m.yaw) * 0.75, 0.2, m.z - cos(m.yaw) * 0.75)
+	return Vector3(m.x, 0.3 if zone == &"body" else 0.8, m.z)
+
+
+func _step_pair(dt: float) -> void:
+	if state == &"":
+		return
+	if state == &"clinch":
+		if state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 and not fight_over:
+			_emit(&"clinch_break", -1, &"")
+			_separate()
+		return
+	if state == &"takedown":
+		if state_time >= _takedown_len - 1e-9:
+			_set_state(_landing, top)
+			if _slam:
+				_apply_slam()
+		return
+	if state == &"standup":
+		if state_time >= GrappleData.STANDUP_TIME - 1e-9:
+			_end_standup()
+		return
+	# Ground.
+	if fight_over:
+		return
+	if choke_active:
+		var t := top
+		var ts: FighterCombatState = _c[t].combat
+		var bs2: FighterCombatState = _c[1 - t].combat
+		var bc: CombatCommands = _c[1 - t].commands
+		# Hand fighting (pre_step) may already have broken it this step.
+		if choke > 0.0:
+			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) * dt
+			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * dt)
+			ts.regen_delay = StaminaSystem.REGEN_DELAY
+		if choke >= 1.0:
+			choke = 1.0
+			tapped = 1 - t
+			_emit(&"submission", t, &"rnc")
+			_finish_fight(t, &"submission")
+		elif choke <= 0.0 or ts.stamina <= 0.0:
+			choke = 0.0
+			choke_active = false
+			choke_cooldown = GrappleData.CHOKE_BREAK_COOLDOWN
+			_spend(ts, GrappleData.CHOKE_BREAK_COST)
+			if _act[t] == &"choking":
+				_clear_action(t)
+			_emit(&"choke_escape", 1 - t, &"")
+		return
+	if _act[top] == &"choke_sink":
+		return
+	stall_time += dt
+	if stall_time >= GrappleData.STALL_TIME - 1e-9:
+		_emit(&"standup", -1, &"")
+		_begin_standup()
+
+
+## Landing of a shoot or trip: body damage through DamageSystem (grounded), stamina loss.
+func _apply_slam() -> void:
+	var t := top
+	var bot: Variant = _c[1 - t]
+	var h: HealthZones = bot.health
+	var bs: FighterCombatState = bot.combat
+	var body_before := h.body
+	h.body = maxf(0.0, h.body - GrappleData.SLAM_DAMAGE)
+	bs.stamina = maxf(0.0, bs.stamina - GrappleData.SLAM_STAMINA)
+	if fight_over:
+		return
+	var result := DamageSystem.on_clean_hit(bs, h, &"body", -1, GrappleData.SLAM_DAMAGE, false, body_before, true)
+	if result == &"":
+		return
+	var e := _emit(result, t, &"")
+	e.zone = &"body"
+	e.damage = GrappleData.SLAM_DAMAGE
+	if result == &"ko" or result == &"tko":
+		_finish_fight(t, result)
+
+
+func _finish_fight(w: int, m: StringName) -> void:
+	fight_over = true
+	winner = w
+	method = m
+	var ws: FighterCombatState = _c[w].combat
+	ws.won = true
+	# On the ground the winner first stands up (POST_FIGHT_STANDUP_DELAY + STANDUP_TIME).
+	ws.celebrate_timer = -(GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.STANDUP_TIME) \
+			if on_ground() else 0.0
+	_post_fight = 0.0
+	choke_active = false
+	for i in 2:
+		if _act[i] != &"" and not _act_done[i]:
+			_clear_action(i)
+
+
+## After a finish on the ground: the loser stays in their pose, the winner gets up beside them.
+func _winner_stands_up() -> void:
+	if winner < 0 or winner > 1:
+		return  # fight_over without a winner (tests): nobody stands up
+	var w := winner
+	var l := 1 - w
+	_frozen = l
+	var lx := _px[l]
+	var lz := _pz[l]
+	var left_x := cos(anchor_yaw)
+	var left_z := -sin(anchor_yaw)
+	var side := 1.0 if (_px[w] - lx) * left_x + (_pz[w] - lz) * left_z >= 0.0 else -1.0
+	var p := _clamp_in_cage(lx + left_x * side * GrappleData.POST_FIGHT_DISTANCE,
+			lz + left_z * side * GrappleData.POST_FIGHT_DISTANCE, FighterMovement.BODY_RADIUS)
+	_sx[w] = p.x
+	_sz[w] = p.y
+	_syaw[w] = atan2(lx - p.x, lz - p.y)
+	_sx[l] = lx
+	_sz[l] = lz
+	_syaw[l] = _pyaw[l]
+	var keep_choke := choke
+	_set_state(&"standup", top)
+	choke = keep_choke if tapped >= 0 else 0.0
+	prev_choke = choke
+
+
+func _begin_takedown(t: int) -> void:
+	var wrestling: float = _c[t].attributes.wrestling
+	var guard_skill: float = _c[1 - t].attributes.ground_control
+	var landing := &"half_guard" if wrestling - guard_skill >= GrappleData.HALF_GUARD_MARGIN else &"guard"
+	_enter_grapple(&"takedown", t, 1 - t)
+	_takedown_len = GrappleData.TAKEDOWN_TIME
+	_landing = landing
+	_slam = true
+	_emit(&"takedown", t, landing)
+
+
+func _begin_standup() -> void:
+	var t := top
+	var bt := 1 - t
+	var mx := (_px[0] + _px[1]) * 0.5
+	var mz := (_pz[0] + _pz[1]) * 0.5
+	var dx := _px[t] - _px[bt]
+	var dz := _pz[t] - _pz[bt]
+	var length := sqrt(dx * dx + dz * dz)
+	if length < 0.05:
+		dx = sin(anchor_yaw)
+		dz = cos(anchor_yaw)
+	else:
+		dx /= length
+		dz /= length
+	var p := _clamp_in_cage(mx, mz, GrappleData.STANDUP_DISTANCE * 0.5 + FighterMovement.BODY_RADIUS)
+	var half := GrappleData.STANDUP_DISTANCE * 0.5
+	_sx[bt] = p.x - dx * half
+	_sz[bt] = p.y - dz * half
+	_syaw[bt] = atan2(dx, dz)
+	_sx[t] = p.x + dx * half
+	_sz[t] = p.y + dz * half
+	_syaw[t] = FighterMovement.wrap_angle(_syaw[bt] + PI)
+	_set_state(&"standup", t)
+
+
+func _end_standup() -> void:
+	for i in 2:
+		if i == _frozen:
+			continue
+		_px[i] = _sx[i]
+		_pz[i] = _sz[i]
+		_pyaw[i] = _syaw[i]
+		_write_pose(i)
+	_set_state(&"", -1)
+
+
+## Clinch break: separate to BREAK_DISTANCE, facing each other, back to free.
+func _separate() -> void:
+	var held := 1 - top
+	var ctl := top
+	var mx := (_px[0] + _px[1]) * 0.5
+	var mz := (_pz[0] + _pz[1]) * 0.5
+	var dx := _px[ctl] - _px[held]
+	var dz := _pz[ctl] - _pz[held]
+	var length := sqrt(dx * dx + dz * dz)
+	if length < 0.05:
+		dx = -sin(anchor_yaw)
+		dz = -cos(anchor_yaw)
+	else:
+		dx /= length
+		dz /= length
+	var p := _clamp_in_cage(mx, mz, GrappleData.BREAK_DISTANCE * 0.5 + FighterMovement.BODY_RADIUS)
+	var half := GrappleData.BREAK_DISTANCE * 0.5
+	_px[held] = p.x - dx * half
+	_pz[held] = p.y - dz * half
+	_pyaw[held] = atan2(dx, dz)
+	_px[ctl] = p.x + dx * half
+	_pz[ctl] = p.y + dz * half
+	_pyaw[ctl] = FighterMovement.wrap_angle(_pyaw[held] + PI)
+	_write_pose(0)
+	_write_pose(1)
+	_set_state(&"", -1)
+
+
+func _lunge(i: int, dt: float) -> void:
+	var m: FighterMovement = _c[i].movement
+	var o: FighterMovement = _c[1 - i].movement
+	var dx := o.x - m.x
+	var dz := o.z - m.z
+	var dist := sqrt(dx * dx + dz * dz)
+	var stop := maxf(GrappleData.SHOOT_STOP, 2.0 * FighterMovement.BODY_RADIUS)
+	var step := minf(GrappleData.SHOOT_SPEED * dt, dist - stop)
+	if step > 0.0 and dist > 1e-6:
+		m.x += dx / dist * step
+		m.z += dz / dist * step
+	m.vx = 0.0
+	m.vz = 0.0
+
+
+func _stuff(i: int, length: float, extra_stamina: float) -> void:
+	_start(i, &"stuffed", length, 0.0)
+	if extra_stamina > 0.0:
+		_spend(_c[i].combat, extra_stamina)
+	_emit(&"stuffed", i, &"")
+
+
+# ------------------------------------------------------------------------------
+# State and layout
+
+## Enter a grapple state from free: anchor at the midpoint, facing of the bottom (held).
+func _enter_grapple(new_state: StringName, new_top: int, bottom: int) -> void:
+	var from_free := state == &""
+	for i in 2:
+		var c: Variant = _c[i]
+		if from_free:
+			# In a grapple state the poses are already current (movement may have been
+			# nudged by the separation since they were written).
+			var m: FighterMovement = c.movement
+			_px[i] = m.x
+			_pz[i] = m.z
+			_pyaw[i] = m.yaw
+		var s: FighterCombatState = c.combat
+		StrikeSystem.interrupt_strike(s)
+		s.queued = &""
+	anchor_yaw = FighterMovement.wrap_angle(_pyaw[bottom])
+	_set_anchor((_px[0] + _px[1]) * 0.5, (_pz[0] + _pz[1]) * 0.5)
+	_set_state(new_state, new_top)
+
+
+func _set_anchor(x: float, z: float) -> void:
+	var p := _clamp_in_cage(x, z, GrappleData.ANCHOR_FENCE_MARGIN)
+	anchor_x = p.x
+	anchor_z = p.y
+
+
+func _set_state(new_state: StringName, new_top: int) -> void:
+	prev_state = state
+	prev_top = top
+	state = new_state
+	top = new_top
+	state_time = 0.0
+	prev_state_time = 0.0
+	stall_time = 0.0
+	_post_fight = 0.0
+	for i in 2:
+		if not _act_done[i]:
+			_clear_action(i)
+	if new_state != &"back":
+		choke_active = false
+		choke = 0.0
+		prev_choke = 0.0
+	if not GrappleData.is_ground_state(new_state):
+		for i in 2:
+			var s: FighterCombatState = _c[i].combat
+			s.ground_hurt = 0
+
+
+func _write_layout(dt: float) -> void:
+	if state == &"" and _frozen < 0:
+		return
+	var k := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
+	for i in 2:
+		if state == &"" and i != _frozen:
+			continue
+		_target(i)
+		_px[i] += (_tgx - _px[i]) * k
+		_pz[i] += (_tgz - _pz[i]) * k
+		_pyaw[i] = FighterMovement.wrap_angle(_pyaw[i] + FighterMovement.wrap_angle(_tgyaw - _pyaw[i]) * k)
+		_write_pose(i)
+
+
+func _write_pose(i: int) -> void:
+	var m: FighterMovement = _c[i].movement
+	m.x = _px[i]
+	m.z = _pz[i]
+	m.yaw = _pyaw[i]
+	m.vx = 0.0
+	m.vz = 0.0
+
+
+## Target pose of fighter i into _tgx/_tgz/_tgyaw.
+func _target(i: int) -> void:
+	if i == _frozen:
+		_tgx = _px[i]
+		_tgz = _pz[i]
+		_tgyaw = _pyaw[i]
+		return
+	if state == &"standup":
+		_tgx = _sx[i]
+		_tgz = _sz[i]
+		_tgyaw = _syaw[i]
+		return
+	if i != top:
+		_tgx = anchor_x
+		_tgz = anchor_z
+		_tgyaw = anchor_yaw
+		return
+	var l: Dictionary = GrappleData.LAYOUT[state]
+	var fwd: float = l.fwd
+	var lat: float = l.lat
+	var yaw_off: float = l.yaw_off
+	var sy := sin(anchor_yaw)
+	var cy := cos(anchor_yaw)
+	# forward = (sin, cos), left = (cos, -sin).
+	_tgx = anchor_x + sy * fwd + cy * lat
+	_tgz = anchor_z + cy * fwd - sy * lat
+	_tgyaw = FighterMovement.wrap_angle(anchor_yaw + yaw_off)
+
+
+## Keep a point at least `margin` inside the cage's octagon.
+func _clamp_in_cage(x: float, z: float, margin: float) -> Vector2:
+	var limit := cage_inradius - margin
+	for pass_i in 3:
+		for k in 8:
+			var d := x * _nx[k] + z * _nz[k]
+			if d > limit:
+				x -= _nx[k] * (d - limit)
+				z -= _nz[k] * (d - limit)
+	return Vector2(x, z)
+
+
+## Copy the pair state into the fighter's view (FighterCombatState g_* fields).
+func _sync(i: int, s: FighterCombatState, dt: float) -> void:
+	if i == _frozen:
+		# The loser keeps their last grapple pose; only the clock runs.
+		s.prev_g_time = s.g_time
+		s.g_time += dt
+		s.g_action = &""
+		s.g_action_time = 0.0
+		s.prev_g_action_time = 0.0
+		s.g_action_len = 0.0
+		s.g_action_ok = false
+		s.prev_g_choke = s.g_choke
+		return
+	s.g_state = state
+	s.g_role = role_of(i)
+	s.g_time = state_time
+	s.prev_g_time = prev_state_time
+	s.g_prev_state = prev_state
+	s.g_prev_role = _role_in(prev_state, prev_top, i)
+	s.g_action = _act[i]
+	s.g_action_time = _act_time[i]
+	s.prev_g_action_time = _act_prev[i]
+	s.g_action_len = _act_len[i]
+	s.g_action_ok = _act_ok[i]
+	s.g_choke = choke
+	s.prev_g_choke = prev_choke
+	s.g_tapped = tapped >= 0
+
+
+static func _role_in(st: StringName, t: int, i: int) -> StringName:
+	if st == &"" or t < 0:
+		return &""
+	if st == &"clinch":
+		return &"control" if i == t else &"held"
+	return &"top" if i == t else &"bottom"
+
+
+# ------------------------------------------------------------------------------
+# Helpers
+
+func _start(i: int, id: StringName, length: float, t0: float) -> void:
+	_act[i] = id
+	_act_time[i] = t0
+	_act_prev[i] = 0.0
+	_act_len[i] = length
+	_act_ok[i] = false
+	_act_done[i] = false
+	_act_pending[i] = false
+	_act_flag[i] = false
+
+
+func _finish(i: int, ok: bool) -> void:
+	_act_ok[i] = ok
+	_act_done[i] = true
+
+
+func _clear_action(i: int) -> void:
+	_act[i] = &""
+	_act_time[i] = 0.0
+	_act_prev[i] = 0.0
+	_act_len[i] = 0.0
+	_act_ok[i] = false
+	_act_done[i] = false
+	_act_pending[i] = false
+	_act_flag[i] = false
+
+
+static func _spend(s: FighterCombatState, amount: float) -> void:
+	s.stamina = maxf(0.0, s.stamina - amount)
+	s.regen_delay = StaminaSystem.REGEN_DELAY
+
+
+func _roll(chance: float) -> bool:
+	var c := clampf(chance, GrappleData.CHANCE_MIN, GrappleData.CHANCE_MAX)
+	last_chance = c
+	var r := force_roll if force_roll >= 0.0 else _rng.randf()
+	return r < c
+
+
+func _dist() -> float:
+	var ma: FighterMovement = _c[0].movement
+	var mb: FighterMovement = _c[1].movement
+	var dx := mb.x - ma.x
+	var dz := mb.z - ma.z
+	return sqrt(dx * dx + dz * dz)
+
+
+func _emit(type: StringName, attacker: int, strike: StringName) -> CombatEvent:
+	var idx := _events.size()
+	if idx >= _pool.size():
+		_pool.append(CombatEvent.new())
+	var e := _pool[idx]
+	e.type = type
+	e.attacker = attacker
+	e.strike = strike
+	e.zone = &""
+	e.damage = 0.0
+	e.stamina_damage = 0.0
+	e.counter = false
+	e.position = Vector3(anchor_x, 0.0, anchor_z)
+	_events.append(e)
+	return e

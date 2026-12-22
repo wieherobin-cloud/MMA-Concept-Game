@@ -17,6 +17,7 @@ var height_scale: float = 1.0
 
 var visual: FighterVisual
 var _anim_state := CombatAnimState.new()
+var _opp: Fighter = null
 
 
 func setup(definition: Dictionary, fighter_corner: StringName) -> void:
@@ -53,7 +54,41 @@ func render_update(alpha: float, delta: float) -> void:
 	position = Vector3(x, 0.0, z)
 	rotation = Vector3(0.0, yaw, 0.0)
 	combat.get_anim_state(_anim_state, alpha)
+	_fill_opponent(alpha, x, z, yaw)
+	_anim_state.self_pos = Vector3(x, 0.0, z)
+	_anim_state.self_yaw = yaw
+	_anim_state.cage_inradius = GrappleData.CAGE_INRADIUS
 	visual.update_visual(delta, m.local_forward_speed(), m.local_right_speed(), _anim_state)
+
+
+## Opponent in this fighter's local frame (CombatAnimState.opp_*), for visual contact only.
+## The opponent is the other Fighter under the same parent (found once, re-found if freed).
+func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
+	if not is_instance_valid(_opp) or _opp.is_queued_for_deletion():
+		_opp = null
+		var p := get_parent()
+		if p != null:
+			for n in p.get_children():
+				if n != self and n is Fighter and not n.is_queued_for_deletion():
+					_opp = n
+					break
+	var a := _anim_state
+	a.opp_valid = _opp != null
+	if _opp == null:
+		return
+	var om := _opp.movement
+	var ox := om.prev_x + (om.x - om.prev_x) * alpha
+	var oz := om.prev_z + (om.z - om.prev_z) * alpha
+	var oyaw := om.prev_yaw + wrapf(om.yaw - om.prev_yaw, -PI, PI) * alpha
+	var dx := ox - x
+	var dz := oz - z
+	var c := cos(yaw)
+	var s := sin(yaw)
+	a.opp_pos = Vector3(dx * c - dz * s, 0.0, dx * s + dz * c)
+	a.opp_yaw = wrapf(oyaw - yaw, -PI, PI)
+	a.opp_height = _opp.height_scale
+	var oc := _opp.combat
+	a.opp_guard = oc.prev_guard + (oc.guard - oc.prev_guard) * alpha
 
 
 # --- HUD view (duck-typed by Hud.update_combat) -------------------------------

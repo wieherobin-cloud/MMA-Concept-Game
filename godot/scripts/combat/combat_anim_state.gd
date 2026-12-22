@@ -50,3 +50,46 @@ var fall_kind: StringName = &"back"
 var fall_side: float = 0.0
 ## 0..1 winner's celebration after the fight ended (arms up).
 var celebrate: float = 0.0
+
+# --- Phase 5: grappling (see docs/phase5_grappling.md, sections 1, 4 and 5) ---------
+## GrappleSystem state, the same for both fighters: &"" (free), &"clinch", &"takedown",
+## &"guard", &"half_guard", &"side_control", &"mount", &"back", &"standup".
+var grapple: StringName = &""
+## &"top" / &"bottom" (ground, takedown, standup), &"control" / &"held" (clinch), &"" when free.
+var grapple_role: StringName = &""
+## Seconds since this grapple state began (interpolated).
+var grapple_time: float = 0.0
+## Previous grapple state and this fighter's role in it (a sweep swaps roles). Blend from it.
+var grapple_prev: StringName = &""
+var grapple_prev_role: StringName = &""
+## This fighter's current timed action (contract section 5), or &"".
+var grapple_action: StringName = &""
+## Seconds since that action started (interpolated) and its total length.
+var grapple_action_time: float = 0.0
+var grapple_action_len: float = 0.0
+## Outcome of a position action. It is only known at the action's end; false until then.
+var grapple_action_ok: bool = false
+## 0..1 rear-naked choke progress (both fighters see it), 0 when there is no choke.
+var choke: float = 0.0
+## The bottom fighter tapped (fight over by submission).
+var tapped: bool = false
+
+# --- Opponent (render side, for visual contact; filled by Fighter.render_update) -----
+## True when the opp_* fields below are set (false in previews and tests without an opponent).
+var opp_valid: bool = false
+## Opponent position in THIS fighter's local sim frame (x = left, z = forward, metres, y = 0),
+## interpolated like the fighter itself.
+var opp_pos: Vector3 = Vector3.ZERO
+## Opponent yaw relative to this fighter (PI = facing each other).
+var opp_yaw: float = 0.0
+## Opponent height scale (hurt volume heights scale with it).
+var opp_height: float = 1.0
+## Opponent guard weight 0..1 (gloves in front of the face).
+var opp_guard: float = 0.0
+
+# --- Cage (render side, filled by Fighter.render_update) -----------------------------
+## This fighter's interpolated world position (x, z) and yaw, and the cage's inradius
+## (0 = no cage, e.g. previews / tests): a lying body is kept inside the fence visually.
+var self_pos: Vector3 = Vector3.ZERO
+var self_yaw: float = 0.0
+var cage_inradius: float = 0.0

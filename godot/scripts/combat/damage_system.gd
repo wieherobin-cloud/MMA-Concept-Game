@@ -31,6 +31,11 @@ extends RefCounted
 ##   no longer rocked (daze GETUP_DAZE x the rocked threshold, recovering after
 ##   GETUP_DAZE_DELAY s).
 ##   The third knockdown ends the fight (TKO).
+## On the ground (Phase 5, on_clean_hit(..., grounded = true)): nobody falls over. A head
+##   knockdown result becomes &"rocked"; a body knockdown becomes a body hurt. A KO stays a KO
+##   (ko is set, but down_state stays &""). Every clean hit landing while daze >= the knockdown
+##   threshold counts toward ground_hurt (other hits reset it, and so does the bottom improving
+##   position, see GrappleSystem); at GROUND_TKO_HITS the referee stops the fight (&"tko").
 
 const DAZE_REF := 10.0
 ## Cap on the heavy-shot weighting (a clean head kick: rocked, a second one: knockdown).
@@ -67,6 +72,8 @@ const GETUP_DAZE := 0.85
 ## The winner starts celebrating this long after the fight ends, over CELEBRATE_RAMP s.
 const CELEBRATE_DELAY := 1.2
 const CELEBRATE_RAMP := 0.8
+## Clean hits in a row on a grounded fighter whose daze is at the knockdown threshold: TKO.
+const GROUND_TKO_HITS := 3
 
 
 ## Chin multiplier for the daze thresholds.
@@ -185,8 +192,9 @@ static func _enter(s: FighterCombatState, state: StringName) -> void:
 ## `leg` is 0 (left) / 1 (right) for leg hits, else -1. Returns the resulting event:
 ## &"" (nothing new), &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".
 ## On a knockdown, s.fall_kind is set; the caller sets fall_side and stops the fighter.
+## `grounded`: the defender lies on the ground in a grapple state (see the header).
 static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName, leg: int,
-		damage: float, counter: bool, body_before: float) -> StringName:
+		damage: float, counter: bool, body_before: float, grounded: bool = false) -> StringName:
 	if zone == &"head":
 		var was_rocked := is_rocked(s, h.head)
 		var gain := daze_gain(damage, counter)
@@ -195,14 +203,32 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			s.daze_delay = DAZE_DELAY
 		var c := chin(s, h.head)
 		if h.head <= 0.0 or s.daze >= KO * c:
-			return _knock_out(s, &"back", &"ko")
+			return _knock_out(s, &"back", &"ko", grounded)
 		if s.daze >= KNOCKDOWN * c:
+			if grounded:
+				return _ground_hurt(s, was_rocked)
 			var down_for := minf(DOWN_MAX, DOWN_BASE + 0.08 * (s.daze - KNOCKDOWN * c))
 			return _knock_down(s, &"back", down_for, c)
+		if grounded:
+			s.ground_hurt = 0
 		if not was_rocked and is_rocked(s, h.head):
 			return &"rocked"
 		return &""
 	if zone == &"body":
+		if grounded:
+			if s.daze >= KNOCKDOWN * chin(s, h.head):
+				var r := _ground_hurt(s, true)
+				if r == &"tko":
+					return r
+			else:
+				s.ground_hurt = 0
+		if h.body <= 0.0 and grounded and (body_before > 0.0 or damage >= REPEAT_DOWN_DAMAGE):
+			# Nobody falls over on the ground: doubled up instead of a body knockdown.
+			if s.body_hurt_cooldown > 0.0 or s.body_hurt > 0.0:
+				return &""
+			s.body_hurt = BODY_HURT_TIME
+			s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+			return &"body_hurt"
 		if h.body <= 0.0 and (body_before > 0.0 or damage >= REPEAT_DOWN_DAMAGE):
 			return _knock_down(s, &"front", DOWN_BODY, 1.0)
 		var crossed := (body_before >= 50.0 and h.body < 50.0) or (body_before >= 25.0 and h.body < 25.0)
@@ -214,6 +240,8 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			return &"body_hurt"
 		return &""
 	# Legs.
+	if grounded:
+		return &""
 	var leg_health := h.leg_l if leg == 0 else h.leg_r
 	if leg_health <= 0.0:
 		var first := not (s.leg_out_l if leg == 0 else s.leg_out_r)
@@ -241,8 +269,29 @@ static func _knock_down(s: FighterCombatState, kind: StringName, down_for: float
 	return &"knockdown"
 
 
-static func _knock_out(s: FighterCombatState, kind: StringName, method: StringName) -> StringName:
-	_fall(s, kind)
+## Grounded hit at or above the knockdown threshold: the referee stops it at GROUND_TKO_HITS;
+## otherwise &"rocked" only on the transition (not rocked before, or the first would-be
+## knockdown of the streak), so the callout does not repeat on every hit.
+static func _ground_hurt(s: FighterCombatState, was_rocked: bool) -> StringName:
+	s.ground_hurt += 1
+	if s.ground_hurt >= GROUND_TKO_HITS:
+		return _knock_out(s, &"back", &"tko", true)
+	return &"rocked" if not was_rocked or s.ground_hurt == 1 else &""
+
+
+static func _knock_out(s: FighterCombatState, kind: StringName, method: StringName,
+		grounded: bool = false) -> StringName:
+	if grounded:
+		# Already on the ground (grapple state): no fall, down_state stays &"".
+		s.fall_kind = kind
+		s.body_hurt = 0.0
+		StrikeSystem.interrupt_strike(s)
+		s.queued = &""
+		s.hitstun = 0.0
+		s.blockstun = 0.0
+		s.guard = 0.0
+	else:
+		_fall(s, kind)
 	s.ko = true
 	s.down_duration = INF
 	return method

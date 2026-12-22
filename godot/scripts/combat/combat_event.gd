@@ -6,8 +6,17 @@ extends RefCounted
 ## &"hit", &"blocked", or a Phase 3 state change of the defender (the fighter that was
 ## not `attacker`): &"rocked", &"body_hurt", &"knockdown", &"ko", &"tko". State-change events
 ## follow the hit that caused them in the same step and copy its fields.
+## Phase 5 (GrappleSystem, docs/phase5_grappling.md section 6), `strike` in brackets:
+## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state),
+## &"sprawl" (&""; attacker = the shooter), &"stuffed" (&""), &"position" (new state, after an
+## advance or escape), &"sweep" (new state), &"standup" (&""; referee: attacker -1),
+## &"choke" (&"", locked), &"choke_escape" (&""; attacker = the defender who escaped),
+## &"submission" (&"rnc", fight over). Grapple strikes give &"hit" / &"blocked" with
+## `strike` = the grapple strike id (&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee",
+## &"short_punch"), followed by &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".
 var type: StringName = &"hit"
-## Index of the attacker in the pair passed to CombatSystem (0 = a, 1 = b).
+## Index of the fighter who acted in the pair passed to CombatSystem (0 = a, 1 = b), -1 for
+## the referee.
 var attacker: int = 0
 var strike: StringName = &"jab"
 ## &"head", &"body" or &"legs".

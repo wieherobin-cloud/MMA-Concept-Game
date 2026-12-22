@@ -89,6 +89,26 @@ var rocked: bool = false
 var rocked_anim: float = 0.0
 var limp_anim: float = 0.0
 var limp_leg: int = 0
+## Phase 5: clean hits in a row on the ground at the knockdown threshold (DamageSystem).
+var ground_hurt: int = 0
+
+# --- Phase 5 grapple view (written by GrappleSystem.post_step, read by get_anim_state) ---
+## Pair-level GrappleSystem values copied per fighter, with previous-step copies of the
+## time-like values for interpolation. See CombatAnimState for their meaning.
+var g_state: StringName = &""
+var g_role: StringName = &""
+var g_time: float = 0.0
+var prev_g_time: float = 0.0
+var g_prev_state: StringName = &""
+var g_prev_role: StringName = &""
+var g_action: StringName = &""
+var g_action_time: float = 0.0
+var prev_g_action_time: float = 0.0
+var g_action_len: float = 0.0
+var g_action_ok: bool = false
+var g_choke: float = 0.0
+var prev_g_choke: float = 0.0
+var g_tapped: bool = false
 
 
 func _init(p_attributes: Dictionary) -> void:
@@ -140,6 +160,21 @@ func reset() -> void:
 	rocked_anim = 0.0
 	limp_anim = 0.0
 	limp_leg = 0
+	ground_hurt = 0
+	g_state = &""
+	g_role = &""
+	g_time = 0.0
+	prev_g_time = 0.0
+	g_prev_state = &""
+	g_prev_role = &""
+	g_action = &""
+	g_action_time = 0.0
+	prev_g_action_time = 0.0
+	g_action_len = 0.0
+	g_action_ok = false
+	g_choke = 0.0
+	prev_g_choke = 0.0
+	g_tapped = false
 
 
 ## Guard weight 0..1.
@@ -185,4 +220,16 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.ko = ko
 	out.fall_kind = fall_kind
 	out.fall_side = fall_side
+	out.grapple = g_state
+	out.grapple_role = g_role
+	out.grapple_time = prev_g_time + (g_time - prev_g_time) * alpha if g_state != &"" else 0.0
+	out.grapple_prev = g_prev_state
+	out.grapple_prev_role = g_prev_role
+	out.grapple_action = g_action
+	out.grapple_action_time = prev_g_action_time + (g_action_time - prev_g_action_time) * alpha \
+			if g_action != &"" else 0.0
+	out.grapple_action_len = g_action_len
+	out.grapple_action_ok = g_action_ok
+	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
+	out.tapped = g_tapped
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0

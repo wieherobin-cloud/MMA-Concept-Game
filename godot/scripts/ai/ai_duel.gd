@@ -40,6 +40,17 @@ var landed := PackedInt32Array([0, 0])
 var blocked := PackedInt32Array([0, 0])
 var thrown := PackedInt32Array([0, 0])
 var knockdowns := PackedInt32Array([0, 0])
+## Phase 5, per attacker index: takedowns landed (shoot, trip or dive), clinches entered,
+## sprawls, sweeps, chokes locked, submissions won.
+var takedowns := PackedInt32Array([0, 0])
+var clinches := PackedInt32Array([0, 0])
+var sprawls := PackedInt32Array([0, 0])
+var sweeps := PackedInt32Array([0, 0])
+var chokes := PackedInt32Array([0, 0])
+var submissions := PackedInt32Array([0, 0])
+## Seconds spent in any grapple state / on the ground.
+var grapple_time := 0.0
+var ground_time := 0.0
 
 
 func _init(id_a: StringName, level_a: int, id_b: StringName, level_b: int, seed: int) -> void:
@@ -47,6 +58,7 @@ func _init(id_a: StringName, level_a: int, id_b: StringName, level_b: int, seed:
 	b = Combatant.new(id_b)
 	ai_a = AIController.new(id_a, level_a, seed * 2 + 1)
 	ai_b = AIController.new(id_b, level_b, seed * 2 + 2)
+	combat.reset(a, b, seed)
 	a.movement.reset(-START_SEPARATION / 2.0, 0.0, PI / 2.0)
 	b.movement.reset(START_SEPARATION / 2.0, 0.0, -PI / 2.0)
 
@@ -75,9 +87,27 @@ func step() -> void:
 			blocked[e.attacker] += 1
 		elif e.type == &"knockdown" or e.type == &"tko":
 			knockdowns[e.attacker] += 1
+		elif e.attacker < 0:
+			continue
+		elif e.type == &"takedown":
+			takedowns[e.attacker] += 1
+		elif e.type == &"clinch":
+			clinches[e.attacker] += 1
+		elif e.type == &"sprawl":
+			sprawls[1 - e.attacker] += 1  # attacker = the shooter
+		elif e.type == &"sweep":
+			sweeps[e.attacker] += 1
+		elif e.type == &"choke":
+			chokes[e.attacker] += 1
+		elif e.type == &"submission":
+			submissions[e.attacker] += 1
+	if combat.grapple.active():
+		grapple_time += DT
+		if combat.grapple.on_ground():
+			ground_time += DT
 
 
-## Run until KO/TKO or `max_seconds`. Returns the winner (0 / 1), or -1 for no finish.
+## Run until KO/TKO/submission or `max_seconds`. Returns the winner (0 / 1), or -1 for no finish.
 func run(max_seconds: float) -> int:
 	while not combat.fight_over and time < max_seconds:
 		step()

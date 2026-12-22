@@ -195,5 +195,52 @@ func _run() -> void:
 	await _steps(3)
 	_check("F2 again gives control back", _game.ai_red == null)
 
+	# Phase 5: grappling, driven by the E / F / G keys (blue held still by hand).
+	_game.p2_manual = true
+	var g := _game.combat.grapple
+	await _place(1.0)
+	g.force_roll = 0.0  # every roll succeeds
+	await _tap(KEY_F)
+	await _steps(30)
+	_check("F shoots a takedown", g.state == &"takedown" and g.top == 0, "state %s" % g.state)
+	await _steps(60)
+	_check("takedown lands in a ground position", g.on_ground() and g.state != &"takedown", "state %s" % g.state)
+	await _shot("game_takedown.png")
+	for i in 6:
+		if g.state == &"back":
+			break
+		await _tap(KEY_G)
+		await _steps(60)
+	_check("G advances up to back control", g.state == &"back", "state %s" % g.state)
+	_check("HUD shows the position", _game.hud.grapple_label(g.state, &"red") != "")
+	await _tap(KEY_G)
+	await _steps(60)
+	_check("G on the back locks the choke", g.choke_active, "choke %.2f" % g.choke)
+	await _steps(40)
+	await _shot("game_choke.png")
+	for i in 900:
+		if _game.combat.fight_over:
+			break
+		await _steps(1)
+	_check("the choke ends the fight by submission", _game.combat.fight_over and _game.combat.method == &"submission" and _game.combat.winner == 0)
+	await _steps(150)
+	_check("SUBMISSION result shown", _game.banner.is_result_visible())
+	await _shot("game_submission_result.png")
+	g.force_roll = -1.0
+	await _tap(KEY_R)
+	await _steps(3)
+	_check("rematch clears the grapple", g.state == &"" and not _game.combat.fight_over)
+	await _place(0.9)
+	g.force_roll = 0.0
+	await _tap(KEY_E)
+	await _steps(30)
+	_check("E ties up in the clinch", g.state == &"clinch", "state %s" % g.state)
+	await _shot("game_clinch.png")
+	await _steps(70)  # break cooldown
+	await _tap(KEY_E)
+	await _steps(40)
+	_check("E again breaks the clinch", g.state == &"", "state %s" % g.state)
+	g.force_roll = -1.0
+
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])
 	get_tree().quit(1 if _failed > 0 else 0)

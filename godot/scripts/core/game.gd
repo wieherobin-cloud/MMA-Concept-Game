@@ -10,8 +10,10 @@ const CROWD_IDLE := 0.25
 const SLOWMO_SCALE := 0.3
 const SLOWMO_HOLD := 1.4
 const SLOWMO_RAMP := 0.6
-## Real seconds after the KO before the result panel appears.
-const RESULT_DELAY := 1.6
+## Real seconds after the KO before the result strip appears: after the slow motion (1.4 s
+## + 0.6 s ramp), near the end of the 2.5 s finish push-in. The strip sits in the lower third
+## (FightBanner.RESULT_BOTTOM), so it never covers the faces in the finish shot.
+const RESULT_DELAY := 2.2
 ## Demo mode (AI vs AI): seconds after the result before the next fight starts.
 const DEMO_REMATCH_DELAY := 4.0
 
@@ -19,6 +21,13 @@ const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
 	&"strike_rear_hook": &"rear_hook", &"strike_uppercut": &"uppercut",
 	&"strike_leg_kick": &"leg_kick", &"strike_body_kick": &"body_kick", &"strike_head_kick": &"head_kick",
+}
+## Phase 5: grapple keys (edges) -> CombatCommands.grapple.
+const PLAYER_GRAPPLE := {
+	&"grapple_clinch": &"clinch", &"grapple_takedown": &"takedown", &"grapple_advance": &"advance",
+}
+const P2_GRAPPLE := {
+	&"p2_grapple_clinch": &"clinch", &"p2_grapple_takedown": &"takedown", &"p2_grapple_advance": &"advance",
 }
 const P2_STRIKES := {
 	&"p2_strike_jab": &"jab", &"p2_strike_cross": &"cross", &"p2_strike_lead_hook": &"lead_hook",
@@ -47,6 +56,12 @@ var ai_red: AIController = null
 var red_id: StringName = &"striker"
 var blue_id: StringName = &"wrestler"
 var auto_block := false
+## PS4 / DualShock 4 pads: device 0 drives red, device 1 drives blue (when blue is manual).
+var pad1 := PadInput.new(0)
+## Phase 7: synthesized fight sounds and crowd.
+var audio: FightAudio
+var _audio_pos := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+var pad2 := PadInput.new(1)
 
 var _render_time := 0.0
 var _crowd_hype := CROWD_IDLE
@@ -56,6 +71,11 @@ var _result_at_us := -1
 var _finish := ""
 var _fight_seed := 0
 var _demo_rematch_us := -1
+## Phase 6: title, fighter select, pause and results menus (absent in smoke / benchmark runs).
+var menu: MainMenu
+var stats := FightStats.new()
+var _results_menu_us := -1
+const RESULTS_MENU_DELAY := 3.5
 
 
 func _ready() -> void:
@@ -76,6 +96,7 @@ func _ready() -> void:
 	hud.auto_block_toggled.connect(func(on: bool) -> void: auto_block = on)
 	hud.p2_control_toggled.connect(func(on: bool) -> void:
 		p2_manual = on
+		_update_pads()
 		ai_blue.reset(_fight_seed * 2))  # forget what it saw before
 	hud.reset_requested.connect(reset_fight)
 	hud.fighter_selected.connect(func(corner: StringName, id: StringName) -> void:
@@ -85,8 +106,13 @@ func _ready() -> void:
 			set_fighters(red_id, id))
 	hud.ai_level_selected.connect(set_ai_level)
 	hud.set_p2_control(p2_manual)
+	Input.joy_connection_changed.connect(func(_d: int, _c: bool) -> void: _update_pads())
+	_update_pads()
 	banner = FightBanner.new()
 	hud.add_child(banner)
+	audio = FightAudio.new()
+	add_child(audio)
+	audio.setup(0, true)  # sounds are synthesized on a background thread
 
 	GameSettings.quality_changed.connect(_on_quality_changed)
 	_on_quality_changed(GameSettings.quality)
@@ -100,6 +126,50 @@ func _ready() -> void:
 		add_child(_benchmark)
 	elif "--smoke" in OS.get_cmdline_user_args():
 		add_child(SmokeTest.new(self))
+	elif not "--demo" in OS.get_cmdline_user_args() and not "--nomenu" in OS.get_cmdline_user_args():
+		_setup_menu()
+
+
+## The menu starts over an AI-vs-AI demo; a fight from the select screen replaces it.
+func _setup_menu() -> void:
+	menu = MainMenu.new()
+	menu.hud = hud  # hidden under select / settings / controls, shown under pause / results
+	add_child(menu)
+	hud.set_debug_ui(false)  # help (F1), dropdown bar and perf overlay (F3) off by default
+	banner.result_hint = ""  # the results screen follows the banner
+	menu.fight_requested.connect(func(r: StringName, b: StringName, ctl: StringName, lvl: int) -> void:
+		get_tree().paused = false
+		set_demo(false)
+		p2_manual = ctl == &"p2"
+		hud.set_p2_control(p2_manual)
+		_update_pads()
+		if lvl >= 0:
+			set_ai_level(lvl)
+		set_fighters(r, b)
+		hud.visible = true)
+	menu.demo_requested.connect(func() -> void:
+		get_tree().paused = false
+		set_demo(true)
+		reset_fight()
+		hud.visible = true)
+	menu.pause_requested.connect(func() -> void:
+		Engine.time_scale = 1.0
+		get_tree().paused = true)
+	menu.resume_requested.connect(func() -> void: get_tree().paused = false)
+	menu.rematch_requested.connect(func() -> void:
+		get_tree().paused = false
+		reset_fight()
+		hud.visible = true)
+	menu.main_menu_requested.connect(func() -> void:
+		get_tree().paused = false
+		set_demo(true)
+		reset_fight()
+		hud.visible = false)
+	menu.quit_requested.connect(func() -> void: get_tree().quit())
+	set_demo(true)
+	reset_fight()
+	menu.show_title()
+	hud.visible = false
 
 
 func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
@@ -143,14 +213,22 @@ func reset_fight() -> void:
 	if ai_red:
 		ai_red.reset(_fight_seed * 2 + 1)
 	_demo_rematch_us = -1
+	_results_menu_us = -1
+	stats.reset()
 	Engine.time_scale = 1.0
 	_slowmo_start_us = -1
 	_result_at_us = -1
 	if banner:
 		banner.clear()
+	if hud:
+		hud.clear_events()  # no popups from the previous fight / demo
+	if audio:
+		audio.reset()
+		audio.bell(1)
 	red.reset_combat()
 	blue.reset_combat()
-	combat.reset(red, blue)
+	combat.reset(red, blue, _fight_seed)
+	combat.grapple.cage_inradius = Arena.CAGE_INRADIUS
 	reset_positions()
 
 
@@ -178,6 +256,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_demo(ai_red == null)
 		reset_fight()
 	else:
+		for action: StringName in PLAYER_GRAPPLE:
+			if event.is_action_pressed(action):
+				# First press before the next physics step wins (no silent overwrite).
+				if red.commands.grapple == &"":
+					red.commands.grapple = PLAYER_GRAPPLE[action]
+				return
+		if p2_manual:
+			for action: StringName in P2_GRAPPLE:
+				if event.is_action_pressed(action):
+					if blue.commands.grapple == &"":
+						blue.commands.grapple = P2_GRAPPLE[action]
+					return
 		# Strike keys are edges: queue the strike for the next fixed step.
 		for action: StringName in PLAYER_STRIKES:
 			if event.is_action_pressed(action):
@@ -197,18 +287,23 @@ func _physics_process(dt: float) -> void:
 
 	var px := Input.get_axis(&"move_left", &"move_right")
 	var py := Input.get_axis(&"move_down", &"move_up")
+	pad1.poll()
+	pad2.poll()
+	_pad_menu(pad1)
 	if ai_red:
 		ai_red.step(dt, red, blue, arena.bounds, red.intent, combat.fight_over)
 	else:
 		_write_intent(red, basis, px, py, Input.is_action_pressed(&"move_fast"))
 		red.commands.block = Input.is_action_pressed(&"block")
 		red.commands.body_level = Input.is_action_pressed(&"body_level")
+		_apply_pad(pad1, red, basis)
 	if p2_manual:
 		var qx := Input.get_axis(&"p2_move_left", &"p2_move_right")
 		var qy := Input.get_axis(&"p2_move_down", &"p2_move_up")
 		_write_intent(blue, basis, qx, qy, Input.is_action_pressed(&"p2_move_fast"))
 		blue.commands.block = Input.is_action_pressed(&"p2_block")
 		blue.commands.body_level = Input.is_action_pressed(&"p2_body_level")
+		_apply_pad(pad2, blue, basis)
 	else:
 		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
 	if auto_block:
@@ -226,11 +321,64 @@ func _physics_process(dt: float) -> void:
 
 	# Combat after movement: hit detection against this step's final positions.
 	combat.post_step(dt, red, blue)
+	_audio_pos[0] = red.position
+	_audio_pos[1] = blue.position
+	stats.sample(red.combat, blue.combat)
 	for e: CombatEvent in combat.events:
+		stats.record(e)
+		# Grapple strikes run inside GrappleSystem (no combat.strike to sample): count them here.
+		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and GrappleData.STRIKES.has(e.strike):
+			stats.corner(e.attacker).thrown += 1
 		_on_combat_event(e)
 
 
+## The pad adds to the keyboard: stick movement wins when it is pushed, buttons are OR-ed.
+func _apply_pad(pad: PadInput, f: Fighter, basis: PackedFloat32Array) -> void:
+	if not pad.connected():
+		return
+	if pad.move != Vector2.ZERO:
+		_write_intent(f, basis, pad.move.x, pad.move.y, pad.fast)
+	f.commands.block = f.commands.block or pad.block
+	f.commands.body_level = f.commands.body_level or pad.body
+	if pad.strike != &"":
+		f.commands.strike = pad.strike
+	if pad.grapple != &"":
+		f.commands.grapple = pad.grapple
+
+
+## Options = rematch (pause menu when the menu is present), Share = AI vs AI demo,
+## Touchpad = help (first pad only).
+func _pad_menu(pad: PadInput) -> void:
+	if pad.reset_pressed and menu == null:
+		reset_fight()
+	if pad.demo_pressed:
+		set_demo(ai_red == null)
+		reset_fight()
+	if pad.help_pressed:
+		hud.set_help_visible(not hud.is_help_visible())
+
+
+func _update_pads() -> void:
+	hud.set_pad_connected(pad1.connected(), pad2.connected() and p2_manual)
+
+
+## Short rumble on the pad of the fighter who got hit (and a light one for the hitter).
+func _rumble_hit(e: CombatEvent) -> void:
+	var victim_pad := pad2 if e.attacker == 0 else pad1
+	var hitter_pad := pad1 if e.attacker == 0 else pad2
+	var s := clampf(e.damage / 15.0, 0.15, 1.0)
+	victim_pad.rumble(s * 0.6, s, 0.12 + 0.18 * s)
+	hitter_pad.rumble(0.25 * s, 0.0, 0.08)
+
+
+## A takedown slams the bottom fighter onto the mat.
+func _rumble_slam(e: CombatEvent) -> void:
+	var victim_pad := pad2 if e.attacker == 0 else pad1
+	victim_pad.rumble(0.8, 0.9, 0.3)
+
+
 func _on_combat_event(e: CombatEvent) -> void:
+	audio.on_combat_event(e, _audio_pos)
 	var att := red if e.attacker == 0 else blue
 	var dfd := blue if e.attacker == 0 else red
 	var att_color := FightBanner.RED if e.attacker == 0 else FightBanner.BLUE
@@ -240,6 +388,7 @@ func _on_combat_event(e: CombatEvent) -> void:
 			camera.shake(clampf(e.damage / 20.0, 0.1, 1.0))
 			_crowd_hype = minf(1.0, _crowd_hype + e.damage / 25.0)
 			hud.show_combat_event(e, att.corner)
+			_rumble_hit(e)
 		&"blocked":
 			combat_stats.blocked += 1
 			hud.show_combat_event(e, att.corner)
@@ -254,15 +403,52 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape":
+			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
+		&"takedown":
+			hud.show_combat_event(e, att.corner)
+			camera.shake(0.35)
+			_crowd_hype = maxf(_crowd_hype, 0.7)
+			_rumble_slam(e)
+		&"choke":
+			hud.show_combat_event(e, att.corner)
+			banner.show_callout("CHOKE", "%s sinks in the rear-naked choke" % _short_name(att), att_color)
+			_crowd_hype = 1.0
+		&"submission":
+			_crowd_hype = 1.0
+			_finish = "Rear-naked choke"
+			audio.bell(3)
+			_start_finish_slowmo()
+			camera.play_finish(&"submission", att.position, dfd.position)
 		&"ko", &"tko":
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-			_finish = String(StrikeData.STRIKES[e.strike].name) if e.type == &"ko" else "Referee stoppage"
-			if _benchmark:
-				return  # no slow motion while measuring frame times
-			_slowmo_start_us = Time.get_ticks_usec()
-			_result_at_us = _slowmo_start_us + int(RESULT_DELAY * 1e6)
-			Engine.time_scale = SLOWMO_SCALE
+			_finish = _finish_name(e) if e.type == &"ko" else "Referee stoppage"
+			camera.play_finish(e.type, att.position, dfd.position)
+			audio.bell(3)
+			_start_finish_slowmo()
+
+
+## Slow motion at the finish, then the result panel.
+func _start_finish_slowmo() -> void:
+	if _benchmark:
+		return  # no slow motion while measuring frame times
+	_slowmo_start_us = Time.get_ticks_usec()
+	_result_at_us = _slowmo_start_us + int(RESULT_DELAY * 1e6)
+	Engine.time_scale = SLOWMO_SCALE
+
+
+## Finish text for a KO: the standing strike's name, or a grapple strike's description.
+const GRAPPLE_FINISH := {
+	&"g_punch": "Ground and pound", &"g_elbow": "Elbow on the ground", &"g_body": "Ground and pound",
+	&"g_up_punch": "Punch from the guard", &"": "Slam", &"knee": "Knee in the clinch", &"short_punch": "Short punch in the clinch",
+}
+
+
+static func _finish_name(e: CombatEvent) -> String:
+	if StrikeData.STRIKES.has(e.strike):
+		return String(StrikeData.STRIKES[e.strike].name)
+	return String(GRAPPLE_FINISH.get(e.strike, "Knockout"))
 
 
 ## Nickname if the name has one ('Mateo "Viper" Reyes' -> Viper), else the last name.
@@ -280,6 +466,10 @@ static func _short_name(f: Fighter) -> String:
 func _update_slowmo() -> void:
 	if _demo_rematch_us >= 0 and Time.get_ticks_usec() >= _demo_rematch_us:
 		reset_fight()
+	if _results_menu_us >= 0 and Time.get_ticks_usec() >= _results_menu_us:
+		_results_menu_us = -1
+		banner.clear()
+		menu.show_results(stats.to_dict(combat.winner, combat.method, _finish, combat.fight_time, red_id, blue_id))
 	if _slowmo_start_us < 0:
 		return
 	var now := Time.get_ticks_usec()
@@ -294,6 +484,8 @@ func _update_slowmo() -> void:
 		_result_at_us = -1
 		if ai_red:
 			_demo_rematch_us = now + int(DEMO_REMATCH_DELAY * 1e6)
+		elif menu:
+			_results_menu_us = now + int(RESULTS_MENU_DELAY * 1e6)
 		var w := red if combat.winner == 0 else blue
 		banner.show_result(combat.method, String(w.def.name), FightBanner.RED if combat.winner == 0 else FightBanner.BLUE, _finish, combat.fight_time)
 	if t >= SLOWMO_HOLD + SLOWMO_RAMP and _result_at_us < 0:
@@ -316,8 +508,21 @@ func _process(delta: float) -> void:
 	_render_time += delta
 	red.render_update(alpha, delta)
 	blue.render_update(alpha, delta)
+	var g := combat.grapple
+	if g.state != &"" and g.top >= 0:
+		var gtop := red if g.top == 0 else blue
+		var gbot := blue if g.top == 0 else red
+		camera.set_grapple(g.state, gtop.position, gbot.position, g.anchor_yaw)
+	else:
+		camera.set_grapple(&"", red.position, blue.position)
 	camera.update_camera(delta, red.position, blue.position)
 	_crowd_hype = lerpf(CROWD_IDLE, _crowd_hype, exp(-0.6 * delta))
 	arena.set_crowd_hype(_crowd_hype)
+	audio.set_crowd_hype(_crowd_hype)
 	arena.update_visual(_render_time)
 	hud.update_combat(red, blue, Time.get_ticks_msec())
+	var top_corner: StringName = &""
+	if g.state != &"" and g.top >= 0:
+		top_corner = &"red" if g.top == 0 else &"blue"
+	# Keep the meter full at the tap (the choke is released when the fight ends).
+	hud.update_grapple(g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)

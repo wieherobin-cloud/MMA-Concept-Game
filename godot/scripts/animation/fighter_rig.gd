@@ -14,7 +14,7 @@ extends RefCounted
 const FIST_OFFSET := 0.075
 
 ## Spine yaw/pitch/roll distribution over spine_01..03.
-const SPINE_W := [0.34, 0.33, 0.33]
+const SPINE_W: Array[float] = [0.34, 0.33, 0.33]
 
 var skeleton: Skeleton3D
 
@@ -35,6 +35,18 @@ var b_ball: PackedInt32Array = [-1, -1]
 
 ## Global (model space) rest transforms, indexed by bone.
 var rest_g: Array[Transform3D] = []
+# Rest-pose constants used every frame by apply() / the FK helpers (filled in setup).
+var _c_root_inv := Transform3D()
+var _c_spine_off := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])
+var _c_spine_pinv: Array[Basis] = [Basis(), Basis(), Basis()]
+var _c_s3_inv := Basis()
+var _c_neck_inv := Basis()
+var _c_pelvis_inv := Basis()
+var _c_neck_off := Vector3.ZERO
+var _c_head_off := Vector3.ZERO
+var _c_clav_off := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+var _c_sh_off := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+var _c_thigh_off := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 
 # Limb constants, per side.
 var arm_l1 := PackedFloat32Array([0, 0])
@@ -123,6 +135,7 @@ func setup(skel: Skeleton3D) -> void:
 		var leaf := skeleton.find_bone("ball_leaf" + ("_l" if s == 0 else "_r"))
 		var tip := rest_g[leaf].origin if leaf >= 0 else rest_g[b_ball[s]].origin + Vector3(0, 0, 0.06)
 		_toe_local[s] = rest_g[b_foot[s]].basis.inverse() * (tip - an)
+	_cache_rests()
 	_curl_fingers()
 
 
@@ -179,8 +192,8 @@ func fk_chest(hip_pos: Vector3, hip_rot: Vector3, spine_rot: Vector3) -> Transfo
 	var prev := b_pelvis
 	for i in 3:
 		var b := b_spine[i]
-		o += q * (rest_g[b].origin - rest_g[prev].origin)
-		q = q * Basis.from_euler(spine_rot * float(SPINE_W[i]), EULER_ORDER_YXZ)
+		o += q * (_c_spine_off[i])
+		q = q * Basis.from_euler(spine_rot * SPINE_W[i], EULER_ORDER_YXZ)
 		prev = b
 	return Transform3D(q, o)
 
@@ -190,21 +203,21 @@ func fk_shoulder(p: FighterPose, side: int) -> Vector3:
 	var ch := fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
 	var ec := _clav_basis(p.v[FighterPose.CLAV_L + side], side)
 	var cb := b_clav[side]
-	var co := ch.origin + ch.basis * (rest_g[cb].origin - rest_g[b_spine[2]].origin)
-	return co + (ch.basis * ec) * (rest_g[b_upper[side]].origin - rest_g[cb].origin)
+	var co := ch.origin + ch.basis * _c_clav_off[side]
+	return co + (ch.basis * ec) * _c_sh_off[side]
 
 
 ## Model-space position of the hip joint (thigh) for a pose.
 func fk_hip(p: FighterPose, side: int) -> Vector3:
 	var q := Basis.from_euler(p.v[FighterPose.HIP_ROT], EULER_ORDER_YXZ)
-	return p.v[FighterPose.HIP_POS] + q * (rest_g[b_thigh[side]].origin - rest_g[b_pelvis].origin)
+	return p.v[FighterPose.HIP_POS] + q * _c_thigh_off[side]
 
 
 ## Model-space head centre (between the eyes, slightly back) for a pose without gaze effects.
 func fk_head(p: FighterPose) -> Vector3:
 	var ch := fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
-	var n := ch.origin + ch.basis * (rest_g[b_neck].origin - rest_g[b_spine[2]].origin)
-	return n + (rest_g[b_head].origin - rest_g[b_neck].origin) + Vector3(0, 0.08, 0.02)
+	var n := ch.origin + ch.basis * _c_neck_off
+	return n + _c_head_off + Vector3(0, 0.08, 0.02)
 
 
 static func _clav_basis(c: Vector3, side: int) -> Basis:
@@ -235,7 +248,7 @@ func apply(p: FighterPose) -> void:
 	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
 	_g_pelvis = Transform3D(q * rest_g[b_pelvis].basis, hip_pos)
 	pelvis_pos = hip_pos
-	var local_pelvis := rest_g[b_root].affine_inverse() * _g_pelvis
+	var local_pelvis := _c_root_inv * _g_pelvis
 	sk.set_bone_pose_position(b_pelvis, local_pelvis.origin)
 	sk.set_bone_pose_rotation(b_pelvis, local_pelvis.basis.get_rotation_quaternion())
 
@@ -244,10 +257,10 @@ func apply(p: FighterPose) -> void:
 	var prev := b_pelvis
 	for i in 3:
 		var b := b_spine[i]
-		o += q * (rest_g[b].origin - rest_g[prev].origin)
-		var e := Basis.from_euler(spine_rot * float(SPINE_W[i]), EULER_ORDER_YXZ)
+		o += q * (_c_spine_off[i])
+		var e := Basis.from_euler(spine_rot * SPINE_W[i], EULER_ORDER_YXZ)
 		q = q * e
-		sk.set_bone_pose_rotation(b, (rest_g[prev].basis.inverse() * e * rest_g[b].basis).get_rotation_quaternion())
+		sk.set_bone_pose_rotation(b, (_c_spine_pinv[i] * e * rest_g[b].basis).get_rotation_quaternion())
 		prev = b
 	chest_xf = Transform3D(q, o)
 	var s3 := b_spine[2]
@@ -263,20 +276,20 @@ func apply(p: FighterPose) -> void:
 	var e_neck := Quaternion.IDENTITY.slerp(e_tot, 0.45)
 	var e_head := e_neck.inverse() * e_tot
 	var bn := Basis(e_neck)
-	sk.set_bone_pose_rotation(b_neck, (rest_g[s3].basis.inverse() * bn * rest_g[b_neck].basis).get_rotation_quaternion())
-	sk.set_bone_pose_rotation(b_head, (rest_g[b_neck].basis.inverse() * Basis(e_head) * rest_g[b_head].basis).get_rotation_quaternion())
-	var neck_o := o + q * (rest_g[b_neck].origin - rest_g[s3].origin)
-	head_pos = neck_o + (q * bn) * (rest_g[b_head].origin - rest_g[b_neck].origin)
+	sk.set_bone_pose_rotation(b_neck, (_c_s3_inv * bn * rest_g[b_neck].basis).get_rotation_quaternion())
+	sk.set_bone_pose_rotation(b_head, (_c_neck_inv * Basis(e_head) * rest_g[b_head].basis).get_rotation_quaternion())
+	var neck_o := o + q * _c_neck_off
+	head_pos = neck_o + (q * bn) * _c_head_off
 
 	# Arms.
 	for s in 2:
 		var cb := b_clav[s]
 		var ec := _clav_basis(p.v[FighterPose.CLAV_L + s], s)
-		sk.set_bone_pose_rotation(cb, (rest_g[s3].basis.inverse() * ec * rest_g[cb].basis).get_rotation_quaternion())
+		sk.set_bone_pose_rotation(cb, (_c_s3_inv * ec * rest_g[cb].basis).get_rotation_quaternion())
 		var qc := q * ec
 		var g_clav_b := qc * rest_g[cb].basis
-		var c_o := o + q * (rest_g[cb].origin - rest_g[s3].origin)
-		var sh := c_o + qc * (rest_g[b_upper[s]].origin - rest_g[cb].origin)
+		var c_o := o + q * _c_clav_off[s]
+		var sh := c_o + qc * _c_sh_off[s]
 		var target: Vector3 = carry * p.v[FighterPose.HAND_L + s]
 		var pole: Vector3 = carry.basis * p.v[FighterPose.ELBOW_L + s]
 		_solve_limb(sh, target, pole, arm_l1[s], arm_l2[s], s, true, g_clav_b,
@@ -284,7 +297,7 @@ func apply(p: FighterPose) -> void:
 
 	# Legs.
 	for s in 2:
-		var hp := hip_pos + (_g_pelvis.basis * rest_g[b_pelvis].basis.inverse()) * (rest_g[b_thigh[s]].origin - rest_g[b_pelvis].origin)
+		var hp := hip_pos + (_g_pelvis.basis * _c_pelvis_inv) * _c_thigh_off[s]
 		_solve_limb(hp, p.v[FighterPose.FOOT_L + s], p.v[FighterPose.KNEE_L + s], leg_l1[s], leg_l2[s], s,
 				false, _g_pelvis.basis, p.v[FighterPose.FOOT_L_ROT + s],
 				p.v[FighterPose.MISC].y if s == 0 else p.v[FighterPose.MISC].z)
@@ -371,3 +384,24 @@ func _keep_toes_up(ankle: Vector3, g_end: Basis, s: int) -> Basis:
 	var e := asin(clampf(r.dot(n) / len, -1.0, 1.0))
 	var e_t := asin(clampf((FLOOR_TOE_MARGIN - floor_plane.distance_to(ankle)) / len, -1.0, 1.0))
 	return Basis(axis, e_t - e) * g_end
+
+
+## Rest-pose constants of apply() / the FK helpers (they never change after setup).
+func _cache_rests() -> void:
+	_c_root_inv = rest_g[b_root].affine_inverse()
+	var prev := b_pelvis
+	for i in 3:
+		var b := b_spine[i]
+		_c_spine_off[i] = rest_g[b].origin - rest_g[prev].origin
+		_c_spine_pinv[i] = rest_g[prev].basis.inverse()
+		prev = b
+	var s3 := b_spine[2]
+	_c_s3_inv = rest_g[s3].basis.inverse()
+	_c_neck_inv = rest_g[b_neck].basis.inverse()
+	_c_pelvis_inv = rest_g[b_pelvis].basis.inverse()
+	_c_neck_off = rest_g[b_neck].origin - rest_g[s3].origin
+	_c_head_off = rest_g[b_head].origin - rest_g[b_neck].origin
+	for s in 2:
+		_c_clav_off[s] = rest_g[b_clav[s]].origin - rest_g[s3].origin
+		_c_sh_off[s] = rest_g[b_upper[s]].origin - rest_g[b_clav[s]].origin
+		_c_thigh_off[s] = rest_g[b_thigh[s]].origin - rest_g[b_pelvis].origin

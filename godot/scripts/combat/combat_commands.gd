@@ -10,3 +10,7 @@ var strike: StringName = &""
 var body_level: bool = false
 ## Held: guard up.
 var block: bool = false
+## Phase 5: grapple button pressed since the last step (edge), &"" for none: &"clinch" (E),
+## &"takedown" (F) or &"advance" (G). Its meaning depends on the grapple state
+## (docs/phase5_grappling.md, section 2). GrappleSystem consumes it (sets it back to &"").
+var grapple: StringName = &""

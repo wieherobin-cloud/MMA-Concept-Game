@@ -238,3 +238,282 @@ func test_reset_snaps_from_ko_to_stance() -> void:
 	assert_true(v.animator.root_xf.is_equal_approx(Transform3D.IDENTITY), "root identity after reset")
 	ref.free()
 	v.free()
+
+
+# --- Phase 5: grappling -------------------------------------------------------------
+
+const GROUND := [&"guard", &"half_guard", &"side_control", &"mount", &"back"]
+
+
+## One grapple scenario: state, role, previous state / role, action (id, length) and extras.
+static func grapple_cases() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var free_actions := { &"clinch_reach": 0.25, &"whiff": 0.4, &"shoot": 0.4, &"sprawl": 0.6,
+			&"stuffed": 0.7, &"dive": 0.5 }
+	for id: StringName in free_actions:
+		out.append({ st = &"", role = &"", act = id, len = free_actions[id] })
+	for role: StringName in [&"control", &"held"]:
+		out.append({ st = &"clinch", role = role, prev = &"" })
+		for id: StringName in [&"knee", &"short_punch", &"break", &"trip", &"sprawl"]:
+			out.append({ st = &"clinch", role = role, act = id, len = 0.5, block = 0.5 })
+	for role: StringName in [&"top", &"bottom"]:
+		out.append({ st = &"takedown", role = role, prev = &"" })
+		out.append({ st = &"takedown", role = role, prev = &"clinch", prev_role = &"control" if role == &"top" else &"held" })
+		for st: StringName in GROUND:
+			out.append({ st = st, role = role, prev = &"takedown" })
+			out.append({ st = &"standup", role = role, prev = st, dur = 1.0 })
+	out.append({ st = &"takedown", role = &"top", act = &"dive", len = 0.5 })
+	out.append({ st = &"takedown", role = &"bottom", from_down = true })
+	for st: StringName in GROUND:
+		for id: StringName in [&"g_punch", &"g_elbow", &"g_body", &"advance", &"standup"]:
+			out.append({ st = st, role = &"top", act = id, len = 0.6 })
+		for id: StringName in [&"escape", &"sweep", &"getup", &"g_up_punch"]:
+			out.append({ st = st, role = &"bottom", act = id, len = 0.8, block = 1.0, hit = true, rocked = 0.7 })
+	out.append({ st = &"back", role = &"top", act = &"choke_sink", len = 0.6 })
+	out.append({ st = &"back", role = &"top", act = &"choking", len = 3.0, choke = 0.8 })
+	out.append({ st = &"back", role = &"bottom", act = &"hand_fight", len = 0.3, choke = 0.5, block = 1.0 })
+	out.append({ st = &"back", role = &"bottom", tapped = true, choke = 1.0 })
+	out.append({ st = &"mount", role = &"bottom", ko = true, hit = true })
+	out.append({ st = &"standup", role = &"bottom", prev = &"mount", ko = true })
+	return out
+
+
+## Sets the anim state for scenario `c` at time `t` in the grapple state.
+static func set_grapple(a: CombatAnimState, c: Dictionary, t: float) -> void:
+	a.grapple = c.st
+	a.grapple_role = c.role
+	a.grapple_prev = c.get("prev", c.st)
+	a.grapple_prev_role = c.get("prev_role", c.role)
+	a.grapple_time = t
+	a.block = float(c.get("block", 0.0)) if t > 0.4 else 0.0
+	a.rocked = float(c.get("rocked", 0.0))
+	a.choke = float(c.get("choke", 0.0))
+	a.tapped = bool(c.get("tapped", false))
+	a.ko = bool(c.get("ko", false))
+	var act: StringName = c.get("act", &"")
+	var t0 := 0.4
+	var al := float(c.get("len", 0.5))
+	if act != &"" and (t >= t0 and t < t0 + al or (c.st == &"takedown" and act == &"dive")):
+		a.grapple_action = act
+		a.grapple_action_time = t - t0 if c.st != &"takedown" else t
+		a.grapple_action_len = al
+	else:
+		a.grapple_action = &""
+		a.grapple_action_time = 0.0
+	if bool(c.get("hit", false)) and t > 0.5:
+		a.hit_zone = &"head" if int(t * 3.0) % 2 == 0 else &"body"
+		a.hit_age = fmod(t - 0.5, 0.33)
+		a.hit_strength = 1.0
+		a.hit_side = 0.5
+	else:
+		a.hit_zone = &""
+
+
+static func has_nan(v: FighterVisual) -> bool:
+	for x: Vector3 in v.animator.pose.v:
+		if not x.is_finite():
+			return true
+	var r := v.animator.root_xf
+	if not (r.origin.is_finite() and r.basis.x.is_finite() and r.basis.y.is_finite() and r.basis.z.is_finite()):
+		return true
+	var sk := v.skeleton
+	for b in sk.get_bone_count():
+		if not sk.get_bone_pose_position(b).is_finite() or not sk.get_bone_pose_rotation(b).is_finite():
+			return true
+	return false
+
+
+## World positions of the main joints (pelvis, head, fists, elbows, knees, ankles).
+static func joints(v: FighterVisual) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var sk := v.skeleton
+	var xf := v.model.transform
+	var r := v.rig
+	for b: int in [r.b_pelvis, r.b_head, r.b_hand[0], r.b_hand[1], r.b_lower[0], r.b_lower[1],
+			r.b_calf[0], r.b_calf[1], r.b_foot[0], r.b_foot[1]]:
+		out.append(xf * pose_global(sk, b).origin)
+	return out
+
+
+func test_grapple_states_no_nan_and_above_the_mat() -> void:
+	var archs: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
+	var vis: Array[FighterVisual] = []
+	for arch in archs:
+		vis.append(_make(arch))
+	var cases := grapple_cases()
+	var dt := 1.0 / 60.0
+	var worst := INF
+	var worst_name := ""
+	for i in cases.size():
+		var c := cases[i]
+		var v := vis[i % vis.size()]
+		var a := CombatAnimState.new()
+		for k in 10:
+			v.update_visual(dt, 0.0, 0.0, a)
+		if bool(c.get("from_down", false)):
+			a.down_state = &"down"
+			a.down_time = 1.0
+			for k in 5:
+				v.update_visual(dt, 0.0, 0.0, a)
+			a.down_state = &""
+		var dur := float(c.get("dur", 0.4 + float(c.get("len", 0.5)) + 0.5))
+		var name := "%s/%s/%s" % [c.st, c.role, c.get("act", c.get("prev", ""))]
+		var t := 0.0
+		var nan := false
+		var low := INF
+		while t < dur:
+			t += dt
+			set_grapple(a, c, t)
+			v.update_visual(dt, 0.0, 0.0, a)
+			if has_nan(v):
+				nan = true
+			low = minf(low, lowest_bone(v))
+		assert_false(nan, "%s: NaN in the pose" % name)
+		assert_gt(low, -0.02, "%s: lowest bone %.3f m" % [name, low])
+		if low < worst:
+			worst = low
+			worst_name = name
+		# Back to free fighting for the next case (fight reset).
+		v.update_visual(dt, 0.0, 0.0, CombatAnimState.new())
+	print("  %d grapple scenarios, lowest bone %.3f m (%s)" % [cases.size(), worst, worst_name])
+	for v in vis:
+		v.free()
+
+
+## Largest per-frame jump of any main joint while running `frames` frames of `fn`.
+static func max_step(v: FighterVisual, prev: PackedVector3Array) -> float:
+	var cur := joints(v)
+	var m := max_dist(prev, cur)
+	prev.clear()
+	prev.append_array(cur)
+	return m
+
+
+func test_standing_to_clinch_blend_is_continuous() -> void:
+	for dead_blend: bool in [false, true]:
+		for role: StringName in [&"control", &"held"]:
+			var v := _make(&"striker")
+			v.animator.grapple_dead_blend = dead_blend
+			var a := CombatAnimState.new()
+			var dt := 1.0 / 60.0
+			for k in 20:
+				v.update_visual(dt, 0.0, 0.0, a)
+			var prev := joints(v)
+			var stand := joints(v)
+			var c := { st = &"clinch", role = role, prev = &"", prev_role = &"" }
+			var worst := 0.0
+			var t := 0.0
+			var first := -1.0
+			while t < 0.6:
+				set_grapple(a, c, t)
+				v.update_visual(dt, 0.0, 0.0, a)
+				if first < 0.0:
+					first = max_dist(stand, joints(v))
+				worst = maxf(worst, max_step(v, prev))
+				t += dt
+			# Clinch end pose is reached.
+			var held := joints(v)
+			assert_lt(first, 0.02, "clinch %s: first frame %.3f m from the stance" % [role, first])
+			assert_lt(worst, 0.06, "clinch %s: largest per-frame jump %.3f m" % [role, worst])
+			assert_gt(max_dist(stand, held), 0.15, "clinch %s pose differs from the stance" % role)
+			# And back out (clinch break -> free): no pop.
+			var out_worst := 0.0
+			for k in 20:
+				v.update_visual(dt, 0.0, 0.0, CombatAnimState.new())
+				out_worst = maxf(out_worst, max_step(v, prev))
+			if dead_blend:
+				assert_lt(out_worst, 0.1, "clinch %s release: per-frame jump %.3f m" % [role, out_worst])
+			print("  clinch %s (dead blend %s): first frame %.4f m, max step %.4f m, release step %.4f m" % [
+					role, dead_blend, first, worst, out_worst])
+			v.free()
+
+
+func test_role_swap_and_state_changes_blend() -> void:
+	var dt := 1.0 / 60.0
+	# [from case, to case]: a sweep (guard bottom -> half guard top), the reverse (top swept
+	# to bottom), an advance, an escape, takedown -> guard, standup -> free.
+	var seqs := [
+		[{ st = &"guard", role = &"bottom" }, { st = &"half_guard", role = &"top", prev = &"guard", prev_role = &"bottom" }],
+		[{ st = &"guard", role = &"top" }, { st = &"half_guard", role = &"bottom", prev = &"guard", prev_role = &"top" }],
+		[{ st = &"half_guard", role = &"top" }, { st = &"side_control", role = &"top", prev = &"half_guard", prev_role = &"top" }],
+		[{ st = &"mount", role = &"bottom" }, { st = &"half_guard", role = &"bottom", prev = &"mount", prev_role = &"bottom" }],
+		[{ st = &"side_control", role = &"top" }, { st = &"mount", role = &"top", prev = &"side_control", prev_role = &"top" }],
+		[{ st = &"mount", role = &"top" }, { st = &"back", role = &"top", prev = &"mount", prev_role = &"top" }],
+		[{ st = &"takedown", role = &"bottom", prev = &"" }, { st = &"guard", role = &"bottom", prev = &"takedown", prev_role = &"bottom" }],
+		[{ st = &"takedown", role = &"top", prev = &"" }, { st = &"guard", role = &"top", prev = &"takedown", prev_role = &"top" }],
+	]
+	for dead_blend: bool in [false, true]:
+		for seq: Array in seqs:
+			var v := _make(&"bjj")
+			v.animator.grapple_dead_blend = dead_blend
+			var a := CombatAnimState.new()
+			var c0: Dictionary = seq[0]
+			var c1: Dictionary = seq[1]
+			var t := 0.0
+			while t < 1.0:
+				t += dt
+				set_grapple(a, c0, t)
+				v.update_visual(dt, 0.0, 0.0, a)
+			var prev := joints(v)
+			var before := joints(v)
+			var worst := 0.0
+			var first := -1.0
+			t = 0.0
+			while t < 0.6:
+				set_grapple(a, c1, t)
+				v.update_visual(dt, 0.0, 0.0, a)
+				if first < 0.0:
+					first = max_dist(before, joints(v))
+				worst = maxf(worst, max_step(v, prev))
+				t += dt
+			var name := "%s/%s -> %s/%s" % [c0.st, c0.role, c1.st, c1.role]
+			assert_lt(first, 0.12, "%s: first frame jumps %.3f m" % [name, first])
+			assert_lt(worst, 0.16, "%s: largest per-frame jump %.3f m" % [name, worst])
+			print("  %s (dead blend %s): first frame %.3f m, max step %.3f m" % [name, dead_blend, first, worst])
+			v.free()
+	# Standup ends exactly in the live stance, so the first free frame does not pop.
+	var ref := _make(&"wrestler")
+	ref.update_visual(dt, 0.0, 0.0, CombatAnimState.new())
+	var stance := end_points(ref)
+	for role: StringName in [&"top", &"bottom"]:
+		var v := _make(&"wrestler")
+		var a := CombatAnimState.new()
+		var c := { st = &"standup", role = role, prev = &"guard", prev_role = role }
+		var t := 0.0
+		while t < GrapplePoses.STANDUP_TIME:
+			t = minf(t + dt, GrapplePoses.STANDUP_TIME)
+			set_grapple(a, c, t)
+			v.update_visual(dt, 0.0, 0.0, a)
+		var d_end := max_dist(end_points(v), stance)
+		v.update_visual(dt, 0.0, 0.0, CombatAnimState.new())
+		var d_free := max_dist(end_points(v), stance)
+		assert_lt(d_end, 0.02, "standup %s end vs stance %.4f m" % [role, d_end])
+		assert_lt(d_free, 0.02, "standup %s first free frame vs stance %.4f m" % [role, d_free])
+		v.free()
+	ref.free()
+
+
+## The ground poses put the hips over the root (contract section 4: in ground states the
+## simulation places the root at the HIPS).
+func test_ground_poses_have_the_hips_over_the_root() -> void:
+	var dt := 1.0 / 60.0
+	for st: StringName in GROUND:
+		for role: StringName in [&"top", &"bottom"]:
+			var v := _make(&"striker")
+			var a := CombatAnimState.new()
+			var c := { st = st, role = role }
+			var t := 0.0
+			while t < 0.8:
+				t += dt
+				set_grapple(a, c, t)
+				v.update_visual(dt, 0.0, 0.0, a)
+			var pel := v.model.transform * pose_global(v.skeleton, v.rig.b_pelvis).origin
+			var head := v.model.transform * pose_global(v.skeleton, v.rig.b_head).origin
+			var off := Vector2(pel.x, pel.z).length()
+			assert_lt(off, 0.08, "%s %s: pelvis %.3f m from the root" % [st, role, off])
+			assert_lt(pel.y, 0.6, "%s %s: pelvis height %.2f m" % [st, role, pel.y])
+			if role == &"bottom" and st != &"back":
+				# Lying on the back: head behind the hips (-Z), low.
+				assert_lt(head.z, -0.45, "%s bottom: head behind the hips (z %.2f)" % [st, head.z])
+				assert_lt(head.y, 0.45, "%s bottom: head low (y %.2f)" % [st, head.y])
+			v.free()

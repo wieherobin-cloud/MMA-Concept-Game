@@ -26,5 +26,5 @@ generated procedurally in code. All names on boards and mat plates ("Korvex", "V
 MMA gloves, the shorts recolour / waistband shader and all fighter animation (guard, footwork,
 strikes, block, hit reactions) are generated procedurally in code. The Universal Animation
 Library packs (https://quaternius.com/packs/universalanimationlibrary.html,
-https://quaternius.com/packs/universalanimationlibrary2.html, CC0 1.0) were evaluated but are
-not shipped: no clip is used yet.
+https://quaternius.com/packs/universalanimationlibrary2.html, CC0 1.0) were evaluated. UAL1 Standard (assets/animations/ual1/, by Quaternius, CC0 1.0,
+License.txt alongside) is included for the clip viewer and the hybrid clip layer prototype.

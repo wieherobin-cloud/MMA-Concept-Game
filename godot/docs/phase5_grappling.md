@@ -1,0 +1,275 @@
+# Phase 5 – Grappling contract
+
+Clinch, takedowns, ground positions, ground strikes and the rear-naked choke (RNC). This
+file is the shared contract for everyone working on Phase 5. The conventions in
+`ARCHITECTURE.md` still hold:
+- a pure, deterministic 60 Hz simulation in RefCounted classes;
+- no per-step allocations;
+- static typing.
+
+Every tunable number lives in `scripts/combat/grapple_data.gd`. The numbers below are the
+starting values.
+
+## 1. Grapple states (pair level)
+
+The pair is always in exactly one grapple state, `GrappleSystem.state`:
+
+| state | meaning | roles |
+| --- | --- | --- |
+| `&""` | free: normal stand-up fighting (Phases 1–4) | – |
+| `&"clinch"` | standing clinch, both upright, chests 0.6 m apart, facing each other | `control` (initiator) / `held` |
+| `&"takedown"` | takedown in progress, `TAKEDOWN_TIME` 0.9 s, then a ground position | `top` = shooter / `bottom` |
+| `&"guard"` | bottom on their back, top kneels between the legs | `top` / `bottom` |
+| `&"half_guard"` | like guard, bottom traps one leg | `top` / `bottom` |
+| `&"side_control"` | top lies across the bottom's chest, perpendicular | `top` / `bottom` |
+| `&"mount"` | top sits on the bottom's belly | `top` / `bottom` |
+| `&"back"` | back control, both seated, top behind with hooks in, same facing | `top` / `bottom` |
+| `&"standup"` | both get up, `STANDUP_TIME` 0.8 s, then `&""` | the previous roles |
+
+Position ladder for the top fighter: guard → half_guard → side_control → mount → back →
+choke. An escape by the bottom fighter goes one rung down:
+- mount → half_guard
+- side_control → guard
+- half_guard → guard
+- back → guard (turns in)
+
+From guard the bottom fighter can only get up or sweep.
+
+`GrappleSystem.top` is the index (0 = a, 1 = b) of the top fighter on the ground, the shooter
+in a takedown, and the `control` fighter in the clinch. In state `&""` it is -1.
+
+## 2. Inputs
+
+`CombatCommands` gets a new edge-triggered field, `grapple: StringName` (`&""` = none), and keeps
+`strike`, `block` and `body_level`. The controller writes it, and GrappleSystem consumes it
+(sets it back to `&""`).
+
+| command | P1 key | P2 key | standing (free) | clinch | ground top | ground bottom |
+| --- | --- | --- | --- | --- | --- | --- |
+| `&"clinch"` | E | Num / | tie up (clinch attempt) | break the clinch | stand up (disengage) | get up (guard only) |
+| `&"takedown"` | F | Num * | shoot a takedown; while the opponent shoots: **sprawl** | trip takedown | – | sweep (guard, half guard) |
+| `&"advance"` | G | Num - | follow up on a downed opponent (dive on top) | – | advance position; on the back: start the choke | escape one rung; while being choked: fight the hands (each press) |
+
+- **Strike keys in a grapple state** are mapped by `GrappleData.map_strike(state, role, strike_id)`:
+  - Clinch: knee to the body (kicks) or short punch to the head (punches).
+  - Ground top: `g_punch` (jab, cross, uppercut), `g_elbow` (hooks) or `g_body` (kicks, or any punch with `body_level`).
+  - Guard bottom: `g_up_punch` (punches).
+  - Otherwise nothing.
+- **Block held** in a grapple state:
+  - Ground bottom: cover up. Head damage from ground strikes ×0.35, but the top's position advance gets +0.15 chance.
+  - Choked fighter: hand fighting. Choke progress rate ×0.7.
+  - Clinch: guard as usual. Clinch strikes are blocked (×0.3 damage).
+
+## 3. Rules and starting numbers (GrappleData)
+
+All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`reset(seed)`).
+`att(x)` means `attributes[x] / 100`. Clamp every chance to [0.05, 0.95].
+
+**Clinch attempt** (`&"clinch"`, free):
+- Requirements: centre distance ≤ `CLINCH_RANGE` 0.95 m, not striking, not in hitstun or blockstun, not incapacitated, opponent not down.
+- Reach: `CLINCH_REACH_TIME` 0.25 s, then roll chance `0.6 + (att(wrestling) - opp.att(wrestling)) * 0.6`.
+- Success: clinch, with the attacker as `control`.
+- Failure: action `&"whiff"` for 0.4 s, no new actions during it.
+- Cost: 4 stamina.
+
+**Clinch break** (`&"clinch"` in the clinch, either fighter):
+- 0.3 s, chance `0.55 + (att(wrestling) - opp.att(wrestling)) * 0.8`; held fighter −0.1.
+- Success: separate to 1.0 m centre distance (state `&""`). Fighters keep facing each other.
+- Failure: nothing. Cost: 5 stamina.
+- Each fighter can try again after `BREAK_COOLDOWN` 1.0 s.
+- `CLINCH_MAX_TIME` 12 s without a takedown: the referee separates them.
+
+**Takedown – shoot** (`&"takedown"`, free):
+- Requirements: centre distance ≤ `SHOOT_RANGE` 1.5 m, otherwise as for the clinch.
+- Action `&"shoot"` for `SHOOT_TIME` 0.4 s. The shooter lunges forward at up to 3 m/s, stopping at 0.55 m centre distance.
+- **The shooter can be hit during the shoot.** A clean hit during the shoot stuffs it and counts as a counter (×1.25, the existing counter rule).
+- **Sprawl:** if the defender presses `&"takedown"` while the shoot is running, they sprawl (action `&"sprawl"` 0.6 s) and the chance is multiplied by `SPRAWL_MUL` 0.3.
+- At the end of the shoot, if the centre distance is ≤ 0.8 m, roll chance `0.45 + (att(wrestling) - opp.att(takedown_defense)) * 0.9`, with these modifiers:
+  - +0.3 if the opponent is rocked or body-hurt;
+  - +0.15 × (1 - opp stamina / max);
+  - −0.15 × (1 - own stamina / max).
+- Success: state `&"takedown"` (shooter = top), then `&"half_guard"` if the shooter's wrestling − the defender's ground_control ≥ `HALF_GUARD_MARGIN` 10, otherwise `&"guard"`. The defender takes `SLAM_DAMAGE` 4 body and loses 8 stamina.
+- Failure (roll failed, out of range or sprawled): the shooter gets action `&"stuffed"` for `STUFFED_TIME` 0.7 s (cannot strike, block or move) and loses 10 extra stamina.
+- Cost: 12 stamina.
+
+**Takedown – trip from the clinch** (`&"takedown"` in the clinch, either fighter):
+- Action `&"trip"` for 0.35 s. The opponent can sprawl in that window (press `&"takedown"`).
+- Roll as for the shoot, +0.15 for the `control` fighter, no range check.
+- Success: `&"takedown"`, then the same landing rule as the shoot.
+- Failure: 0.5 s `&"stuffed"`. Cost: 10 stamina.
+
+**Follow up on a downed opponent** (`&"advance"`, free):
+- Requirements: the opponent is in Phase 3 `down_state == &"down"` and not KO, and the centre distance is ≤ 2.0 m.
+- Effect: directly into `&"side_control"` (attacker on top) after a 0.5 s `&"takedown"` state. The downed fighter's `down_state` is cleared (they are now in the grapple and no longer count as down).
+
+**Ground – position actions** (each action is a timed action; no other action can start while one runs):
+
+| action | who | time | chance |
+| --- | --- | --- | --- |
+| `&"advance"` | top | `ADVANCE_TIME` 0.7 s | `0.45 + (att(ground_control) - opp.att(ground_control)) * 0.8 + 0.15 if bottom covers up - 0.1 if bottom is in guard (closed guard is hard to pass)` |
+| `&"escape"` | bottom | `ESCAPE_TIME` 0.8 s | `0.35 + (att(ground_control) - opp.att(ground_control)) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.1 |
+| `&"sweep"` | bottom, guard or half guard | `SWEEP_TIME` 0.7 s | `0.25 + (att(ground_control) - opp.att(ground_control)) * 0.45 + (0.1 if guard)`; not within `SWEEP_COOLDOWN` 2 s after a successful sweep (either fighter) |
+| `&"getup"` | bottom, guard only | `GETUP_TIME` 1.0 s | `0.5 + (att(takedown_defense) - opp.att(ground_control)) * 0.6` |
+| `&"standup"` | top | 0.5 s | always (disengage) |
+
+- **Advance success:** next rung. In `&"back"`, advance starts the choke instead of moving up a rung (see below).
+- **Sweep success:** roles swap. From guard the new top lands in `&"half_guard"`, from half guard in `&"guard"`. Both fighters then have a 2 s sweep cooldown.
+- **Getup or standup success:** state `&"standup"`, then free, with both fighters at 1.0 m facing each other.
+- **Any failure:** the action ends with no effect.
+- **Cost:** 6 stamina for the actor, 2 for the other fighter (scrambles are tiring).
+
+**Ground strikes:** timed, no hit spheres. Each lands at `impact` and hits automatically unless:
+- the attacker is interrupted;
+- the defender started a successful position change;
+- the defender covers up (ground bottom: head ×0.35) or blocks (clinch: ×0.3).
+
+| id | who | windup | recovery | zone | damage | notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `g_punch` | top | 0.18 | 0.25 | head | 5.5 | |
+| `g_elbow` | top | 0.30 | 0.35 | head | 8 | not from guard |
+| `g_body` | top | 0.2 | 0.25 | body | 5 | |
+| `g_up_punch` | bottom, guard | 0.2 | 0.3 | head | 3 | |
+| `knee` | clinch | 0.25 | 0.3 | body | 7 | |
+| `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
+
+- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.6, half_guard 0.8, side_control 1.0, mount 1.3, back 0.9, clinch 1.0.
+- **Stamina cost:** 3 per strike for the attacker.
+- **Defender stamina:** body hits drain it as before.
+- **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
+- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO. If the defender's daze is ≥ the knockdown threshold, the hit also counts toward `ground_hurt`. At 3 such hits in a row without the bottom improving position, the referee stops the fight: `&"tko"`.
+
+**Rear-naked choke** (`&"advance"` by top in `&"back"`):
+1. **Sink in:** action `&"choke_sink"` for 0.6 s. Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8`, −0.2 if the bottom held block during the sink.
+2. **Failure:** nothing happens. Choke cooldown 3 s.
+3. **Success:** the choke is locked (`choke_active`, `choke` = 0.15).
+   - `choke` rises by `0.16 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block.
+   - Each bottom `&"advance"` press (hand fighting) lowers it by `0.018 × (0.4 + att(submission_defense))` and costs the bottom 2 stamina.
+   - The top loses 2 stamina per second while choking.
+   - `choke ≥ 1` → **tap**: `fight_over`, `method = &"submission"`, winner = top.
+   - `choke ≤ 0`, or the top's stamina reaches 0 → the choke is broken. Stay in `&"back"`, choke cooldown 4 s, top −10 stamina.
+
+**Referee stand-up:** after `STALL_TIME` 15 s on the ground with no landed strike and no position change, both fighters are stood up (state `&"standup"`).
+
+**While in any grapple state** (not `&""`):
+- normal strikes (StrikeSystem) and the guard machine are off for both fighters, except the clinch, where the guard still works;
+- the movement modifiers are speed 0 and no rotation;
+- GrappleSystem writes `movement.x / z / yaw` itself (see Layout).
+
+**When the fight ends** (KO, TKO or submission), the grapple state stays as it is: the loser stays where they are and the winner keeps their pose. After 1.5 s the winner stands up into the celebration via `&"standup"`, and the loser stays down. The Phase 3 `ko` flag is set for a KO, but not for a submission.
+
+## 4. Layout (where GrappleSystem puts the fighters)
+
+**Anchor.** When a grapple state begins, the anchor (x, z) is the midpoint of the two fighters. Its yaw is the facing of the fighter who ends up on the bottom, or of the `held` fighter in the clinch. The anchor is clamped so it stays at least `ANCHOR_FENCE_MARGIN` 1.1 m inside the cage inradius. `GrappleSystem.cage_inradius` defaults to 4.6.
+
+**Positions are relative to the bottom fighter.**
+- Bottom fighter: in every ground state, the hips sit on the anchor and `yaw` = anchor yaw.
+- Lying states: `yaw` is the direction from the hips towards the feet. The head is about 0.75 m behind the hips, in the −forward direction.
+- Back control: the bottom sits upright on the mat, legs forward, facing `yaw`.
+- Top fighter: hip position = anchor + `fwd` × forward + `lat` × left, facing anchor yaw + `yaw_off`.
+  - forward = `(sin yaw, 0, cos yaw)`; left = the fighter's local +X = `(cos yaw, 0, -sin yaw)`.
+
+| state | top fwd | top lat | top yaw_off | top body | bottom body |
+| --- | --- | --- | --- | --- | --- |
+| clinch | 0.6 (opponent) | 0 | PI | standing, close | standing, close |
+| takedown | 0.35 | 0 | PI | driving forward onto knees | falling backwards |
+| guard | 0.5 | 0 | PI | kneeling upright between the legs, hands on chest/head | on back, legs wrapped around top's waist |
+| half_guard | 0.35 | 0.1 | PI | kneeling low, chest down | on back, on one hip, legs around one of top's legs |
+| side_control | -0.3 | 0.45 | -PI/2 | chest on bottom's chest, knees by bottom's hips, perpendicular | flat on back, arms framing |
+| mount | -0.05 | 0 | PI | sitting on belly, knees on mat either side | flat on back |
+| back | -0.3 | 0 | 0 | seated behind, legs hooked in front, arms around neck when choking | seated upright, leaning back into top |
+| standup | as previous | | | rising | rising |
+
+In the clinch, the `held` fighter is at the anchor facing anchor yaw, and the `control` fighter is 0.6 m in front, facing them.
+
+**Moving between layouts.** GrappleSystem keeps its own current pose per fighter. Each step it moves that pose toward the target with an exponential approach (`LAYOUT_RATE` 10/s for position and yaw), then writes `movement.x/z/yaw` and sets `vx = vz = 0`. It writes absolute values, so the separation and cage constraint that Game runs before `post_step` have no effect.
+
+The visual root still sits at `movement (x, z)` and turns with `yaw`. For ground states, that root is the **hips** of the lying or seated body, not the feet.
+
+## 5. Animation contract (CombatAnimState additions)
+
+```gdscript
+var grapple: StringName = &""          # GrappleSystem.state (same for both fighters)
+var grapple_role: StringName = &""     # &"top" / &"bottom" (ground, takedown, standup), &"control" / &"held" (clinch), &"" free
+var grapple_time: float = 0.0          # s since this grapple state began
+var grapple_prev: StringName = &""     # previous grapple state (blend from it over ~0.3 s)
+var grapple_prev_role: StringName = &""  # this fighter's role in grapple_prev (a sweep swaps roles)
+var grapple_action: StringName = &""   # this fighter's current timed action, see below
+var grapple_action_time: float = 0.0   # s since that action started
+var grapple_action_len: float = 0.0    # total duration of that action (s)
+var grapple_action_ok: bool = false    # outcome of a position action, known only at its end (false until then)
+var choke: float = 0.0                 # 0..1 RNC progress (both fighters see it), 0 if none
+var tapped: bool = false               # the bottom fighter tapped (fight over by submission)
+```
+
+`grapple_action` values:
+- Standing: `&"clinch_reach"`, `&"whiff"`, `&"shoot"`, `&"sprawl"`, `&"stuffed"`, `&"break"`, `&"trip"`, `&"dive"`.
+- Ground: `&"advance"`, `&"escape"`, `&"sweep"`, `&"getup"`, `&"standup"`, `&"choke_sink"`, `&"choking"` (top, while the choke is locked), `&"hand_fight"` (bottom, while choked; restarts on every press).
+- Strikes: `&"g_punch"`, `&"g_elbow"`, `&"g_body"`, `&"g_up_punch"`, `&"knee"`, `&"short_punch"`. The strike lands at `GrappleData.STRIKES[id].windup`.
+
+The existing fields keep working:
+- the hit reaction (`hit_zone`, `hit_age`, …) also fires for ground strikes;
+- `block` is the cover-up weight on the ground;
+- `rocked` and `ko` work as before.
+
+`down_state` is `&""` in every grapple state.
+
+## 6. Events (CombatEvent.type additions)
+
+`attacker` is the fighter who acted. `strike` carries extra info:
+
+| type | strike field |
+| --- | --- |
+| `&"clinch"` | `&""` |
+| `&"clinch_break"` | `&""` (referee break: attacker = -1) |
+| `&"takedown"` | the landing state |
+| `&"sprawl"` | `&""` (attacker = shooter) |
+| `&"stuffed"` | `&""` |
+| `&"position"` | the new state (advance or escape) |
+| `&"sweep"` | the new state |
+| `&"standup"` | `&""` (referee: attacker = -1) |
+| `&"choke"` | `&""` (locked) |
+| `&"choke_escape"` | `&""` (attacker = the defender who escaped) |
+| `&"submission"` | `&"rnc"` (fight over) |
+
+Strikes give `&"hit"` and `&"blocked"` as before, then `&"rocked"`, `&"ko"` or `&"tko"`.
+
+## 7. APIs
+
+```gdscript
+class_name GrappleData      # const tables + static func map_strike(state, role, strike_id) -> StringName
+class_name GrappleSystem extends RefCounted   # owned by CombatSystem as `combat.grapple`
+#   state, top, anchor_x, anchor_z, anchor_yaw, state_time, prev_state, choke, choke_active
+#   cage_inradius := 4.6
+#   reset(seed: int) ; pre_step(dt, a, b) (called from CombatSystem.pre_step before the strike machines)
+#   post_step(dt, a, b) (called from CombatSystem.post_step: resolves actions, writes layout)
+#   active() -> bool  (state != &"")   ; role_of(i: int) -> StringName ; on_ground() -> bool
+#   action_of(i) -> StringName ; action_time_of(i) -> float ; action_len_of(i) -> float
+CombatSystem.reset(a, b, seed := 0)   # also resets grapple with that seed
+CombatSystem.method: &"ko" / &"tko" / &"submission"
+DamageSystem.on_clean_hit(..., grounded := false)
+FighterCombatState.get_anim_state(out, alpha) — fills the Phase 5 fields. The grapple values are
+#   pair-level, so CombatSystem.post_step copies them into per-fighter fields of FighterCombatState
+#   (g_state, g_role, g_time, ... with prev_ copies for interpolation)
+```
+
+**HUD** (`Hud`):
+- `update_grapple(state: StringName, top_corner: StringName, choke: float)` is called every frame.
+  - `top_corner` is `&"red"` or `&"blue"`, or `&""` when free.
+  - It shows a position label under the VS badge, e.g. "MOUNT · RED ON TOP" or "CLINCH", and a choke meter while choke > 0.
+- `show_combat_event` handles the new strike ids and event types: the hit labels use short names (G&P, ELBOW, KNEE, …).
+- The help lists the E / F / G keys.
+
+`FightBanner.show_result` accepts method `&"submission"` and shows "SUBMISSION" with finish "Rear-naked choke".
+
+**AI** (`AIController`): it writes `commands.grapple` like a player. Section 8 describes its behaviour.
+
+## 8. AI behaviour per style
+
+- **Wrestler.** Shoots often from 1.2–1.5 m, mainly behind a jab or after being hit. On top: advances when it can, and mixes g_punch and g_elbow ground and pound. Prefers mount. It also takes the back and chokes, but is a weaker finisher than BJJ.
+- **BJJ.** Clinches and trips, or shoots less often. Pulls for the ground. Climbs the ladder to the back and chokes. On the bottom: sweeps from guard often.
+- **Striker.** Sprawls on a seen shoot (chance by level) and breaks the clinch fast. Gets up or escapes at once when on the bottom. Never shoots, except as a follow-up on a downed opponent at Hard.
+- **All styles.**
+  - Choke defence presses: Easy 3, Normal 5, Hard 7 per second. Holds block while choked.
+  - Covers up on the bottom when hurt.
+  - Uses `&"advance"` on a downed opponent when the style likes the ground.
+  - Sprawl reaction uses the same perception delay as blocking.

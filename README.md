@@ -11,17 +11,77 @@ for the path of the Godot executable (on Windows, use the `_console.exe` to see 
 
 ```bash
 godot --headless --path godot --import                                    # once after cloning
-godot --path godot                                                        # play
+godot --path godot                                                        # play (starts on the title menu)
+godot --path godot -- --nomenu                                            # play, straight into a fight without menus
 godot --headless --path godot --script res://tests/test_runner.gd         # unit tests
 godot --headless --path godot -- --smoke                                  # plays the whole game through key events
 godot --path godot -- --benchmark                                         # FPS per preset, writes godot/build/
-godot --path godot -- --demo                                              # AI vs AI (also F2 in the game)
-godot --headless --path godot --script res://tests/ai_league.gd           # AI-vs-AI balance report
+godot --path godot -- --demo                                              # AI vs AI (also F2 / Share in the game)
+godot --headless --path godot --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI balance report (N fights per pairing)
+godot --headless --path godot --script res://scripts/audio/render_audio.gd    # writes every synthesized sound to godot/build/audio/*.wav
 ```
 
-The controls are the same as in the table below. F1 shows or hides the help, and F2 switches AI vs AI on or off. The settings bar chooses your fighter, the opponent and the AI difficulty. "Arrows / numpad control opponent" switches the AI off so the opponent can be driven by hand.
+On Windows the binary is `Godot_v4.8-stable_win64_console.exe`; run from inside `godot/`, use
+`--path .` instead of `--path godot`. `--smoke`, `--benchmark` and `--demo` skip the menus, like
+`--nomenu`.
 
-It covers Phases 1 to 4. Phases 1 and 2 use the same rules and numbers as the browser version:
+The game starts on the title screen over an AI-vs-AI demo fight (see Phase 6 below). In a fight,
+F1 (or the touchpad) shows or hides the help, and F2 (or Share) switches AI vs AI on or off. The
+in-fight settings bar still chooses your fighter, the opponent and the AI difficulty. "Arrows /
+numpad control opponent" switches the AI off so the opponent can be driven by hand (keyboard or
+a second pad).
+
+### Controls (Godot)
+
+Keyboard keys are bound by physical position (`InputSetup`), so they are the same on QWERTY,
+QWERTZ and AZERTY.
+
+| Action | Player (red) | Opponent (blue, debug / Player 2) |
+| --- | --- | --- |
+| Move (relative to the screen) | W A S D | Arrow keys |
+| Fast movement | hold Shift | hold Right Ctrl |
+| Jab / cross | J / K | Numpad 1 / 2 |
+| Lead hook / rear hook | U / I | Numpad 4 / 5 |
+| Uppercut | O | Numpad 6 |
+| Leg kick / body kick / head kick | N / M / L | Numpad 7 / 8 / 9 |
+| Block | hold Space | hold Numpad 0 |
+| Punches to the body | hold Q | hold Numpad . |
+| Clinch (tie up / break / stand up / get up) | E | Numpad / |
+| Takedown (shoot / sprawl / trip / sweep) | F | Numpad * |
+| Advance (position, escape, choke, fight the hands, dive on a downed opponent) | G | Numpad - |
+
+| Key | Global action |
+| --- | --- |
+| Esc | Pause menu (when the menus are on) |
+| R | Reset / rematch |
+| F1 | Help overlay |
+| F2 | AI vs AI on / off |
+| F3 or ` | Performance panel |
+
+**PS4 / DualShock 4 pad** ([`pad_input.gd`](godot/scripts/core/pad_input.gd)). Pad 1 drives red,
+pad 2 drives blue when blue is set to manual. The pad adds to the keyboard: the stick wins when
+it is pushed, buttons are combined with the keys.
+
+| Action | Pad |
+| --- | --- |
+| Move / fast movement | left stick / hold R1 |
+| Jab / cross | □ / △ |
+| Leg kick / body kick | ✕ / ○ |
+| Lead hook / rear hook / uppercut / head kick | hold L1 + □ / △ / ✕ / ○ |
+| Block | hold R2 |
+| Punches to the body | hold L2 |
+| Clinch | flick the right stick up |
+| Takedown / sprawl | flick the right stick down |
+| Advance / escape / fight the hands | flick the right stick left or right |
+| Pause menu (rematch when the menus are off) | Options |
+| AI vs AI on / off | Share |
+| Help overlay | Touchpad click |
+
+A flick fires once when the right stick passes 70 % and re-arms below 40 %. Hits and slams
+rumble the pad of the fighter who is hit (and lightly the hitter's). In the menus the D-pad or
+left stick moves, ✕ confirms and ○ goes back.
+
+It covers Phases 1 to 6, plus parts of Phase 7 (audio, camera, animation). Phases 1 and 2 use the same rules and numbers as the browser version:
 - **Simulation:** fixed 60 Hz GDScript logic, independent of rendering, which interpolates between steps.
 - **Fighters:** rigged CC0 character model with a skin shader, hair and open-finger gloves. Strikes, guard, footwork and hit reactions are procedural, and the fist or ankle meets the simulated hit path within 1 cm.
 - **Arena:** cage with a near side that fades out in front of the fighters, two-tier stands, up to 10,000 instanced spectators who react to hard hits, LED boards, volumetric light.
@@ -36,7 +96,7 @@ It covers Phases 1 to 4. Phases 1 and 2 use the same rules and numbers as the br
   - KO: one shot that pushes daze very high, or head health reaching 0.
 - **Body:** a hurting body shot doubles the fighter over for 0.9 s, with no strikes and no guard. It cannot repeat within 2.5 s, so there is no stun-lock. Body damage lowers maximum stamina, and body health at 0 means a knockdown.
 - **Legs:** leg damage slows movement and causes a visible limp. A leg at 0 gives way.
-- **On the ground:** a fighter who is down can neither hit nor be hit; ground strikes come with Phase 5. They get up after 1.6–3.5 s, unsteady but no longer rocked.
+- **On the ground:** a fighter who is down can neither hit nor be hit (ground strikes exist only in the Phase 5 grapple positions; G dives on top of a downed opponent). They get up after 1.6–3.5 s, unsteady but no longer rocked.
 - **End of the fight:** the third knockdown is a TKO. A KO or TKO ends the fight with slow motion, a result panel showing method, finishing strike and time, and the winner celebrating. R starts a rematch.
 - **Animation:** procedural, on the same rig: wobble, doubled over, limp, falls backwards and forwards, lying, getting up, a limp KO fall and the celebration. No bone goes more than 1.3 cm below the mat (toe and thumb tips), and getting up ends exactly in the fighting stance.
 
@@ -59,11 +119,42 @@ AI-vs-AI results (`tests/ai_league.gd`, 20 fights per pairing, at most 180 s, a 
 - **Difficulty** (averaged over both corners): Hard beats Normal in 73–78 % of fights, Normal beats Easy in 68–90 %, and Hard beats Easy in 95–100 %.
 - **Pace:** striker and wrestler fights end by KO or TKO after about 40–90 s. BJJ fights at Normal and Hard take about 100–115 s; with an Easy BJJ fighter, only 15–50 % end inside the limit.
 - **Fairness:** over 100 fights of identical fighters, red won 47 % and 54 %, so neither corner has an advantage.
-- **Archetypes:** in pure stand-up the striker wins clearly (about 95 % against wrestler and BJJ), and BJJ beats the wrestler. The wrestler's and BJJ fighter's strengths are wrestling and grappling, which come with Phase 5; the matchups have to be balanced again then.
+- **Archetypes:** in pure stand-up the striker wins clearly (about 95 % against wrestler and BJJ), and BJJ beats the wrestler. The wrestler's and BJJ fighter's strengths are wrestling and grappling, which came with Phase 5; the matchups have to be measured and balanced again.
 
 Phase 4 also fixed a combat rule that favoured the red corner. When both fighters' strikes connected in the same step, red was resolved first and could cut off blue's strike. Now both land (a trade), and the resolve order alternates every step for knockdowns.
 
 Tests: 81 unit tests, and 28 checks in the `--smoke` run (choosing fighter and difficulty, the AI attacking, AI vs AI).
+
+**Phase 5 – grappling** (contract and every rule in [`docs/phase5_grappling.md`](godot/docs/phase5_grappling.md), numbers in [`grapple_data.gd`](godot/scripts/combat/grapple_data.gd), logic in [`grapple_system.gd`](godot/scripts/combat/grapple_system.gd)):
+- **Three buttons:** clinch (E / right stick up), takedown (F / right stick down) and advance (G / right stick left or right). What they do depends on the situation, see the controls table.
+- **Clinch:** tie up from close range, knees to the body and short punches to the head, break free, or trip the opponent to the ground. The referee separates a clinch after 12 s.
+- **Takedowns:** shoot from up to 1.5 m. The shooter can be hit during the shoot (a counter), and the defender can sprawl. The chance depends on wrestling against takedown defence, hurt state and stamina. A failed shot leaves the shooter stuffed and tired. G on a knocked-down opponent dives on top into side control.
+- **Ground positions:** a ladder for the top fighter, guard → half guard → side control → mount → back, and on the back the rear-naked choke. The bottom fighter escapes one rung down, sweeps from guard or half guard (roles swap), or gets up from guard. The top fighter can stand up and leave.
+- **Ground strikes:** ground and pound, elbows and body shots from the top, up-punches from guard. Damage depends on the position (guard ×0.6 up to mount ×1.3). The bottom fighter can cover up. Nobody is knocked down on the ground; repeated hard shots on a dazed fighter end in a TKO stoppage.
+- **Submission:** the rear-naked choke must first sink in, then a meter fills. The defender slows it by holding block and fights the hands by pressing advance; the choke breaks when the meter empties or the attacker runs out of stamina. A full meter is a tap (method "submission").
+- **Referee:** after 15 s on the ground without a landed strike or position change, both fighters are stood up.
+- **AI:** writes the same grapple commands as a player ([`ai_controller.gd`](godot/scripts/ai/ai_controller.gd), per-style tables in [`ai_styles.gd`](godot/scripts/ai/ai_styles.gd)). The wrestler shoots often and likes mount and ground and pound; the BJJ fighter clinches, trips and climbs to the back for the choke; the striker sprawls, breaks the clinch and gets up fast. Sprawl chance, choke defence (3 / 5 / 7 presses per second) and decision speed depend on the difficulty.
+- **HUD and camera:** a position label under the VS badge ("MOUNT · RED ON TOP"), a choke meter, and camera shots per grapple state (see Phase 7).
+
+The AI-vs-AI numbers in the Phase 4 section were measured before grappling existed; the
+archetype matchups need a new `ai_league.gd` run.
+
+**Phase 6 – menus** ([`scripts/ui/menu/`](godot/scripts/ui/menu/)):
+- **Title** over a live AI-vs-AI demo: Fight, AI vs AI, Settings, Controls, Quit.
+- **Fighter select:** a fighter per corner with an attribute chart, and the blue corner's control: AI Easy, Normal or Hard, or Player 2.
+- **Settings:** graphics quality (saved by `GameSettings`), window mode, vsync and master volume (saved in `user://menu_settings.cfg`).
+- **Controls:** keyboard for both players, the PS4 pad and the global keys.
+- **Pause** (Esc / Options during a fight): resume, rematch, fighter select, settings, controls, main menu. The fight is paused while it is open.
+- **Results** a few seconds after the finish: winner, method, finishing move, time, and per-fighter stats (thrown, landed, blocked, takedowns, knockdowns), then rematch or main menu.
+- Every screen works with mouse, keyboard or pad alone. `scenes/menu_preview.tscn` shows each screen over the arena (`-- --screen=<name>`, or `-- --shots` to save them to `godot/build/screens/`).
+
+**Phase 7 – in progress:**
+- **Audio** ([`scripts/audio/`](godot/scripts/audio/)): every sound is synthesized in code at startup, on a background thread, with a fixed seed: layered punch and kick impacts, whooshes on misses, falls and slams, grappling foley, breaths, the ring bell and a crowd (calm and hyped beds crossfaded by excitement, plus roars and "ooh"s). Impacts play in 3D from a fixed voice pool. Buses: Master (compressor and limiter), SFX (light reverb) and Crowd. Synthesized grunts are off by default. `render_audio.gd` writes every sound and a 17 s demo mix to `godot/build/audio/`. No sample files are shipped; possible CC0 sources are listed (not downloaded) in [`assets/audio/CC0_SOURCES.md`](godot/assets/audio/CC0_SOURCES.md).
+- **Camera** ([`camera_controller.gd`](godot/scripts/world/camera_controller.gd)): every shot parameter is a critically damped spring, so there are no cuts. Grappling has its own shots (tighter clinch, low 3/4 shot from the bottom fighter's head side on the ground, front 3/4 shot for back control and the choke). A finish (KO, TKO, submission) gets a slow push-in and orbit that runs in real time through the slow motion. The movement controls' screen basis is frozen while the fighters are on the ground and during the finish, then blends back, so stick and WASD directions never flip. The camera never enters the fence.
+- **Animation:** clinch, takedowns, ground positions, ground strikes and the choke are procedural key poses on the same rig ([`grapple_poses.gd`](godot/scripts/animation/grapple_poses.gd)). [`anim_loops.gd`](godot/scripts/animation/anim_loops.gd) films scripted fights through the real simulation for before/after comparisons (`res://scenes/character_preview.tscn -- --loops --seq=<footwork|combo|kicks|hits|knockdown|grapple>`, frames and contact sheets in `godot/build/loops/`). The working rules for animation work are in [`docs/animation_specialist.md`](godot/docs/animation_specialist.md).
+- **Motion clips (experiment):** the CC0 Quaternius "Universal Animation Library 1" is in `assets/animations/ual1/` (inventory in [`docs/ual1_clips.md`](godot/docs/ual1_clips.md)). [`ual_clip_sampler.gd`](godot/scripts/animation/ual_clip_sampler.gd) plays its clips on the fighter skeleton, and `scenes/clip_viewer.tscn` shows a clip next to the current procedural animation. The plan for mixing clips with the procedural layers is in [`docs/ual1_hybrid_plan.md`](godot/docs/ual1_hybrid_plan.md); the game itself does not use clips yet.
+
+Tests: the unit tests cover grappling, the grapple AI, the pad mapping, the camera, audio, the menus and the clip sampler as well, and the `--smoke` run adds takedown, advancing to the back, the choke and submission, and the clinch.
 
 Measured with `--benchmark` (from Phase 4 on, two Normal AIs fighting, so the camera moves more than in earlier measurements): 1920×1080, AMD Radeon RX 7700 XT, vsync off, 6 s per preset. No lower-end GPU has been measured yet.
 
@@ -119,7 +210,7 @@ The settings bar has an "Opponent auto-block" checkbox for testing blocks.
 
 ## Phase status
 
-Phases 1 and 2 are done in both versions, Phases 3 and 4 only in the Godot version. The details below describe the browser version.
+Phases 1 and 2 are done in both versions, Phases 3 to 6 only in the Godot version, and Phase 7 is in progress there. The details below describe the browser version.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -127,9 +218,9 @@ Phases 1 and 2 are done in both versions, Phases 3 and 4 only in the Godot versi
 | 2 | Striking, hit detection, blocking, health, stamina | **Done and tested** |
 | 3 | Damage, hurt states, knockdowns, knockouts | **Done and tested** (Godot only) |
 | 4 | AI, three archetypes, difficulty levels | **Done and tested** (Godot only) |
-| 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | Next |
-| 6 | Menus, fighter select, settings, results, restart | — |
-| 7 | Animation refinement, audio, polish, optimisation, balance | — |
+| 5 | Clinch, takedowns, ground positions, ground strikes, rear-naked choke | **Done**, with unit and smoke tests (Godot only) |
+| 6 | Menus, fighter select, settings, results, restart | **Done**, with unit and smoke tests (Godot only) |
+| 7 | Animation refinement, audio, polish, optimisation, balance | In progress (Godot only): audio, camera and animation work; balance not redone yet |
 
 ### What Phase 1 contains
 

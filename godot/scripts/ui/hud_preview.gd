@@ -4,6 +4,12 @@ class_name HudPreview extends Node3D
 ##
 ## Run with `-- --screenshot` (optionally `--shot=name`) to save a PNG after ~1.5 s to
 ## `user://<name>.png` and `res://build/screens/<name>.png`, then quit.
+##
+## Phase 5: `--grapple=<state>` (clinch, guard, mount, back, ...), `--corner=red|blue` (top)
+## and `--choke=0..1` pin the grapple label / choke meter; without `--grapple` the preview
+## cycles through every grapple state, with a rising choke in back control. The event feed
+## then mixes ground strikes and grapple events. `--banner=ko|tko|submission` shows the
+## fight result panel. `--pad` (or `--pad=p1` / `--pad=p2`) shows the controller help layout.
 
 class FakeHealth extends RefCounted:
 	var head := 100.0
@@ -24,6 +30,7 @@ class FakeFighter extends RefCounted:
 
 class FakeEvent extends RefCounted:
 	var type: StringName = &"hit"
+	var attacker := 0
 	var strike: StringName = &"jab"
 	var damage := 0.0
 	var counter := false
@@ -31,6 +38,15 @@ class FakeEvent extends RefCounted:
 
 const STRIKES: Array[StringName] = [&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut",
 	&"leg_kick", &"body_kick", &"head_kick"]
+const GROUND_STRIKES: Array[StringName] = [&"g_punch", &"g_elbow", &"g_body", &"knee",
+	&"g_up_punch", &"short_punch"]
+## [type, strike] grapple feed events, cycled.
+const GRAPPLE_EVENTS := [[&"takedown", &"half_guard"], [&"position", &"mount"],
+	[&"sprawl", &""], [&"choke", &""], [&"sweep", &"half_guard"], [&"clinch", &""],
+	[&"choke_escape", &""], [&"standup", &""]]
+const CYCLE: Array[StringName] = [&"", &"clinch", &"takedown", &"guard", &"half_guard",
+	&"side_control", &"mount", &"back", &"standup"]
+const CYCLE_S := 1.6
 
 var hud: Hud
 var red := FakeFighter.new()
@@ -41,6 +57,14 @@ var _event_i := 0
 var _screenshot := false
 var _shot_name := "hud_preview"
 var _shot_done := false
+var _g_state: StringName = &""
+var _g_corner: StringName = &"red"
+var _g_choke := 0.0
+var _g_pinned := false
+var _banner_method: StringName = &""
+var _pad_p1 := false
+var _pad_p2 := false
+var banner: FightBanner
 
 
 func _ready() -> void:
@@ -54,17 +78,35 @@ func _ready() -> void:
 			get_window().size = Vector2i(int(wh[0]), int(wh[1]))
 		elif a.begins_with("--shot="):
 			_shot_name = a.substr(7)
+		elif a.begins_with("--grapple="):
+			_g_state = StringName(a.substr(10))
+			_g_pinned = true
+		elif a.begins_with("--corner="):
+			_g_corner = StringName(a.substr(9))
+		elif a.begins_with("--choke="):
+			_g_choke = float(a.substr(8))
+		elif a == "--pad":
+			_pad_p1 = true
+			_pad_p2 = true
+		elif a.begins_with("--pad="):
+			_pad_p1 = a.substr(6) == "p1"
+			_pad_p2 = a.substr(6) == "p2"
+		elif a.begins_with("--banner="):
+			_banner_method = StringName(a.substr(9))
 	_build_backdrop()
 	hud = Hud.new()
 	add_child(hud)
 	hud.set_fighters({&"name": "Marco Ruiz", &"archetype": "striker"},
 		{&"name": "Ivan Petrov", &"archetype": "wrestler"})
 	hud.set_quality(2)
+	hud.set_pad_connected(_pad_p1, _pad_p2)
 	hud.quality_selected.connect(func(q: int) -> void: print("quality_selected ", q))
 	hud.auto_block_toggled.connect(func(on: bool) -> void: print("auto_block ", on))
 	hud.p2_control_toggled.connect(func(on: bool) -> void: print("p2_control ", on))
 	hud.perf_toggled.connect(func() -> void: print("perf_toggled"))
 	hud.reset_requested.connect(_reset)
+	banner = FightBanner.new()
+	hud.add_child(banner)
 	# Start from a mid-fight state so every colour tier shows up in the screenshot.
 	red.health.head = 82.0
 	red.health.body = 64.0
@@ -94,6 +136,17 @@ func _process(delta: float) -> void:
 		_fire_event()
 		_next_event = _t + (0.22 if _t < 1.5 else 1.1)
 	hud.update_combat(red, blue, _t * 1000.0)
+	if not _g_pinned:
+		var k := int(_t / CYCLE_S) % CYCLE.size()
+		_g_state = CYCLE[k]
+		_g_corner = &"red" if (int(_t / (CYCLE_S * CYCLE.size())) % 2) == 0 else &"blue"
+		_g_choke = clampf((fmod(_t, CYCLE_S) - 0.3) / (CYCLE_S - 0.4), 0.0, 1.0) if _g_state == &"back" else 0.0
+	hud.update_grapple(_g_state, _g_corner if _g_state != &"" else &"", _g_choke)
+	if _banner_method != &"" and _t >= 0.6 and not banner.is_result_visible():
+		var finish := "Rear-naked choke" if _banner_method == &"submission" else "Head kick"
+		var blue_wins := _g_corner == &"blue"
+		banner.show_result(_banner_method, "Ivan Petrov" if blue_wins else "Marco Ruiz",
+			FightBanner.BLUE if blue_wins else FightBanner.RED, finish, 192.0)
 
 	if _screenshot and not _shot_done and _t >= 1.5:
 		_shot_done = true
@@ -104,8 +157,18 @@ func _fire_event() -> void:
 	var e := FakeEvent.new()
 	var i := _event_i
 	_event_i += 1
-	e.strike = STRIKES[(i * 3) % STRIKES.size()]
 	var red_attacks := i % 2 == 0
+	e.attacker = 0 if red_attacks else 1
+	if _g_state != &"" and i % 3 == 2:
+		var ge: Array = GRAPPLE_EVENTS[int(i / 3.0) % GRAPPLE_EVENTS.size()]
+		e.type = ge[0]
+		e.strike = ge[1]
+		hud.show_combat_event(e, &"red" if red_attacks else &"blue")
+		return
+	if _g_state != &"":
+		e.strike = GROUND_STRIKES[i % GROUND_STRIKES.size()]
+	else:
+		e.strike = STRIKES[(i * 3) % STRIKES.size()]
 	var defender := blue if red_attacks else red
 	e.type = &"blocked" if i % 3 == 1 else &"hit"
 	e.counter = i % 4 == 2 and e.type == &"hit"

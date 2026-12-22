@@ -13,8 +13,8 @@ extends RefCounted
 
 ## Archetype stance parameters (port of the prototype's STANCE_STYLES).
 const STYLES := {
-	# Light, bouncy, upright, high tight guard.
-	&"striker": { crouch = 0.0, lean = 0.0, bounce = 0.022, bounce_hz = 2.1, guard = 0.02, width = 1.0 },
+	# Light, bouncy, tall but soft-kneed, high tight guard.
+	&"striker": { crouch = 0.022, lean = 0.0, bounce = 0.022, bounce_hz = 2.1, guard = 0.02, width = 1.0 },
 	# Low level-change-ready crouch, hands low and forward to hand-fight.
 	&"wrestler": { crouch = 0.07, lean = 0.22, bounce = 0.006, bounce_hz = 1.2, guard = -0.09, width = 1.25 },
 	# Square-ish, medium crouch, open hands for grips.

@@ -8,6 +8,7 @@ extends Node
 
 const SECONDS_PER_PRESET := 6.0
 const WARMUP := 1.5
+const AUDIO_TIMEOUT := 10.0
 
 var _game: Game
 var _presets: Array[int] = []
@@ -17,6 +18,7 @@ var _frames: PackedFloat32Array = PackedFloat32Array()
 var _draws := 0
 var _prims := 0
 var _results: Array[Dictionary] = []
+var _audio_wait := 0.0
 
 
 func _init(game: Game) -> void:
@@ -33,7 +35,8 @@ func _ready() -> void:
 	DisplayServer.window_set_position(DisplayServer.screen_get_position())
 	for q: int in GameSettings.Quality.values():
 		_presets.append(q)
-	_next()
+	# The first preset starts once FightAudio has finished its background synthesis (or
+	# after AUDIO_TIMEOUT), so LOW is not measured while every core is synthesizing.
 
 
 func _next() -> void:
@@ -52,6 +55,13 @@ func _next() -> void:
 
 
 func _process(delta: float) -> void:
+	if _index < 0:
+		_audio_wait += delta
+		var audio_ready := _game.audio == null or _game.audio.is_ready()
+		if audio_ready or _audio_wait >= AUDIO_TIMEOUT:
+			print("Benchmark: audio %s after %.1f s" % ["ready" if audio_ready else "NOT ready (timeout)", _audio_wait])
+			_next()
+		return
 	if _index >= _presets.size():
 		return
 	_t += delta
