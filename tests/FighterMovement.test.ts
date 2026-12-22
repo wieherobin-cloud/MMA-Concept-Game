@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { FighterMovement, MOVE_TUNING, OctagonBounds, separateFighters } from '../src/fighter/FighterMovement';
+import {
+  FighterMovement,
+  MOVE_TUNING,
+  OctagonBounds,
+  separateFighters,
+  separateFightersInBounds,
+} from '../src/fighter/FighterMovement';
 import { ARCHETYPES, attributeTotal } from '../src/fighter/FighterAttributes';
 
 const DT = 1 / 60;
@@ -76,6 +82,27 @@ describe('FighterMovement', () => {
       bounds.constrain(a);
     }
     expect(bounds.distanceToFence(a.x, a.z)).toBeGreaterThanOrEqual(MOVE_TUNING.bodyRadius - 1e-9);
+  });
+
+  it('keeps the minimum separation when both fighters are pinned against the fence', () => {
+    const bounds = new OctagonBounds(4.6);
+    const minDist = MOVE_TUNING.bodyRadius * 2;
+    const limit = bounds.inradius - MOVE_TUNING.bodyRadius;
+    // Coincident on the flat +X edge: the separation axis (+X) points straight out of the cage.
+    const a = new FighterMovement();
+    const b = new FighterMovement();
+    a.reset(limit, 0, 0);
+    b.reset(limit, 0, 0);
+    separateFightersInBounds(a, b, bounds);
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThanOrEqual(minDist - 1e-9);
+    expect(bounds.distanceToFence(a.x, a.z)).toBeGreaterThanOrEqual(MOVE_TUNING.bodyRadius - 1e-9);
+    expect(bounds.distanceToFence(b.x, b.z)).toBeGreaterThanOrEqual(MOVE_TUNING.bodyRadius - 1e-9);
+    // Overlapping with one of them nearer the fence, axis pointing outward.
+    a.reset(limit - 0.2, 0.05, 0);
+    b.reset(limit - 0.05, 0.05, 0);
+    separateFightersInBounds(a, b, bounds);
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThanOrEqual(minDist - 1e-9);
+    expect(bounds.distanceToFence(b.x, b.z)).toBeGreaterThanOrEqual(MOVE_TUNING.bodyRadius - 1e-9);
   });
 });
 
