@@ -126,7 +126,7 @@ const STYLES := {
 		top = { guard = 2.0, half_guard = 2.0, side_control = 2.0, mount = 0.4, back = 1.0,
 			gnp = 1.6, elbow = 0.45, body = 0.15, standup = 0.0, idle = 0.4, choke_min = 35.0, finish_back = 12.0 },
 		bottom = { escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
-		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.85,
+		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.7,
 		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 12.0,
 		combos = [
 			{ w = 3.0, s = [&"rear_hook"], b = [false] },
@@ -153,12 +153,13 @@ const STYLES := {
 		outside = 1.5, pressure = false, circle = 0.45, aggression = 0.75,
 		guard_mul = 1.1, block_mul = 1.15, evade_mul = 1.0, stamina_reserve = 22.0,
 		combos = [
-			{ w = 3.0, s = [&"jab"], b = [false] },
-			{ w = 3.0, s = [&"leg_kick"], b = [false] },
-			{ w = 2.5, s = [&"jab", &"cross"], b = [false, false] },
+			{ w = 1.5, s = [&"jab"], b = [false] },
+			{ w = 1.5, s = [&"leg_kick"], b = [false] },
+			{ w = 3.0, s = [&"jab", &"cross"], b = [false, false] },
 			{ w = 1.5, s = [&"jab", &"cross"], b = [false, true] },
-			{ w = 1.5, s = [&"body_kick"], b = [false] },
-			{ w = 1.0, s = [&"jab", &"cross", &"lead_hook"], b = [false, false, false] },
+			{ w = 1.0, s = [&"body_kick"], b = [false] },
+			{ w = 2.0, s = [&"jab", &"cross", &"lead_hook"], b = [false, false, false] },
+			{ w = 1.5, s = [&"cross", &"lead_hook"], b = [false, false] },
 		],
 		finishers = [
 			{ w = 2.0, s = [&"cross", &"lead_hook"], b = [false, false] },
