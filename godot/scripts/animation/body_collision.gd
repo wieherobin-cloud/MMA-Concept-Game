@@ -10,16 +10,30 @@ extends RefCounted
 ## Penetrations are resolved by moving IK goals (hand goal, elbow pole, knee pole, foot goal
 ## of a lifted foot), a small head rotation (FighterRig.head_push) and, between the two
 ## torsos, a pelvis shift (FighterPose.ADD_HIP_POS). The goals are moved in a small
-## Gauss-Seidel loop on the capsule model, then FighterRig re-solves the IK once (twice if a
-## residual is left). Contact at the surface stays allowed (a landed glove, grips, the choking
-## arm round the neck, chest-to-chest pressure); only the part inside the surface is removed.
+## Gauss-Seidel loop on the capsule model, then FighterRig re-solves the IK once per body
+## that has a correction. Contact at the surface stays allowed (a landed glove, grips, the
+## choking arm round the neck, chest-to-chest pressure); only the part inside the surface is
+## removed. At close range (pelvis distance < CLOSE_DIST: clinch, ground, choke) only the heads
+## are kept apart between the fighters, by head turns and, when the turns cannot reach, a hip
+## shift (_separate_heads).
 ##
-## The correction is a function of the current animator pose only (no state carried from frame
-## to frame, no feedback into the animator), so it is as smooth as the animation itself.
+## State carried from frame to frame (per fighter and reset when its visual changes, except the
+## head side memory, which belongs to the pair):
+##  - rate limiter (_limit): the correction of each node and the torso shift change by at most
+##    MAX_RATE per second (4 cm per frame), unless the raw node itself moves faster than
+##    FAST_RATE; arms whose raw elbow moves faster than WILD_RATE are left alone;
+##  - elbow guard (_guard_elbows): last frame's hand / elbow goals, so an elbow never flips by
+##    more than ELBOW_JUMP in a frame; a held correction decays by GUARD_DECAY per frame and the
+##    body keeps being re-solved until it has faded;
+##  - the raw node positions of the last frame (speeds for the two rules above) and the stuck
+##    tracking of CLOSE_FULL;
+##  - head side memory (_hn): the side the two heads met on, kept for HEAD_SIDE_FRAMES, so
+##    heads that the raw poses swing through each other are pushed back the way they came.
+## Nothing is fed back into the animator: the raw pose of every frame is the animator's own.
 ## Allocation-free per frame (packed arrays sized once, value types only).
 ##
 ## Use: `var bc := BodyCollision.new()`, every render frame after both fighters updated:
-## `bc.resolve(visual_a, visual_b)` (visual_b may be null: self collision only).
+## `bc.resolve(visual_a, visual_b, delta)` (visual_b may be null: self collision only).
 ## `measure(va, vb)` only measures (fills worst_self / worst_inter and their part names).
 
 # --- Body parts (capsules) ---------------------------------------------------------------
@@ -127,6 +141,14 @@ const CAND_MARGIN := 0.04
 ## Torso shift limit per fighter (m) and head turn limit (rad).
 const MAX_SHIFT := 0.12
 const MAX_HEAD_TURN := 0.5
+## Push share of a head at its turn limit (see _head_free).
+const HEAD_SAT_W := 0.15
+## Share of the heads' turn reach counted on before the hips are shifted (_separate_heads).
+const HEAD_TURN_SHARE := 0.6
+## Head side memory: kept this many frames after the heads were last near each other, and
+## used when the contact normal turned further than acos(HEAD_SIDE_COS) away from it.
+const HEAD_SIDE_FRAMES := 6
+const HEAD_SIDE_COS := 0.3
 ## Largest correction of one node (m, sim scale), and the weight floor of a push (see _push).
 const MAX_NODE := 0.15
 const MIN_WEIGHT := 0.3
@@ -214,6 +236,12 @@ var _sub_y := PackedInt32Array()
 var _act := PackedInt32Array()
 var _act_n := 0
 var _self_pairs := PackedInt32Array(SELF_PAIRS)
+## Head / head side memory (unit, fighter A minus fighter B, world): the side the heads met on.
+## When the raw poses swing one head through the other (back entry: the centres cross in two
+## frames), the heads are kept on that side instead of the push flipping with the normal.
+var _hn := Vector3.ZERO
+var _hn_new := Vector3.ZERO
+var _hn_idle := 0
 var _s := 0.0
 var _t := 0.0
 
@@ -260,6 +288,10 @@ class Body:
 	var pe: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 	var pe_mod: Array[bool] = [false, false]
 	var hpush := Quaternion.IDENTITY
+	## Head node reach of this IK round (world m): a turn about the neck moves the head centre
+	## only across the neck axis `harm`, by at most the turn left under MAX_HEAD_TURN x lever.
+	var hreach := 0.0
+	var harm := Vector3.UP
 	var grip: Array[bool] = [false, false]
 
 	func _init() -> void:
@@ -288,6 +320,7 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 	for bd in _bodies:
 		bd.grip[0] = false
 		bd.grip[1] = false
+	_hn_new = Vector3.ZERO
 	var na := _load(0, va)
 	var nb := _load(1, vb)
 	_close = na and nb and _bodies[0].base_a[PELVIS].distance_squared_to(_bodies[1].base_a[PELVIS]) \
@@ -305,6 +338,8 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 				_grips(_bodies[1], _bodies[0])
 				_apply_stuck(_bodies[0], _bodies[1])
 				_separate_torsos(_bodies[0], _bodies[1])
+			if na and nb and _close and not CLOSE_FULL:
+				_separate_heads(_bodies[0], _bodies[1])
 			_act_n = 0
 			_sweep_fix(true)
 			_chain(_bodies[0])
@@ -354,6 +389,13 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 		else:
 			_bodies[0].stuck *= 1.0 - STUCK_DECAY * clampf(dt, 0.0, 0.1)
 			_bodies[1].stuck *= 1.0 - STUCK_DECAY * clampf(dt, 0.0, 0.1)
+	if _hn_new != Vector3.ZERO:
+		_hn = _hn_new
+		_hn_idle = 0
+	elif _hn != Vector3.ZERO:
+		_hn_idle += 1
+		if _hn_idle > HEAD_SIDE_FRAMES:
+			_hn = Vector3.ZERO
 	if measure_after or not enabled:
 		_measure(na, nb)
 
@@ -476,6 +518,7 @@ func _build(bd: Body) -> void:
 		mob[N_KNEE_L + s] = MOB_KNEE
 		mob[N_FOOT_L + s] = clampf((an.y - FOOT_PLANT_H) / (FOOT_FREE_H - FOOT_PLANT_H), 0.0, 1.0)
 	mob[N_HEAD] = MOB_HEAD
+	_head_reach(bd)
 	bd.shift_mob = 1.0
 	_clear(bd)
 
@@ -645,6 +688,13 @@ func _sweep_fix(all: bool) -> void:
 		if all and dp > -CAND_MARGIN * 0.5 and _act_n < _act.size():
 			_act[_act_n] = n
 			_act_n += 1
+		if kind == 2 and i == HEAD and j == HEAD:
+			var hn := _head_side(x, y, dp)
+			if hn != Vector3.ZERO:
+				dp = x.r[i] + y.r[j] - (x.a[i].lerp(x.b[i], _s) - y.a[j].lerp(y.b[j], _t)).dot(hn)
+				if dp > SLACK:
+					_push(x, i, y, j, dp, hn)
+				continue
 		if dp > SLACK:
 			_push(x, i, y, j, dp)
 
@@ -685,7 +735,7 @@ func _seg_seg(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> float:
 
 ## Pushes capsule i of x and j of y apart along their closest-point normal, through the
 ## movable nodes of both (minimum-norm split by mobility and position along the capsule).
-func _push(x: Body, i: int, y: Body, j: int, depth: float) -> bool:
+func _push(x: Body, i: int, y: Body, j: int, depth: float, nrm := Vector3.ZERO) -> bool:
 	var xa: int = CAP_NA[i]
 	var xb: int = CAP_NB[i]
 	var ya: int = CAP_NA[j]
@@ -725,6 +775,11 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float) -> bool:
 			wyb = _t * ym[yb]
 	if wya_full:
 		wya = 1.0
+	if x != y:
+		if xa == N_HEAD and xb == N_HEAD:
+			wxa *= _head_free(x)
+		if ya == N_HEAD and yb == N_HEAD:
+			wya *= _head_free(y)
 	var sum := wxa * wxa + wxb * wxb + wya * wya + wyb * wyb
 	if sum < 1e-3:
 		return false
@@ -735,7 +790,9 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float) -> bool:
 	var py := y.a[j].lerp(y.b[j], _t)
 	var n := px - py
 	var dl := n.length()
-	if dl > 1e-6:
+	if nrm != Vector3.ZERO:
+		n = nrm
+	elif dl > 1e-6:
 		n /= dl
 	else:
 		# Axes cross: push apart from the other capsule's centre (or up as the last resort).
@@ -755,6 +812,26 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float) -> bool:
 	return true
 
 
+## Head node limits of this round (see Body.hreach), from the capsules of the last solve.
+func _head_reach(bd: Body) -> void:
+	var hc := (bd.base_a[HEAD] + bd.base_b[HEAD]) * 0.5
+	var arm := hc - bd.base_a[NECK]
+	if arm.length_squared() < 1e-8:
+		bd.hreach = 0.0
+		return
+	var lever := arm.length() * 0.45 + hc.distance_to(bd.base_b[NECK]) * 0.55
+	bd.harm = arm.normalized()
+	bd.hreach = maxf(MAX_HEAD_TURN - bd.hpush.get_angle(), 0.0) * lever
+
+
+## Share of a push the head still takes: 1 while it can turn, down to HEAD_SAT_W at its
+## reach, so the Gauss-Seidel sweeps hand the rest of a head / head contact to the partner.
+func _head_free(bd: Body) -> float:
+	if bd.hreach < 1e-4:
+		return HEAD_SAT_W
+	return lerpf(1.0, HEAD_SAT_W, clampf(bd.d[N_HEAD].length() / bd.hreach, 0.0, 1.0))
+
+
 ## Moves node `nd` by `dv`, keeping gloves, knees and feet above the mat, and refreshes its
 ## capsules.
 func _move(bd: Body, nd: int, dv: Vector3) -> void:
@@ -765,6 +842,9 @@ func _move(bd: Body, nd: int, dv: Vector3) -> void:
 		var lim := minf(y0, bd.r[cap])
 		if y0 + dd.y < lim:
 			dd.y = lim - y0
+	if nd == N_HEAD:
+		dd -= bd.harm * bd.harm.dot(dd)
+		dd = dd.limit_length(bd.hreach)
 	bd.d[nd] = dd.limit_length(MAX_NODE * bd.h)
 	bd.touched = true
 	_cap(bd, NODE_CAPS[nd * 2])
@@ -831,6 +911,40 @@ func _shift_apart(x: Body, y: Body, bn: Vector3, mv: float) -> void:
 	for k in N:
 		_cap(x, k)
 		_cap(y, k)
+
+
+## Head / head normal (x minus y) to push along, from the side memory: ZERO = use the contact
+## normal (and remember it). Call right after _seg_seg of the two heads (uses _s / _t).
+func _head_side(x: Body, y: Body, dp: float) -> Vector3:
+	var sgn := 1.0 if x == _bodies[0] else -1.0
+	var n := x.a[HEAD].lerp(x.b[HEAD], _s) - y.a[HEAD].lerp(y.b[HEAD], _t)
+	var nl := n.length()
+	var mem := _hn * sgn
+	if mem != Vector3.ZERO and (nl < 1e-4 or n.dot(mem) < HEAD_SIDE_COS * nl):
+		return mem
+	if dp > -CAND_MARGIN and nl > 1e-4:
+		_hn_new = n * (sgn / nl)
+	return Vector3.ZERO
+
+
+## Close range (no torso pass there): a head / head overlap deeper than the two heads can turn
+## out of (HEAD_TURN_SHARE of their reach) shifts the hips apart horizontally by the rest.
+func _separate_heads(x: Body, y: Body) -> void:
+	var lim := x.ext[HEAD] + y.ext[HEAD]
+	if x.c[HEAD].distance_squared_to(y.c[HEAD]) >= lim * lim:
+		return
+	var dp := x.r[HEAD] + y.r[HEAD] - _seg_seg(x.a[HEAD], x.b[HEAD], y.a[HEAD], y.b[HEAD])
+	var hn := _head_side(x, y, dp)
+	if hn != Vector3.ZERO:
+		dp = x.r[HEAD] + y.r[HEAD] - (x.a[HEAD].lerp(x.b[HEAD], _s) - y.a[HEAD].lerp(y.b[HEAD], _t)).dot(hn)
+	var mv := dp - SLACK - HEAD_TURN_SHARE * (x.hreach + y.hreach)
+	if mv <= 0.0:
+		return
+	var bn := hn if hn != Vector3.ZERO else _normal(x, HEAD, y, HEAD)
+	bn.y = 0.0
+	if bn.length_squared() < 0.04:
+		return
+	_shift_apart(x, y, bn.normalized(), mv)
 
 
 ## The part of an elbow / knee correction along the shoulder-hand (hip-ankle) line cannot be

@@ -13,7 +13,7 @@ extends Node3D
 const STATES5: Array[StringName] = [
 	&"reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive",
 	&"clinch", &"clinch_knee", &"clinch_punch", &"clinch_break", &"clinch_trip",
-	&"td_15", &"td_30", &"td_45", &"td_60", &"td_75", &"td_100", &"dive_td", &"sprawl_late", &"trip_td_40", &"tdh_75", &"tdh_100", &"sprawl_flat",
+	&"td_15", &"td_30", &"td_45", &"td_60", &"td_75", &"td_100", &"dive_td", &"sprawl_late", &"trip_td_40", &"tdh_75", &"tdh_100", &"tds_60", &"tds_70", &"tds_80", &"tds_90", &"sprawl_flat",
 	&"guard", &"guard_punch", &"guard_up_punch", &"guard_sweep", &"guard_getup",
 	&"half_guard", &"half_elbow", &"side_control", &"side_body", &"side_escape",
 	&"mount", &"mount_punch", &"mount_cover", &"mount_hit", &"mount_advance",
@@ -384,6 +384,9 @@ func _scenario(n: String) -> Dictionary:
 		"trip_td_40": d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", prev = &"clinch", T = 0.36 }, true)
 		"td_15", "td_30", "td_45", "td_60", "td_75", "td_100":
 			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", T = float(n.substr(3)) / 100.0 * 0.9 }, true)
+		"tds_60", "tds_70", "tds_80", "tds_90":
+			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", land = &"side_control",
+					T = float(n.substr(4)) / 100.0 * 0.9 }, true)
 		"tdh_75", "tdh_100":
 			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", land = &"half_guard",
 					T = float(n.substr(4)) / 100.0 * 0.9 }, true)

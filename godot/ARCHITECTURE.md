@@ -101,6 +101,18 @@ class_name DamageSystem  # Phase 3 (static): daze, rocked, body hurt, limp, knoc
 #   &"body_hurt", &"knockdown", &"ko", &"tko" (state changes of the defender).
 #   CombatAnimState adds rocked, body_hurt, limp, limp_leg, down_state, down_time, ko,
 #   fall_kind, fall_side, celebrate.
+#   Body-shot stun ("wind knocked out", standing strikes only): a clean body hit that caused
+#   no body hurt / knockdown may stun for STUN_TIME_MIN..MAX s (0.4-0.6, by damage). Chance
+#   from STUN_CHANCE_KICK / _PUNCH x damage x counter / body_defense x fatigue, capped at
+#   STUN_CHANCE_MAX; the roll is a hash of the fight state (deterministic). Stunned: no
+#   strikes, no guard, move x STUN_MOVE_MUL, the strike in progress is lost. Some liver shots
+#   become a body hurt instead (LIVER_SHARE). No new stun for STUN_COOLDOWN s afterwards or
+#   while doubled over. `DamageSystem.stun_enabled = false` turns it off (A/B balance runs).
+#   CombatAnimState adds stun, stun_time and, for HitReactions, hit_strike, hit_counter,
+#   hit_leg, hit_liver, hitstun and hit_seq (clean hits taken so far,
+#   FighterCombatState.last_hit_seq). The reaction variant is
+#   posmod(hit_seq + int(strength x 7) + (side < 0), 3), from simulation values only, so
+#   HurtProxy can pick the same variant.
 ```
 
 Grappling (Phase 5). The full contract (states, inputs, rules, layout, animation fields,
@@ -122,7 +134,14 @@ CombatSystem.reset(a, b, seed := 0)     # also resets the grapple with that seed
 CombatSystem.method                     # &"ko" / &"tko" / &"submission"
 DamageSystem.on_clean_hit(..., grounded := false)   # grounded: knockdown -> rocked; ground TKO
 #   CombatAnimState adds grapple, grapple_role, grapple_time, grapple_prev, grapple_prev_role,
-#   grapple_action, grapple_action_time, grapple_action_len, grapple_action_ok, choke, tapped.
+#   grapple_action, grapple_action_time, grapple_action_len, grapple_action_ok, choke, tapped,
+#   grapple_landing (during &"takedown": the state it lands in, &"guard" / &"half_guard" /
+#   &"side_control", else &""; from FighterCombatState.g_landing, so the takedown animation
+#   ends in the right ground pose).
+#   Render-side partner fields (Fighter.render_update fills them, opp_valid = true):
+#   opp_pos, opp_yaw, opp_height, opp_guard, and opp_grapple_action / _time / _len / _ok (the
+#   partner's running action). GrapplePoses uses them for partner reactions: the shooter is
+#   flattened by a sprawl, the top is lifted by bridges / hip bumps, follows a back escape.
 #   CombatEvent.type adds &"clinch", &"clinch_break", &"takedown", &"sprawl", &"stuffed",
 #   &"position", &"sweep", &"standup", &"choke", &"choke_escape", &"submission".
 ```
@@ -273,19 +292,169 @@ class_name GrapplePoses extends RefCounted  # Phase 5 key poses (clinch, takedow
 #   driven only by the Phase 5 CombatAnimState fields; owned by FighterAnimator (`grapples`)
 #   evaluate() -> root transform; `live` = how much of the standing layers stays on (1 standing, 0 ground)
 #   ground_layers(): small hit reactions, cover-up, rocked, KO, choke reactions. No allocations.
+class_name HitReactions extends RefCounted  # owned by FighterAnimator (`hit_reactions`)
+#   setup(lib); evaluate(dt, cs: CombatAnimState, guard_w) -> FighterPose (additive delta)
+class_name BodyCollision extends RefCounted # owned by Game (`body_collision`)
+#   resolve(va: FighterVisual, vb: FighterVisual, dt := 1/60) (vb null: self only); measure(va, vb); pair_name()
+#   enabled, measure_after, transition_limbs; worst_self, worst_inter, worst_head (+ *_pair), guards, resolves, last_shift
 ```
 
+**Animation layer stack** (`FighterAnimator.update`, render frequency, no allocations; the
+file header lists every layer). Goals are in model space (FighterPose), FighterRig solves
+two-bone IK. Standing, in order:
+
+1. Base stance plus a lean into the movement.
+2. Strike layer: key curves evaluated from the simulation's strike time (full extension
+   exactly at the start of the active phase).
+3. Block layer, weighted by `anim.block` and damped while striking.
+4. Locomotion, MMA **step-drag**. The foot on the side of travel steps first (forward:
+   lead foot, back: rear foot, sideways: the outside foot); the other foot lifts when the
+   leader is `DRAG_AT` (25 %) through its swing and restores the stance. Between cycles both
+   feet are planted for `STEP_GAP`. Planted feet are pinned to the world: they move exactly
+   against the body's velocity and pivot with the yaw, so they never slide. A foot that drifts
+   further than `REACH_STEP` from its spot must step. Each step lasts a whole number of
+   frames, so touchdown lands on its planned spot. Punches can ask a reach-assist step that
+   lands by contact, and the second foot drags in after it. Stopping gives a recovery step.
+5. Idle life (bounce, breathing, guard sway; `idle_enabled = false` in tests).
+6. Hit reactions: `HitReactions.evaluate` (scripts/animation/hit_reactions.gd), driven only
+   by CombatAnimState. They are strike-specific and passive: no anticipation, the onset
+   comes on the frame of the hit, then follow-through in the order head, torso, hips, guard.
+   - Straight shots snap the head back; hooks rotate it away from the punching hand;
+     uppercuts lift the chin.
+   - Body punches fold the body; body kicks and liver shots fold it with a delayed pain onset.
+   - Leg kicks buckle the knee; a hard kick sweeps the foot and sets it down in place.
+   - Blocked shots drive the arms back into the head or ribs.
+   - Counters scale everything by `COUNTER_MUL`. A new hit carries a running reaction over
+     `CARRY` s.
+   - Sustained layers: the doubled-over body hurt and the body-shot stun (sunk posture, the
+     guard drifts down, the knees wobble).
+   - The weight is `1 - 0.7 x strike envelope`, so a strike thrown out of a reaction still
+     lands its keys.
+7. Damage states (rocked wobble, body hurt, limp) and the celebration; the weights ease in
+   and out through critically damped follows.
+8. Secondary motion (`secondary_enabled`): spring-filtered torso and head channels. Hands and
+   feet stay exact IK goals; the main torso rotation is filtered only outside strikes.
+
+Then down states and grappling replace the pose:
+
+- **Down states** (DownPoses): falls, lying, KO and get-up, with `root_xf` and goals kept
+  above the mat.
+  - `clip_ko_enabled` (default on) uses the UAL1 Death01 clip for a backward KO fall.
+  - **KO secondary motion** (`DownPoses.ko_secondary`, back and face-down KO variants): the
+    fists, ankles and head follow the keyed fall on damped springs. The result is lag, then
+    overshoot and bounce when the body meets the mat (a stiff damped contact with friction),
+    then rest; the head point's lag becomes a nod or whip about the neck.
+  - The springs are integrated at a fixed step (`SEC_H` = 1/120 s) along the fall timeline
+    from its start, so a given fall time gives the same pose at any frame rate. They fade
+    out over `SEC_FADE` at the end of the settle window `SEC_TAIL`. `sec_mask` selects the
+    points (debug).
+- **Grappling** (GrapplePoses): the grapple key pose replaces the pose; the standing layers
+  are added back by `live`, the ground layers by `1 - live`. Changes get a short dead blend
+  from the last rendered pose.
+
+**BodyCollision** (`scripts/animation/body_collision.gd`) is a render-only correction with
+no gameplay effect. `Game._process` calls `body_collision.resolve(red.visual, blue.visual,
+delta)` after both `render_update` calls.
+
+- **Body model:** 17 capsules per fighter (head, neck, chest, abdomen, pelvis, upper arms,
+  forearms, gloves, thighs, shins, feet). They are sized to the character mesh at p70 of the
+  vertex distance by `tools/body/body_fit.gd`.
+- **What it checks:**
+  - self-penetration: gloves, forearms or elbows in the own head, torso or legs; legs
+    through each other; one arm through the other;
+  - inter-fighter penetration: any part of one fighter in any part of the other.
+- **Solver:** candidate pairs come from bounding tests. Then a Gauss-Seidel loop (`SWEEPS` per IK
+  solve) runs over 9 nodes (hands, elbows, knees, feet, head) with mobility weights (`MOB_*`,
+  floor `MIN_WEIGHT`). Contact at the surface stays allowed (a landed glove, grips, the
+  choking arm round the neck); only the depth inside the surface is removed.
+- **Writing back:** the solver output becomes:
+  - hand goals and the foot goals of lifted feet (planted feet never move);
+  - elbow and knee pole turns (at most `MAX_POLE_TURN`, smoothstep fade);
+  - a head turn about the neck (`FighterRig.head_push`);
+  - a pelvis shift between the torsos (`ADD_HIP_POS`, at most `MAX_SHIFT`).
+  FighterRig then re-solves the IK (`reapply`).
+- **Smoothness:**
+  - The change of the correction is rate-limited to `MAX_RATE` 2.4 m/s (4 cm per frame).
+    The limit is lifted when the raw joint itself moves faster than `FAST_RATE`. An arm
+    whose raw elbow moves faster than `WILD_RATE` is left alone.
+  - Elbow guard (`ELBOW_JUMP`, `GUARD_T`, `GUARD_DECAY`, `GUARD_POLE_TURN`): when the
+    solution would flip an elbow by more than 8 cm in one frame, the guard keeps the best of
+    three candidates (last frame's goals; those goals decayed toward the raw arm; the raw
+    arm). A body keeps being corrected after its contacts end, until the leftover correction
+    has faded.
+  - `SECOND_ROUND` is off.
+- **Close range** (pelvis distance < `CLOSE_DIST` 0.75 m: clinch, ground, choke): between
+  the fighters only head pairs are corrected, so heads do not pass through each other in the
+  choke; the own body is corrected as usual. `CLOSE_FULL` (grips, stuck tracking, torso
+  shift at close range) is experimental and off.
+- **Switches:**
+  - `transition_limbs` (default false): the limb pass during grapple actions, skipping
+    gripping gloves;
+  - `enabled` (off: resolve() only measures, for before / after numbers);
+    `--no-body-collision` starts the game with it off;
+  - `measure_after` (default true, off in the game): fill the worst-penetration fields after
+    correcting (tests, tools).
+- **Cost:** about 0.3-0.5 ms per frame for both fighters (perf_bench `--only=layers`).
+- **Tests:** `tests/test_body_collision.gd` runs real fighter pairs through the AnimLoops
+  sequences and the grapple layouts. It checks absolute penetration limits per group
+  (held, strike, grapple, layout), correction pops per frame (≤ 0.10 m, layouts ≤ 0.12 m)
+  and head/head ≤ 1 cm in choke, back and clinch. Options: `--bc-seq=a,b`,
+  `--bc-trace=<m>`, `--bc-trans`.
+
 Animation tools (not used by the game loop):
-- `AnimLoops` (`anim_loops.gd`): scripted fights through the real simulation, filmed for
-  before / after comparison. `res://scenes/character_preview.tscn -- --loops --seq=<footwork|combo|kicks|hits|knockdown|grapple> --tag=<before|after>`
-  (with `--write-movie`), `-- --loops-compare --seq=<name>` builds the comparison sheet.
-  Output in `build/loops/`.
+- `AnimLoops` (`anim_loops.gd`): scripted fights through the real simulation (commands and
+  intents only, plus a few state presets for the hurt sequences), filmed for before / after
+  comparison:
+  `res://scenes/character_preview.tscn -- --loops --seq=<name> --tag=<before|after>`
+  (with `--write-movie`). `-- --loops-compare --seq=<name> [--a=<tag> --b=<tag>]` builds the
+  comparison sheet. Output goes to `build/loops/<tag>_<seq>_fNN.png` and `<tag>_<seq>_sheet.png`.
+  - Sequences (`SEQS`):
+    - `footwork`, `combo`, `kicks`, `hits`, `knockdown`, `ko`, `grapple`;
+    - `legs`: leg kicks fresh, hurt, then dead legs ending in a leg knockdown;
+    - `bodydown`: a body knockdown with get-up, then a body-shot TKO;
+    - `react_head`, `react_body`, `react_misc`: the HitReactions catalogue;
+    - `facedown`: a forward KO, face down;
+    - `sidecurl`: curled on the side, then the get-up.
+  - `--cam=side`: a low camera from the other side (fall reviews).
+  - `--clips` / `--noclips`: the whole UAL1 clip layer on / off. `--ual2` / `--noual2`: UAL2
+    get-up and stagger on / off.
 - UAL1 clips (Quaternius, CC0, `assets/animations/ual1/`): `UalClipSampler` samples clips
   onto the fighter skeleton by hand (same UE5 bone names, model-space rest deltas, no
   retarget); `UalHybridPoc` turns a clip pose into FighterPose goals; `ClipViewer`
   (`scenes/clip_viewer.tscn -- --clip=<name> [--mode=raw|ik|goals]`) shows a clip next to
   the procedural animator. Plan and status: `docs/ual1_hybrid_plan.md`; clip list:
-  `docs/ual1_clips.md`. FighterAnimator does not use clips yet.
+  `docs/ual1_clips.md`.
+  - In the game, FighterAnimator uses only the Death01 KO fall (`clip_ko_enabled`, on).
+  - `clip_layer_enabled` (hit recoil and idle detail) is off.
+  - The UAL2 switches `clip_getup_enabled` and `clip_stagger_enabled` are off.
+- Body collision tools (`tools/body/`, headless unless noted):
+  - `body_fit.gd`: capsule radii from the mesh.
+  - `bc_bench.gd`: cost per `resolve()` and per part.
+  - `clip_shots.gd` (GUI exe): before / after screenshots and penetrations of the worst cases,
+    written to `build/qa/clip_*.png` and `clip_report.txt`.
+  - `bc_dbg.gd`: dumps the worst contacts of one case:
+    - a grapple layout: `--layout=<clinch|guard|...>`;
+    - a technique: `--action=<id> --actor=<0|1> --u=<0..1> [--len=]`;
+    - a takedown landing: `--takedown=<state> --u=`;
+    - a standing strike: `--strike=<id> --frac=`;
+    - `--same`: both fighters the same archetype.
+- Visual QA (`tools/qa/`, GUI exe):
+  - `qa_fight.tscn -- --demo [--qa-len=60]` runs a whole AI-vs-AI fight and writes to
+    `build/qa/fight/`:
+    - broadcast shots every 2 s;
+    - side-on close-up bursts (2 s at 10 fps, every 10 s);
+    - `fight_log.txt`, with the sim state per close-up frame.
+  - `qa_shots.tscn -- --nomenu --qa-grapple` and `-- --qa-menu`: framing shots and reports.
+  - `qa_fightstart.tscn`: shots right after FIGHT is pressed.
+  - `contact_sheet.gd` (headless): tiles PNGs into one sheet.
+- Performance (`tools/perf/`):
+  - `perf_bench.gd` (headless) runs CPU micro-benchmarks: `-- --only=combat|grapple|audio|anim|layers [--steps=N]`.
+    - `layers`: the newer layers per frame in a real AI-vs-AI loop, standing and in every
+      grapple state. It measures the sim tick, `HurtProxy.evaluate`, `Fighter.render_update`,
+      `HitReactions.evaluate` and `BodyCollision.resolve`, plus objects and static memory
+      over the run (leak check).
+  - `frame_probe.gd` (windowed, `[-- --quality=N]`): frame times of the real game at
+    startup, with the menu open and in the demo.
 - Rules for anyone changing animation: `docs/animation_specialist.md`.
 
 ## Testing
@@ -307,8 +476,21 @@ godot --headless --path . --script res://tests/ai_league.gd -- fights=N   # AI-v
 godot --headless --path . --script res://scripts/audio/render_audio.gd    # sounds -> build/audio/
 ```
 
-Run modes of the main scene (user args after `--`): `--nomenu` (straight into a fight),
-`--demo` (AI vs AI), `--smoke`, `--benchmark`. Only the plain start creates the menu.
+Run modes and switches of the main scene (user args after `--`, read in `Game._ready` unless
+noted). Only a start without `--nomenu`, `--demo`, `--smoke` and `--benchmark` creates the
+menu.
+
+| Flag | Effect |
+| --- | --- |
+| `--nomenu` | straight into a fight, no menus |
+| `--demo` | AI vs AI, no menus (F2 / Share toggles it in game) |
+| `--smoke` | `SmokeTest`: plays the game through key events, exit code 0/1 |
+| `--benchmark` | `Benchmark`: AI vs AI, cycles the quality presets, writes FPS stats (`--vsync` keeps vsync on) |
+| `--hitboxes` | starts with the hurt-volume view on (`HurtVolumeView`; F4 toggles it) |
+| `--no-body-collision` | `BodyCollision.enabled = false` (raw animation, for before / after) |
+
+Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
+`--loops`, `--seq=`, `--cam=side` (AnimLoops) and `--quality=` (frame_probe).
 
 ### Hit volumes (hurt pose bank)
 
@@ -317,6 +499,30 @@ body through `HurtProxy`, which looks key poses up in `scripts/combat/data/hurt_
 from simulation state only (rendering never feeds back into the sim). That file is generated
 from the real animator and skeleton. **Re-bake it after any change to the animation**
 (FighterAnimator, PoseLibrary, GrapplePoses, DownPoses, HitReactions, character models):
+
+- **Wiring:** `CombatSystem._resolve` calls `HurtVolumes.update_combatant(defender, attacker)`
+  only while a strike is resolved; `HurtVolumeView` calls it for the debug view.
+  `update_combatant` uses `HurtProxy.evaluate(c, opp)` and falls back to the legacy volumes
+  when that returns false or `HurtVolumes.legacy` is set (A/B).
+- **Determinism:** the proxy reads simulation state only (`FighterCombatState`, no
+  CombatAnimState, no render time, no springs or noise). The bank (`HurtPoseBank`, a
+  Resource of flattened points per track: `pts`, `offset`, `count`, `rate`, `ext`, `info`)
+  is const data, so the same seed still gives the same fight.
+- **Tracks** (`HurtProxy.T_*`, per archetype; `select_track` picks them):
+  - stance, guard, the strikes (phase-normalised time, `strike_phase_time`);
+  - walking deltas;
+  - the older hit and body-hurt tracks (`body_hurt_time`);
+  - downs and the face-down KO (`T_FACE_KO`);
+  - grapple holds per state and role, takedowns, stand-up and the standing actions;
+  - `T_FLAT`: the sprawled shooter, the GrapplePoses RX_FLATTEN partner reaction;
+  - `T_HITS`: strike-specific HitReactions per strike, zone (or blocked) and variant. The
+    variant is the same as in the animator, from `last_hit_seq`, strength and side
+    (`HIT_VARS` = 3).
+  - `T_BH_VAR`: the body hurt with its hit (liver, hurt side right or left);
+  - `T_STUN`: the body-shot stun as a delta over time since its onset, for the baked lengths
+    `STUN_LENS` 0.4 / 0.5 / 0.6 s, with the two nearest blended.
+- **Contact stop:** `strike_contact` stops the attacker's glove or foot on the defender's
+  surface, as the renderer does.
 
 ```bash
 godot --headless --path . --script res://tools/hitbox/hurt_bake.gd          # ~70-90 s, deterministic
@@ -330,5 +536,7 @@ godot --headless --path . --script res://tests/test_runner.gd -- --filter=test_h
   longer matches the render (p95 limits per state, cm).
 - Diagnostics: `tools/hitbox/hurt_measure.gd -- --noidle [--seqs=stand,strikes,damage,grapple,clinch]`
   (error table per state), `hurt_ab.gd -- fights=12` (legacy vs body volumes A/B),
-  `hurt_close_range.gd` (punch outcomes at 0.6-1.0 m), `hitbox_shots.gd` (screenshots,
+  `hurt_close_range.gd` (`HurtCloseRange`: a table of each punch by the striker against every
+  archetype, open and guarding, at 0.6-1.0 m, with legacy and body volumes; h = hit + zone,
+  b = blocked, - = miss), `hitbox_shots.gd` (screenshots,
   GUI exe). In game: F4 or `--hitboxes` shows the volumes.

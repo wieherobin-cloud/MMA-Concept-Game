@@ -64,6 +64,8 @@ var fall_kind: StringName = &"back"
 var fall_side: float = 0.0
 ## 0..1 winner's celebration after the fight ended (arms up).
 var celebrate: float = 0.0
+## 1 once this fighter has lost the fight (loser pose; render only).
+var lost: float = 0.0
 
 # --- Phase 5: grappling (see docs/phase5_grappling.md, sections 1, 4 and 5) ---------
 ## GrappleSystem state, the same for both fighters: &"" (free), &"clinch", &"takedown",
@@ -89,6 +91,10 @@ var grapple_landing: StringName = &""
 var choke: float = 0.0
 ## The bottom fighter tapped (fight over by submission).
 var tapped: bool = false
+## 0..1 how hurt the bottom fighter of a ground state is (render only: cover-up amount for
+## DownPoses.cover). Max of the rocked wobble and the referee's ground_hurt count towards
+## DamageSystem.GROUND_TKO_HITS; 1 once stopped (ko). 0 when not on the bottom.
+var ground_hurt: float = 0.0
 
 # --- Opponent (render side, for visual contact; filled by Fighter.render_update) -----
 ## True when the opp_* fields below are set (false in previews and tests without an opponent).

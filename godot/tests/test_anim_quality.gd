@@ -587,3 +587,93 @@ func test_block_absorbs_the_impact() -> void:
 	assert_gt(sink, 0.015, "the body sinks into the knees")
 	assert_lt(worst, 0.05, "no pop")
 	v.free()
+
+
+## Ground TKO: the beaten bottom fighter goes from the grapple pose straight to &"down" + ko
+## (no &"falling"). He must stay on the ground (no Death01 collapse from standing height),
+## crossfade from the grapple pose without a pop, and come round later (DownPoses).
+func test_ground_ko_stays_on_the_ground() -> void:
+	for clips_on in [true, false]:
+		var v := _make(&"bjj", true)
+		v.animator.clip_ko_enabled = clips_on
+		var a := CombatAnimState.new()
+		a.grapple = &"mount"
+		a.grapple_role = &"bottom"
+		for k in 90:
+			a.grapple_time = k * DT
+			v.update_visual(DT, 0.0, 0.0, a)
+		var prev := TC.joints(v)
+		var worst := 0.0
+		var pel_max := 0.0
+		a.grapple = &""
+		a.grapple_role = &""
+		a.grapple_prev = &"mount"
+		a.down_state = &"down"
+		a.ko = true
+		a.fall_kind = &"back"
+		for k in 120:
+			a.down_time = k * DT
+			v.update_visual(DT, 0.0, 0.0, a)
+			var stp := TC.max_step(v, prev)
+			worst = maxf(worst, stp)
+			var pel := (v.model.transform * TC.pose_global(v.skeleton, v.rig.b_pelvis).origin).y
+			pel_max = maxf(pel_max, pel)
+		print("  ground KO (clips %s): max joint step %.4f m/frame, pelvis up to %.3f m" % [clips_on, worst, pel_max])
+		assert_lt(pel_max, 0.45, "ground KO stays on the ground (clips %s)" % clips_on)
+		assert_lt(worst, 0.07, "ground KO: no pop from the grapple pose (clips %s)" % clips_on)
+		v.free()
+
+
+## Winner's celebration, both variants: no pops over 9 s (ramp, roar, turns / kneeling
+## cycle); the kneeling variant has both knees on the mat and the feet stay on it.
+func test_celebration_variants() -> void:
+	for variant in 2:
+		var v := _make(&"striker", true)
+		v.animator.celebrate_variant = variant
+		var a := CombatAnimState.new()
+		var prev := TC.joints(v)
+		var worst := 0.0
+		var foot_max := 0.0
+		var knee_y := 9.0
+		for k in 540:
+			a.celebrate = clampf(k * DT / 0.8, 0.0, 1.0)
+			v.update_visual(DT, 0.0, 0.0, a)
+			worst = maxf(worst, TC.max_step(v, prev))
+			var j := TC.joints(v)
+			foot_max = maxf(foot_max, minf(j[8].y, j[9].y))
+			if k == 300:
+				knee_y = maxf(j[6].y, j[7].y)
+		print("  celebrate %d: max joint step %.4f m/frame, lower foot up to %.3f m, knees at 5 s %.3f m" % [variant, worst, foot_max, knee_y])
+		assert_lt(worst, 0.07, "celebrate %d: no pop" % variant)
+		assert_lt(foot_max, 0.2, "celebrate %d: a foot stays on the mat" % variant)
+		if variant == 1:
+			assert_lt(knee_y, 0.15, "celebrate 1: both knees on the mat")
+		v.free()
+
+
+## Loser after the fight (CombatAnimState.lost, read by name): standing, hands go onto the
+## hips and the head drops, without pops; sitting bottom of a stand-up likewise smooth.
+func test_loser_pose() -> void:
+	for grappled in [false, true]:
+		var v := _make(&"striker", true)
+		var a := CombatAnimState.new()
+		if grappled:
+			a.grapple = &"standup"
+			a.grapple_role = &"bottom"
+			a.choke = 1.0
+		for k in 60:
+			v.update_visual(DT, 0.0, 0.0, a)
+		var prev := TC.joints(v)
+		var worst := 0.0
+		a.set(&"lost", 1.0)
+		for k in 360:
+			v.update_visual(DT, 0.0, 0.0, a)
+			worst = maxf(worst, TC.max_step(v, prev))
+		var j := TC.joints(v)
+		print("  loser (grappled %s): max joint step %.4f m/frame, hands at %.2f / %.2f m, pelvis %.2f m" % [
+				grappled, worst, j[2].y, j[3].y, j[0].y])
+		assert_lt(worst, 0.07, "loser pose: no pop (grappled %s)" % grappled)
+		if not grappled:
+			assert_lt(absf(j[2].y - j[0].y), 0.25, "hands on the hips (left)")
+			assert_lt(absf(j[3].y - j[0].y), 0.25, "hands on the hips (right)")
+		v.free()

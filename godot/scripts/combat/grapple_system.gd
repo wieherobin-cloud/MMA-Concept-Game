@@ -914,6 +914,7 @@ func _finish_fight(w: int, m: StringName) -> void:
 	method = m
 	var ws: FighterCombatState = _c[w].combat
 	ws.won = true
+	(_c[1 - w].combat as FighterCombatState).lost = true  # render only
 	# On the ground the winner first stands up (POST_FIGHT_STANDUP_DELAY + STANDUP_TIME).
 	ws.celebrate_timer = -(GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.STANDUP_TIME) \
 			if on_ground() else 0.0
@@ -944,10 +945,32 @@ func _winner_stands_up() -> void:
 	_sx[l] = lx
 	_sz[l] = lz
 	_syaw[l] = _pyaw[l]
+	if l != top:
+		_release_bottom(l)
 	var keep_choke := choke
 	_set_state(&"standup", top)
 	choke = keep_choke if tapped >= 0 else 0.0
 	prev_choke = choke
+
+
+## A knocked-out / stopped bottom fighter (KO or TKO, not a tap) leaves the grapple when the
+## winner gets up: he lies "down" for good (DownPoses' grounded variant: covering, then
+## coming round and sitting up), and g_prev_state / g_prev_role keep the position he was
+## finished in. After the decision only: outcome, method and timing are unchanged.
+func _release_bottom(l: int) -> void:
+	var s: FighterCombatState = _c[l].combat
+	if not s.ko:
+		return
+	s.g_prev_state = state
+	s.g_prev_role = &"bottom"
+	s.g_state = &""
+	s.g_role = &""
+	s.g_time = 0.0
+	s.prev_g_time = 0.0
+	s.down_state = &"down"
+	s.down_timer = 0.0
+	s.prev_down_timer = 0.0
+	s.down_duration = INF
 
 
 func _begin_takedown(t: int) -> void:

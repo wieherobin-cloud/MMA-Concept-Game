@@ -22,8 +22,9 @@ extends RefCounted
 ## strength. Down: fall / lying / get-up tracks (kind and side). Grapple: hold poses per
 ## state and role (blended from the previous hold pose over HOLD_BLEND), takedown, stand-up
 ## and the standing grapple actions (shoot, sprawl, ...). What is NOT reproduced (render-only
-## motion, see docs in tools/hitbox/README): idle sway, the walk cycle's foot swing, the
-## rocked wobble, hit-reaction variants (their mean is used), ground actions.
+## motion, see tests/test_hurt_volumes.gd and ARCHITECTURE.md): idle sway, the walk cycle's foot swing, the
+## rocked wobble (its phase is render time), the fade-out of a strike cut off by a hit,
+## ground actions. Hit-reaction variants are sim-side (hit_seq, hit_var) and baked apart.
 ##
 ## When the animation changes, re-bake: tests/test_hurt_volumes.gd fails when the proxy no
 ## longer matches the rendered skeleton.
@@ -137,6 +138,7 @@ static var _arch_cache: Dictionary = {}
 ## Body-frame points of the last evaluate() (height scale 1).
 var body := PackedVector3Array()
 var _tmp := PackedVector3Array()
+var _hit_rot := Basis.IDENTITY
 
 
 func _init() -> void:
@@ -353,12 +355,20 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		htr = base + hits_track(hs, zi, hit_var(s)) if zi >= 0 else -1
 		if htr >= 0 and b.count[htr] <= 0:
 			htr = -1
+	# During the own strike the reaction acts on the turned torso (the animator adds it to
+	# the strike pose's joint rotations): turn the baked delta with the chest's yaw change.
+	_hit_rot = Basis.IDENTITY
+	if s.strike != &"" and s.def.kind == &"punch" and b.count[base + T_STANCE] > 0:
+		_sample(b, base + T_STANCE, 0.0, _tmp)
+		var c0 := _tmp[P_CHEST_R] - _tmp[P_CHEST_L]
+		var c1 := body[P_CHEST_R] - body[P_CHEST_L]
+		_hit_rot = Basis(Vector3.UP, atan2(-c1.z, c1.x) - atan2(-c0.z, c0.x))
 	if bh_full:
 		pass
 	elif htr >= 0:
 		if s.last_hit_age < HIT2_END:
 			var sth := clampf(s.last_hit_strength, 0.0, 1.0) * (HIT_COUNTER_MUL if s.last_hit_counter else 1.0)
-			_add_track(b, htr, s.last_hit_age, sth)
+			_add_track(b, htr, s.last_hit_age, sth, true)
 	elif s.last_hit_zone != &"" and s.last_hit_age < HIT_END:
 		var st := clampf(s.last_hit_strength, 0.0, 1.0)
 		if s.last_hit_blocked:
@@ -412,12 +422,12 @@ func _mix(q: PackedVector3Array, w: float) -> void:
 
 
 ## body += track(t) x w (delta tracks).
-func _add_track(b: HurtPoseBank, track: int, t: float, w: float) -> void:
+func _add_track(b: HurtPoseBank, track: int, t: float, w: float, turn := false) -> void:
 	if w < 1e-4 or b.count[track] <= 0:
 		return
 	_sample(b, track, t, _tmp)
 	for k in COUNT:
-		body[k] += _tmp[k] * w
+		body[k] += (_hit_rot * _tmp[k] if turn and k < P_HIP_L else _tmp[k]) * w
 
 
 ## body += (track_a - track_b) x w (static tracks).

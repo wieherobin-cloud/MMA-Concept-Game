@@ -40,7 +40,8 @@ extends RefCounted
 ##   ground cannot be hit and cannot act. After a head knockdown they get up unsteady but
 ##   no longer rocked (daze GETUP_DAZE x the rocked threshold, recovering after
 ##   GETUP_DAZE_DELAY s).
-##   The third knockdown ends the fight (TKO).
+##   The third knockdown ends the fight (TKO). A head knockdown from an uppercut or a counter
+##   falls forward (flash knockdown, see flash_kind), any other backwards; the times are the same.
 ## On the ground (Phase 5, on_clean_hit(..., grounded = true)): nobody falls over. A head
 ##   knockdown result becomes &"rocked"; a body knockdown becomes a body hurt. A KO stays a KO
 ##   (ko is set, but down_state stays &""). Every clean hit landing while daze >= the knockdown
@@ -248,7 +249,7 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			if grounded:
 				return _ground_hurt(s, was_rocked)
 			var down_for := minf(DOWN_MAX, DOWN_BASE + 0.08 * (s.daze - KNOCKDOWN * c))
-			return _knock_down(s, &"back", down_for, c)
+			return _knock_down(s, flash_kind(strike, counter), down_for, c, true)
 		if grounded:
 			s.ground_hurt = 0
 		if not was_rocked and is_rocked(s, h.head):
@@ -347,18 +348,30 @@ static func roll_body_stun(s: FighterCombatState, h: HealthZones, strike: String
 
 
 ## `c` is the chin before this knockdown (used to leave the fighter rocked).
-static func _knock_down(s: FighterCombatState, kind: StringName, down_for: float, c: float) -> StringName:
+static func _knock_down(s: FighterCombatState, kind: StringName, down_for: float, c: float,
+		head: bool = false) -> StringName:
 	s.knockdowns += 1
 	if s.knockdowns >= MAX_KNOCKDOWNS:
-		return _knock_out(s, kind, &"tko")
+		# The stoppage knockdown always falls backwards (a front fall + ko is the face-down KO).
+		return _knock_out(s, &"back" if head else kind, &"tko")
 	_fall(s, kind)
 	s.down_duration = down_for
 	# Gets up still hurt: rocked after a head knockdown.
-	if kind == &"back":
+	if head:
 		s.daze = ROCKED * c * (1.0 - KNOCKDOWN_CHIN_LOSS) * GETUP_DAZE
 	else:
 		s.daze = 0.0
 	return &"knockdown"
+
+
+## Fall direction of a head knockdown (visual only: same down time, same getup). An uppercut,
+## or a counter straight (jab / cross: walking onto the shot while attacking), folds the knees
+## and drops him forward onto a knee and a glove (flash knockdown, DownPoses V_FLASH). Hooks,
+## kicks and everything else fall backwards.
+static func flash_kind(strike: StringName, counter: bool) -> StringName:
+	if strike == &"uppercut" or (counter and (strike == &"jab" or strike == &"cross")):
+		return &"front"
+	return &"back"
 
 
 ## Grounded hit at or above the knockdown threshold: the referee stops it at GROUND_TKO_HITS;

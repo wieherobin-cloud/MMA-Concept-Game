@@ -101,6 +101,8 @@ var leg_out_r: bool = false
 ## Won the fight; celebrate_timer counts from the end of the fight.
 var won: bool = false
 var celebrate_timer: float = 0.0
+## Lost the fight (render only, never read by the simulation): CombatAnimState.lost.
+var lost: bool = false
 ## Animation values refreshed every step by DamageSystem.step (need health).
 ## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
 var rocked: bool = false
@@ -184,6 +186,7 @@ func reset() -> void:
 	leg_out_r = false
 	won = false
 	celebrate_timer = 0.0
+	lost = false
 	rocked = false
 	rocked_anim = 0.0
 	limp_anim = 0.0
@@ -284,4 +287,10 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.grapple_landing = g_landing
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
+	if g_role == &"bottom" and GrappleData.is_ground_state(g_state):
+		out.ground_hurt = 1.0 if ko else maxf(clampf(rocked_anim, 0.0, 1.0),
+				clampf(float(ground_hurt) / float(DamageSystem.GROUND_TKO_HITS - 1), 0.0, 1.0))
+	else:
+		out.ground_hurt = 0.0
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0
+	out.lost = 1.0 if lost else 0.0

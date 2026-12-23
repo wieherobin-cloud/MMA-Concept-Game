@@ -17,6 +17,8 @@ godot --headless --path godot --script res://tests/test_runner.gd         # unit
 godot --headless --path godot -- --smoke                                  # plays the whole game through key events
 godot --path godot -- --benchmark                                         # FPS per preset, writes godot/build/
 godot --path godot -- --demo                                              # AI vs AI (also F2 / Share in the game)
+godot --path godot -- --nomenu --hitboxes                                 # shows the hurt volumes (F4 toggles them in the game)
+godot --path godot -- --nomenu --no-body-collision                        # raw animation without the body collision correction
 godot --headless --path godot --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI balance report (N fights per pairing)
 godot --headless --path godot --script res://scripts/audio/render_audio.gd    # writes every synthesized sound to godot/build/audio/*.wav
 ```
@@ -94,7 +96,7 @@ It covers Phases 1 to 6, plus parts of Phase 7 (audio, camera, animation). Phase
   - Rocked: slower strikes, slower movement, and a visible wobble.
   - Knockdown: the fighter falls backwards.
   - KO: one shot that pushes daze very high, or head health reaching 0.
-- **Body:** a hurting body shot doubles the fighter over for 0.9 s, with no strikes and no guard. It cannot repeat within 2.5 s, so there is no stun-lock. Body damage lowers maximum stamina, and body health at 0 means a knockdown.
+- **Body:** a hurting body shot doubles the fighter over for 0.9 s, with no strikes and no guard. It cannot repeat within 2.5 s, so there is no stun-lock. A clean body hit that does not double the fighter over can still knock the wind out of them: a short stun of 0.4–0.6 s with no strikes, no guard and half movement speed. Kicks, counters, heavy hits, low body defence and fatigue make it more likely. Some liver shots double the fighter over instead. The roll is deterministic, and there is no new stun for 3 s afterwards. Body damage lowers maximum stamina, and body health at 0 means a knockdown.
 - **Legs:** leg damage slows movement and causes a visible limp. A leg at 0 gives way.
 - **On the ground:** a fighter who is down can neither hit nor be hit (ground strikes exist only in the Phase 5 grapple positions; G dives on top of a downed opponent). They get up after 1.6–3.5 s, unsteady but no longer rocked.
 - **End of the fight:** the third knockdown is a TKO. A KO or TKO ends the fight with slow motion, a result panel showing method, finishing strike and time, and the winner celebrating. R starts a rematch.
@@ -151,8 +153,37 @@ archetype matchups need a new `ai_league.gd` run.
 **Phase 7 – in progress:**
 - **Audio** ([`scripts/audio/`](godot/scripts/audio/)): every sound is synthesized in code at startup, on a background thread, with a fixed seed: layered punch and kick impacts, whooshes on misses, falls and slams, grappling foley, breaths, the ring bell and a crowd (calm and hyped beds crossfaded by excitement, plus roars and "ooh"s). Impacts play in 3D from a fixed voice pool. Buses: Master (compressor and limiter), SFX (light reverb) and Crowd. Synthesized grunts are off by default. `render_audio.gd` writes every sound and a 17 s demo mix to `godot/build/audio/`. No sample files are shipped; possible CC0 sources are listed (not downloaded) in [`assets/audio/CC0_SOURCES.md`](godot/assets/audio/CC0_SOURCES.md).
 - **Camera** ([`camera_controller.gd`](godot/scripts/world/camera_controller.gd)): every shot parameter is a critically damped spring, so there are no cuts. Grappling has its own shots (tighter clinch, low 3/4 shot from the bottom fighter's head side on the ground, front 3/4 shot for back control and the choke). A finish (KO, TKO, submission) gets a slow push-in and orbit that runs in real time through the slow motion. The movement controls' screen basis is frozen while the fighters are on the ground and during the finish, then blends back, so stick and WASD directions never flip. The camera never enters the fence.
-- **Animation:** clinch, takedowns, ground positions, ground strikes and the choke are procedural key poses on the same rig ([`grapple_poses.gd`](godot/scripts/animation/grapple_poses.gd)). [`anim_loops.gd`](godot/scripts/animation/anim_loops.gd) films scripted fights through the real simulation for before/after comparisons (`res://scenes/character_preview.tscn -- --loops --seq=<footwork|combo|kicks|hits|knockdown|grapple>`, frames and contact sheets in `godot/build/loops/`). The working rules for animation work are in [`docs/animation_specialist.md`](godot/docs/animation_specialist.md).
-- **Motion clips (experiment):** the CC0 Quaternius "Universal Animation Library 1" is in `assets/animations/ual1/` (inventory in [`docs/ual1_clips.md`](godot/docs/ual1_clips.md)). [`ual_clip_sampler.gd`](godot/scripts/animation/ual_clip_sampler.gd) plays its clips on the fighter skeleton, and `scenes/clip_viewer.tscn` shows a clip next to the current procedural animation. The plan for mixing clips with the procedural layers is in [`docs/ual1_hybrid_plan.md`](godot/docs/ual1_hybrid_plan.md); the game itself does not use clips yet.
+- **Animation** (layer stack in [`godot/ARCHITECTURE.md`](godot/ARCHITECTURE.md), under Characters):
+  - **Grappling:** clinch, takedowns, ground positions, ground strikes and the choke are procedural key poses on the same rig ([`grapple_poses.gd`](godot/scripts/animation/grapple_poses.gd)). A takedown ends in the ground position the simulation chose. The partner reacts to the other fighter's action: a sprawl flattens the shooter, and bridges or hip bumps lift the top fighter.
+  - **Footwork:** MMA step-drag. The foot on the side of travel steps first and the other drags in after it. Planted feet never slide.
+  - **Hit reactions** ([`hit_reactions.gd`](godot/scripts/animation/hit_reactions.gd)) are strike-specific:
+    - straight shots snap the head back, hooks turn it away, uppercuts lift the chin;
+    - body shots fold the fighter, with delayed pain on body kicks and liver shots;
+    - leg kicks buckle the knee or sweep the foot;
+    - blocked shots drive the arms back;
+    - a doubled-over posture for body hurt and a sunk posture for the body-shot stun.
+  - **KO falls:** the limbs and head follow the fall on springs, with lag, a bounce on the mat, then rest. The result is the same at any frame rate.
+- **Body collision** ([`body_collision.gd`](godot/scripts/animation/body_collision.gd), render only):
+  - Each fighter is a set of 17 capsules fitted to the character mesh.
+  - Every frame it removes gloves and elbows inside the own head or torso, legs through each other, and parts of one fighter inside the other.
+  - In the clinch, on the ground and in the choke the heads no longer pass through each other.
+  - Corrections are rate-limited and guarded against elbow flips, so nothing pops.
+  - Switch it off with `--no-body-collision` to compare.
+- **Hit volumes:** the damage volumes follow the drawn body through key poses baked from the animation ([`hurt_proxy.gd`](godot/scripts/combat/hurt_proxy.gd), bank in `scripts/combat/data/hurt_poses.res`). They are read from simulation state only, so fights stay deterministic. Re-bake with `tools/hitbox/hurt_bake.gd` after animation changes. F4 or `--hitboxes` shows them.
+- **Animation and QA tools:**
+  - [`anim_loops.gd`](godot/scripts/animation/anim_loops.gd) films scripted fights through the real simulation for before/after comparisons, with frames and contact sheets in `godot/build/loops/`:
+    `res://scenes/character_preview.tscn -- --loops --seq=<footwork|combo|kicks|hits|knockdown|ko|grapple|legs|bodydown|react_head|react_body|react_misc|facedown|sidecurl> [--cam=side]`
+    `--cam=side` is a low camera from the other side, for reviewing falls.
+  - `tools/qa/qa_fight.tscn -- --demo` films a whole AI fight (broadcast shots, side-on close-up bursts and a state log) into `godot/build/qa/fight/`.
+  - `tools/body/bc_dbg.gd` dumps the worst body contacts of a grapple layout, technique or strike.
+  - `tools/hitbox/hurt_close_range.gd` tabulates punch outcomes at 0.6–1.0 m.
+  - `tools/perf/perf_bench.gd -- --only=layers` measures the cost per frame of the sim, hit volumes, animation, hit reactions and body collision.
+  - The working rules for animation work are in [`docs/animation_specialist.md`](godot/docs/animation_specialist.md).
+- **Motion clips:** the CC0 Quaternius "Universal Animation Library 1" is in `assets/animations/ual1/` (inventory in [`docs/ual1_clips.md`](godot/docs/ual1_clips.md)).
+  - [`ual_clip_sampler.gd`](godot/scripts/animation/ual_clip_sampler.gd) plays its clips on the fighter skeleton.
+  - `scenes/clip_viewer.tscn` shows a clip next to the current procedural animation.
+  - The plan for mixing clips with the procedural layers is in [`docs/ual1_hybrid_plan.md`](godot/docs/ual1_hybrid_plan.md).
+  - The game uses one clip: Death01 as the backward KO fall. The other clip layers (hit detail, UAL2 get-up and stagger) are off.
 
 Tests: the unit tests cover grappling, the grapple AI, the pad mapping, the camera, audio, the menus and the clip sampler as well, and the `--smoke` run adds takedown, advancing to the back, the choke and submission, and the clinch.
 

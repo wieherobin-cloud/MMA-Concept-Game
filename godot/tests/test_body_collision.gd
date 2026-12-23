@@ -200,9 +200,13 @@ func run_loop(seq: StringName, fix: bool) -> Dictionary:
 		_joints(blue.visual, tr.fixed[1])
 		var lr := fighter_label(red)
 		var lb := fighter_label(blue)
+		if not fix and _trace > 0.0 and bc.worst_head > _trace:
+			var hs0 := tr.raw[0][8].distance_to(tr.prev_raw[0][8]) if tr.has_prev else 0.0
+			var hs1 := tr.raw[1][8].distance_to(tr.prev_raw[1][8]) if tr.has_prev else 0.0
+			print("    raw %s f%d %s / %s head/head %.3f  head steps %.3f %.3f" % [seq, step, lr, lb, bc.worst_head, hs0, hs1])
 		if fix and _trace > 0.0 and maxf(bc.worst_self[0], maxf(bc.worst_self[1], bc.worst_inter)) > _trace:
 			var tsp := bc.worst_self_pair
-			print("    trace %s f%d red %s %.3f %s  blue %s %.3f %s  inter %.3f %s" % [seq, step, lr, bc.worst_self[0], BodyCollision.pair_name(tsp[0], tsp[1]), lb, bc.worst_self[1], BodyCollision.pair_name(tsp[2], tsp[3]), bc.worst_inter, BodyCollision.pair_name(bc.worst_inter_pair[0], bc.worst_inter_pair[1])])
+			print("    trace %s f%d red %s %.3f %s  blue %s %.3f %s  inter %.3f %s  head/head %.3f" % [seq, step, lr, bc.worst_self[0], BodyCollision.pair_name(tsp[0], tsp[1]), lb, bc.worst_self[1], BodyCollision.pair_name(tsp[2], tsp[3]), bc.worst_inter, BodyCollision.pair_name(bc.worst_inter_pair[0], bc.worst_inter_pair[1]), bc.worst_head])
 		tr.frame(String(seq) + " " + lr)
 		var sp := bc.worst_self_pair
 		_rec(stats, String(seq) + " red " + lr, bc.worst_self[0], BodyCollision.pair_name(sp[0], sp[1]), 0.0, "")
@@ -409,10 +413,15 @@ func test_body_collision_report() -> void:
 			assert_lt(sm[3] / sm[2], lim[3], "%s: mean inter penetration %.4f m over %d states" % [g, sm[3] / sm[2], sm[2]])
 	assert_lt(r.corr_loops, MAX_CORR_STEP, "correction pops in the fight loops %.4f m/frame (%s)" % [r.corr_loops, r.corr_loops_at])
 	assert_lt(r.corr, MAX_CORR_STEP_LAYOUT, "correction pops %.4f m/frame (%s)" % [r.corr, r.corr_at_all])
-	# Heads not inside each other in the held clinch / back / choke positions (transitions into
-	# them start with the torsos 10-22 cm inside each other, see the report: report only).
+	# Heads not inside each other in the clinch, the shoot / sprawl / takedown and on the back
+	# (the fight loop's back entry swings the raw heads 14 cm through each other: the side
+	# memory keeps them apart) and in the held layouts there. Other layout transitions start
+	# with the torsos 10-22 cm inside each other (see the report): report only.
 	for k: String in r.heads_after:
-		if k.find("chok") >= 0 or k in ["layout back", "layout back_choke", "layout clinch", "layout clinch_knee"]:
+		var loop_state := not k.begins_with("layout") and (k.find("g:back") >= 0 or k.find("g:clinch") >= 0 \
+				or k.find("takedown") >= 0 or k.find("+shoot") >= 0 or k.find("+sprawl") >= 0)
+		if loop_state or k.find("chok") >= 0 or k in ["layout back", "layout back_choke", "layout clinch",
+				"layout clinch_knee", "layout shoot", "layout sprawl", "layout td_entry", "layout td_lift"]:
 			assert_lt(float(r.heads_after[k]), MAX_HEAD, "%s: head/head %.3f m" % [k, float(r.heads_after[k])])
 
 

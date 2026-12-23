@@ -365,6 +365,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		method = result
 		s.won = true
 		s.celebrate_timer = 0.0
+		ds.lost = true
 	var e2 := _next_event()
 	e2.copy_from(e)
 	e2.type = result

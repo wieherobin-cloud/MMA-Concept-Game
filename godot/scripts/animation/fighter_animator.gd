@@ -77,7 +77,18 @@ const HEEL_BOUNCE := 0.02
 var _standing := FighterPose.new()
 var _limp := 0.0
 var _limp_leg := 0
-var _cel_yaw := 0.0
+## Celebration clock, variant (see _celebrate) and kneeling pose.
+## -1: chosen when the celebration starts; 0 / 1 forces a variant.
+var celebrate_variant := -1
+const CEL_SEG := 3.0
+const CEL_KNEEL_CYCLE := 5.5
+var _cel_t := 0.0
+var _cel_var := 0
+var _cel_k := FighterPose.new()
+## Loser after the fight (see _lost): own clock and eased weight.
+const LOST_DELAY := 0.8
+const LOST_RAMP := 1.4
+var _lost_t := 0.0
 # Grapple bookkeeping (dead blend on changes, "was lying when the grapple started").
 var _g_on := false
 var _g_state: StringName = &""
@@ -96,6 +107,13 @@ var _g_fix_root := Transform3D.IDENTITY
 var _g_fix_t := 1.0
 var _g_last_live := 1.0
 var _was_down := false
+## Down episode: began with a fall (Death01 allowed), and the crossfade from the last grapple
+## pose when it began lying (ground TKO).
+const DOWN_XFADE := 0.6
+var _dn_fell := true
+var _dn_x := DOWN_XFADE
+var _dn_from := FighterPose.new()
+var _dn_from_world := Transform3D.IDENTITY
 var _from_down := false
 # Damage-state weights after a critically damped follow (x = value, y = velocity), so the
 # rocked / doubled-over / limp layers ease in and out instead of switching in one frame,
@@ -159,6 +177,10 @@ var kick_turn_head := 1.0
 var clips := ClipLayer.new()
 var _clip_tried := false
 var _ko_t := 0.0
+## Clip KO -> DownPoses coming-round crossfade (s) and the DownPoses pose evaluated alongside.
+## 1 s rather than 0.6: the clip's arms lie far from DownPoses' (0.6 s: 0.072 m/frame).
+const KO_COME_XFADE := 1.0
+var _ko_d := FighterPose.new()
 
 
 func setup(r: FighterRig, library: PoseLibrary, height_scale: float, time_seed: float) -> void:
@@ -333,6 +355,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	if anim != null:
 		_damage(p, anim)
 		_celebrate(dt, p, anim)
+		if anim.grapple == &"" and anim.down_state == &"" and not GrapplePoses.is_free_action(anim.grapple_action):
+			_lost(dt, p, anim, false)
 
 	# Secondary motion: the torso and head follow their targets through springs (lag,
 	# overshoot, settle), so hits recoil and stance changes carry weight.
@@ -340,11 +364,21 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 
 	# 8. Down states replace the pose.
 	if anim != null and anim.down_state != &"":
+		if not _was_down:
+			# New down episode. Only one that starts with a fall gets the Death01 collapse;
+			# one that starts lying (a ground TKO from a grapple state) is DownPoses' grounded
+			# variant, crossfaded from the last grapple pose (world root kept).
+			_dn_fell = anim.down_state == &"falling"
+			_dn_x = 0.0 if (_g_on and not _dn_fell) else DOWN_XFADE
+			if _dn_x < DOWN_XFADE:
+				_dn_from.assign(_g_last)
+				_dn_from_world = _g_last_node * _g_last_root
 		_g_on = false
 		_g_fix_t = GRAPPLE_FIX_TIME
 		_was_down = true
 		_standing.assign(p)
-		if (clip_layer_enabled or clip_ko_enabled) and clips.ready and anim.ko and anim.fall_kind != &"front":
+		if (clip_layer_enabled or clip_ko_enabled) and clips.ready and anim.ko and anim.fall_kind != &"front" \
+				and _dn_fell:
 			# KO: Death01 (buckling knees, collapse with weight), then lying as the clip ends.
 			var falling := anim.down_state == &"falling"
 			if falling:
@@ -356,11 +390,26 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 			root_xf = Transform3D.IDENTITY
 			if not falling:
 				downs._down_life(anim, p, _time, maxf(anim.down_time, 0.0))
+			# DownPoses runs alongside (its latch follows the same fall); once the fighter
+			# comes round (COME_AT after the landing) its pose takes over from the clip
+			# with a KO_COME_XFADE crossfade (Death01 has no coming-round).
+			var root_d := downs.evaluate(anim, _standing, _ko_d, _time)
+			var come := downs.fall_length() + DownPoses.COME_AT - DamageSystem.FALL_TIME
+			if not falling and anim.down_time >= come:
+				var w := _smooth(clampf((anim.down_time - come) / KO_COME_XFADE, 0.0, 1.0))
+				for i in FighterPose.COUNT:
+					p.v[i] = p.v[i].lerp(_ko_d.v[i], w)
+				root_xf = Transform3D.IDENTITY.interpolate_with(root_d, w)
 		elif clip_getup_enabled and clips.ready2 and not anim.ko and anim.fall_kind == &"back" \
 				and anim.down_state == &"getting_up":
 			root_xf = _clip_getup(anim, p)
 		else:
 			root_xf = downs.evaluate(anim, _standing, p, _time)
+			if _dn_x < DOWN_XFADE:
+				var w := _smooth(_dn_x / DOWN_XFADE)
+				_blend_from(_dn_from, p, w)
+				root_xf = GrapplePoses.blend_xf(_g_node.affine_inverse() * _dn_from_world, root_xf, w)
+				_dn_x += dt
 		_keep_goals_above_floor(p)
 		rig.floor_on = true
 		rig.floor_plane = Plane(root_xf.basis.transposed() * Vector3.UP, -root_xf.origin.y)
@@ -375,6 +424,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	var low := false
 	if g_on:
 		_grapple(dt, p, anim)
+		_lost(dt, p, anim, true)
 		low = true
 	else:
 		if _g_on:
@@ -417,6 +467,7 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if lw > 0.0:
 		p.add_delta(lib.stance, _standing, lw)
 	grapples.ground_layers(a, p, 1.0 - lw, _time, dt)
+	_cover(dt, p, a)
 	if changed and _g_on:
 		_start_fix(p)
 	_g_on = true
@@ -1307,27 +1358,115 @@ func _damage(p: FighterPose, a: CombatAnimState) -> void:
 
 ## Winner's celebration: both arms up, bouncing, slowly turning (root yaw); blends with
 ## walking (feet keep their gait).
+## Winner's celebration (hand-authored, sequenced; no root spin): a roar first (dip, then
+## up onto the toes, arms thrown up in a V, head back), then one of two variants, chosen when
+## the celebration starts:
+##   0 "to the crowd": the torso turns to alternate sides with the weight shifted, one fist
+##     high, the other arm pointing at the crowd;
+##   1 "on the knees": sinks to the knees (one leg after the other), roars with the arms up,
+##     then hands on the thighs and head bowed, and up again, in a cycle.
+## Arms are placed relative to the shoulders, so they follow the body down.
 func _celebrate(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	var c := clampf(a.celebrate, 0.0, 1.0)
 	if c <= 0.001:
-		_cel_yaw = 0.0
+		_cel_t = 0.0
 		return
-	_cel_yaw = fposmod(_cel_yaw + dt * 0.7, TAU)
-	var t := _time
-	var bounce := absf(sin(t * PI * 2.0))
-	p.v[FighterPose.HAND_L] = p.v[FighterPose.HAND_L].lerp(Vector3(0.36, 2.02 + bounce * 0.03, 0.12), c)
-	p.v[FighterPose.HAND_R] = p.v[FighterPose.HAND_R].lerp(Vector3(-0.36, 2.02 + bounce * 0.03, 0.12), c)
-	p.v[FighterPose.ELBOW_L] = p.v[FighterPose.ELBOW_L].lerp(Vector3(1.0, 0.0, -0.3), c)
-	p.v[FighterPose.ELBOW_R] = p.v[FighterPose.ELBOW_R].lerp(Vector3(-1.0, 0.0, -0.3), c)
-	p.v[FighterPose.WRIST_L] = p.v[FighterPose.WRIST_L].lerp(Vector3(-1.0, 0.0, 0.0), c)
-	p.v[FighterPose.WRIST_R] = p.v[FighterPose.WRIST_R].lerp(Vector3(1.0, 0.0, 0.0), c)
-	p.v[FighterPose.CLAV_L] += Vector3(0.0, 0.25, 0.0) * c
-	p.v[FighterPose.CLAV_R] += Vector3(0.0, 0.25, 0.0) * c
-	p.v[FighterPose.NECK_ROT] += Vector3(-0.35, 0.0, 0.0) * c
-	p.v[FighterPose.SPINE_ROT] += Vector3(-0.12, 0.45, 0.0) * c
-	p.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.45, 0.0) * c
-	p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, 0.02 + (bounce - 0.5) * 0.06, 0.0) * c
-	root_xf = Transform3D(Basis(Vector3.UP, _cel_yaw * c), Vector3.ZERO)
+	if _cel_t == 0.0:
+		_cel_var = int(floorf(_time * 7.0)) % 2 if celebrate_variant < 0 else celebrate_variant
+	_cel_t += dt
+	var t := _cel_t
+	# Roar: dip (0..0.25 s), drive up onto the toes (0.25..0.6 s), settle.
+	var dip := _smooth(t / 0.25) - _smooth((t - 0.25) / 0.35)
+	var rise := _smooth((t - 0.25) / 0.35) * (1.0 - 0.6 * _smooth((t - 1.2) / 0.8))
+	var roar := 1.0 - 0.6 * _smooth((t - 1.4) / 0.8)  # head back, chest out
+	var up: Array[float] = [1.0, 1.0]  # weight of the V (else the variant's arm target)
+	var aim: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]  # shoulder-relative variant arm targets
+	var aim_pole: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var turn := 0.0
+	var kneel: Array[float] = [0.0, 0.0]
+	var bow := 0.0
+	if _cel_var == 0:
+		var seg := (t - 1.3) / CEL_SEG
+		if seg > 0.0:
+			var k := int(floorf(seg))
+			var u := (seg - k) * CEL_SEG
+			var side := 1.0 if k % 2 == 0 else -1.0
+			var prev := 0.0 if k == 0 else -side
+			turn = lerpf(prev, side, _smooth(u / 1.0))
+			# Arm on the far side points at the crowd the torso faces.
+			var s := 1 if side > 0.0 else 0
+			var pw := _smooth((u - 0.35) / 0.5) * (1.0 - _smooth((u - CEL_SEG + 0.7) / 0.6))
+			up[s] = 1.0 - pw
+			var sg := 1.0 if s == 0 else -1.0
+			aim[s] = Vector3(0.12 * sg, 0.16, 0.56)
+			aim_pole[s] = Vector3(sg, -0.6, 0.0)
+	else:
+		kneel.assign([_smooth((t - 0.8) / 0.9), _smooth((t - 1.05) / 0.9)])
+		var u := fposmod(t - 2.2, CEL_KNEEL_CYCLE) if t > 2.2 else -1.0
+		if u >= 0.0:
+			bow = _smooth((u - 1.6) / 0.9) * (1.0 - _smooth((u - CEL_KNEEL_CYCLE + 1.0) / 0.9))
+		for s in 2:
+			var sg := 1.0 if s == 0 else -1.0
+			up[s] = 1.0 - bow
+			aim[s] = Vector3(0.08 * sg, -0.48, 0.2)
+			aim_pole[s] = Vector3(sg, 0.0, -0.4)
+
+	# Body.
+	var kw := (kneel[0] + kneel[1]) * 0.5
+	var b := FighterPose.HIP_POS
+	p.v[FighterPose.ADD_HIP_POS] += Vector3(0.035 * turn, -0.05 * dip + 0.025 * rise * (1.0 - kw), 0.0) * c
+	p.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.3 * turn, 0.0) * c
+	p.v[FighterPose.SPINE_ROT] += Vector3(-0.14 * roar * (1.0 - bow) + 0.35 * bow, 0.4 * turn, 0.0) * c
+	p.v[FighterPose.NECK_ROT] += Vector3(-0.38 * roar * (1.0 - bow) + 0.5 * bow, 0.25 * turn, 0.0) * c
+	p.v[FighterPose.CLAV_L] += Vector3(0.0, 0.22, 0.0) * c * (1.0 - bow)
+	p.v[FighterPose.CLAV_R] += Vector3(0.0, 0.22, 0.0) * c * (1.0 - bow)
+	for s in 2:  # up onto the toes in the roar, the weight onto the leg on the turn side
+		var heel := 0.14 * rise * (1.0 - kw) + 0.08 * maxf((-turn if s == 0 else turn), 0.0)
+		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(heel, 0.0, 0.0) * c
+	if kw > 0.0:
+		_cel_k.assign(p)
+		_cel_k.v[FighterPose.ADD_HIP_POS] = Vector3.ZERO
+		_cel_k.v[FighterPose.HIP_ROT] = Vector3(0.05, 0.0, 0.0)
+		_cel_k.v[b].z = p.v[b].z - 0.05
+		downs._fit_hip_y(_cel_k, downs._kneel_height(0.12))
+		downs._kneel(_cel_k, 0, Vector2(0.06, 1.0), Vector2(0.04, -1.0), 0.1, "", true)
+		downs._kneel(_cel_k, 1, Vector2(-0.06, 1.0), Vector2(-0.04, -1.0), 0.1, "", true)
+		# Knees go forward over the toes (the feet stay where they stand, no hop back).
+		var dz := ((p.v[FighterPose.FOOT_L] as Vector3).z + (p.v[FighterPose.FOOT_R] as Vector3).z
+				- (_cel_k.v[FighterPose.FOOT_L] as Vector3).z - (_cel_k.v[FighterPose.FOOT_R] as Vector3).z) * 0.5
+		for ch: int in [b, FighterPose.FOOT_L, FighterPose.FOOT_R]:
+			_cel_k.v[ch] += Vector3(0.0, 0.0, dz)
+		var mw := kw * c
+		for ch: int in [b, FighterPose.HIP_ROT, FighterPose.ADD_HIP_POS]:
+			p.v[ch] = p.v[ch].lerp(_cel_k.v[ch], mw)
+		var misc: Vector3 = p.v[FighterPose.MISC]
+		var km: Vector3 = _cel_k.v[FighterPose.MISC]
+		var toes: Vector3 = p.v[FighterPose.TOES]
+		var kt: Vector3 = _cel_k.v[FighterPose.TOES]
+		for s in 2:
+			var w: float = kneel[s] * c
+			for ch: int in [FighterPose.FOOT_L + s, FighterPose.KNEE_L + s, FighterPose.FOOT_L_ROT + s]:
+				p.v[ch] = p.v[ch].lerp(_cel_k.v[ch], w)
+			if s == 0:
+				misc.y = lerpf(misc.y, km.y, w)
+				toes.x = lerpf(toes.x, kt.x, w)
+			else:
+				misc.z = lerpf(misc.z, km.z, w)
+				toes.y = lerpf(toes.y, kt.y, w)
+		p.v[FighterPose.MISC] = misc
+		p.v[FighterPose.TOES] = toes
+
+	# Arms (shoulder-relative): the V, or the variant's target.
+	for s in 2:
+		var sg := 1.0 if s == 0 else -1.0
+		var sh := rig.fk_shoulder(p, s)
+		var v_up := Vector3(0.26 * sg, 0.56, 0.02 + 0.04 * dip)
+		var hand: Vector3 = (aim[s] as Vector3).lerp(v_up, up[s])
+		var pole: Vector3 = (aim_pole[s] as Vector3).lerp(Vector3(sg, 0.0, -0.3), up[s])
+		var ch := FighterPose.HAND_L + s
+		p.v[ch] = p.v[ch].lerp(sh + hand, c)
+		p.v[FighterPose.ELBOW_L + s] = (p.v[FighterPose.ELBOW_L + s] as Vector3).lerp(pole.normalized(), c)
+		p.v[FighterPose.WRIST_L + s] = (p.v[FighterPose.WRIST_L + s] as Vector3).lerp(Vector3(-sg, 0.0, 0.0) * up[s], c)
 
 
 # Minimum height above the mat (model units) of each tracked joint: body-part radius.
@@ -1422,3 +1561,108 @@ func _keep_in_cage(anim: CombatAnimState) -> void:
 		return
 	# World offset -> model space (inverse yaw, height scale).
 	root_xf.origin += Vector3(shift.x * c - shift.y * s, 0.0, shift.x * s + shift.y * c) / h
+
+
+## Grapple bottom while hurt (CombatAnimState.ground_hurt: rocked or the referee's count of
+## unanswered ground strikes, 1 once stopped): the forearms come over the face
+## (DownPoses.cover; works for any body orientation, also the turtle / on the knees bottom of
+## back control). The amount follows its target with a critically damped spring and moves at
+## most COVER_SPEED per second: the cover is steep around amount 0.6..0.75 (the gloves travel
+## ~0.3 m there), a faster change pops the elbows.
+const COVER_RATE := 9.0
+const COVER_SPEED := 1.2
+var _cover_s := Vector2.ZERO
+var _cover_a := 0.0
+
+
+func _cover(dt: float, p: FighterPose, a: CombatAnimState) -> void:
+	var want := 0.0
+	if a.grapple_role == &"bottom" and GrappleData.is_ground_state(a.grapple):
+		# (read by name: the field is new in CombatAnimState)
+		var gh: Variant = a.get(&"ground_hurt")
+		want = clampf(float(gh), 0.0, 1.0) if gh != null else 0.0
+		# A ground strike that just landed: the hands come up for a moment as well.
+		if a.hit_zone != &"" and a.hit_age >= 0.0 and a.hit_age < 0.8:
+			want = maxf(want, 0.6 * (1.0 - _smooth(a.hit_age / 0.8)))
+	_cover_s = HitReactions._follow(_cover_s, want, dt, COVER_RATE)
+	var to := clampf(_cover_s.x, 0.0, 1.0)
+	_cover_a += clampf(to - _cover_a, -COVER_SPEED * dt, COVER_SPEED * dt)
+	if _cover_a > 0.002:
+		downs.cover(p, _cover_a)
+
+
+## out = a -> out by w, arms in an arc about the shoulders and elbow poles by slerp (a plain
+## lerp swings the hands through the body when the arms change a lot, e.g. framing hands up
+## -> KO arms flung overhead, and an opposite pole passes through zero).
+func _blend_from(a: FighterPose, out: FighterPose, w: float) -> void:
+	var sh: Array[Vector3] = [rig.fk_shoulder(a, 0), rig.fk_shoulder(a, 1)]
+	var hb: Array[Vector3] = [out.v[FighterPose.HAND_L] - rig.fk_shoulder(out, 0),
+			out.v[FighterPose.HAND_R] - rig.fk_shoulder(out, 1)]
+	var ha: Array[Vector3] = [a.v[FighterPose.HAND_L] - sh[0], a.v[FighterPose.HAND_R] - sh[1]]
+	var pb: Array[Vector3] = [out.v[FighterPose.ELBOW_L], out.v[FighterPose.ELBOW_R]]
+	for i in FighterPose.COUNT:
+		out.v[i] = a.v[i].lerp(out.v[i], w)
+	for s in 2:
+		var la := ha[s].length()
+		var lb := hb[s].length()
+		if la > 1e-3 and lb > 1e-3:
+			out.v[FighterPose.HAND_L + s] = rig.fk_shoulder(out, s) \
+					+ (ha[s] / la).slerp(hb[s] / lb, w) * lerpf(la, lb, w)
+		var pa: Vector3 = a.v[FighterPose.ELBOW_L + s]
+		if pa.length() > 1e-3 and pb[s].length() > 1e-3:
+			out.v[FighterPose.ELBOW_L + s] = pa.normalized().slerp(pb[s].normalized(), w)
+
+
+## Loser after the fight (CombatAnimState.lost, render only), hand-authored:
+##   standing: hands on the hips, head down, shoulders slumped, a slow weight shuffle from
+##     foot to foot and a shake of the head at first (disbelief);
+##   sitting in the grapple after a tap (the frozen bottom of the stand-up): one hand to the
+##     throat, the other resting on the thigh, head bowed, slow heavy breathing.
+## Starts LOST_DELAY s after the end, over LOST_RAMP s.
+func _lost(dt: float, p: FighterPose, a: CombatAnimState, grappled: bool) -> void:
+	var lv: Variant = a.get(&"lost")
+	if lv == null or float(lv) <= 0.0:
+		_lost_t = 0.0
+		return
+	_lost_t += dt
+	var t := _lost_t - LOST_DELAY
+	if t <= 0.0:
+		return
+	var w := _smooth(t / LOST_RAMP)
+	var breath := sin(_time * 2.2) * 0.5 + 0.5
+	if grappled:
+		if a.grapple_role != &"bottom":
+			return
+		p.v[FighterPose.NECK_ROT] += Vector3(0.42 + 0.04 * breath, 0.0, 0.0) * w
+		p.v[FighterPose.SPINE_ROT] += Vector3(0.12 + 0.03 * breath, 0.0, 0.0) * w
+		# Left hand onto the left thigh (between the thigh root and the foot goal).
+		var hip := rig.fk_hip(p, 0)
+		var thigh := hip.lerp(p.v[FighterPose.FOOT_L] as Vector3, 0.45) + Vector3(0.03, 0.09, 0.0)
+		p.v[FighterPose.HAND_L] = (p.v[FighterPose.HAND_L] as Vector3).lerp(thigh, w)
+		p.v[FighterPose.ELBOW_L] = (p.v[FighterPose.ELBOW_L] as Vector3).lerp(Vector3(0.8, 0.0, -0.6).normalized(), w)
+		p.v[FighterPose.WRIST_L] = (p.v[FighterPose.WRIST_L] as Vector3).lerp(Vector3(0.4, 0.0, 0.0), w)
+		# Right hand rubs the throat (below the chin, in front of the neck).
+		var sh := rig.fk_shoulder(p, 1)
+		var throat := sh + Vector3(0.12 + 0.015 * sin(_time * 3.1), 0.14, 0.14)
+		p.v[FighterPose.HAND_R] = (p.v[FighterPose.HAND_R] as Vector3).lerp(throat, w)
+		p.v[FighterPose.ELBOW_R] = (p.v[FighterPose.ELBOW_R] as Vector3).lerp(Vector3(-0.7, -0.7, 0.1).normalized(), w)
+		return
+	# Standing.
+	var shake := sin(t * 5.0) * 0.22 * (1.0 - _smooth((t - 0.6) / 1.2)) * _smooth(t / 0.3)
+	var shuffle := sin(t * TAU / 3.6)
+	p.v[FighterPose.NECK_ROT] += Vector3(0.62, shake, 0.0) * w
+	p.v[FighterPose.SPINE_ROT] += Vector3(0.14 + 0.03 * breath, 0.0, 0.0) * w
+	p.v[FighterPose.CLAV_L] += Vector3(0.0, -0.05, 0.03) * w
+	p.v[FighterPose.CLAV_R] += Vector3(0.0, -0.05, 0.03) * w
+	p.v[FighterPose.ADD_HIP_POS] += Vector3(0.03 * shuffle, 0.035 - 0.01 * absf(shuffle), 0.0) * w
+	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, 0.0, -0.04 * shuffle) * w
+	for s in 2:
+		var sg := 1.0 if s == 0 else -1.0
+		# Unloaded foot comes onto its toes.
+		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(0.12 * maxf(-shuffle * sg, 0.0), 0.0, 0.0) * w
+		# Hands on the hips (thumbs back, fingers forward), elbows out and back.
+		var on_hip := rig.fk_hip(p, s) + Vector3(0.11 * sg, 0.11, -0.01)
+		var ch := FighterPose.HAND_L + s
+		p.v[ch] = (p.v[ch] as Vector3).lerp(on_hip, w)
+		p.v[FighterPose.ELBOW_L + s] = (p.v[FighterPose.ELBOW_L + s] as Vector3).lerp(Vector3(sg, 0.0, -0.45).normalized(), w)
+		p.v[FighterPose.WRIST_L + s] = (p.v[FighterPose.WRIST_L + s] as Vector3).lerp(Vector3(-0.5 * sg, 0.0, 0.0), w)

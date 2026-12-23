@@ -13,6 +13,7 @@ const CASES := [
 	["body", &"front", false, &"body", 0.0, &"body"],
 	["leg", &"front", false, &"legs", 1.0, &"leg"],
 	["face_ko", &"front", true, &"body", 0.0, &"face_ko"],
+	["flash", &"front", false, &"head", 0.0, &"flash"],
 ]
 
 
@@ -121,7 +122,8 @@ func test_falls_and_getups() -> void:
 				assert_lt(r.up_j, 0.05, "%s: smooth get-up (velocity jump %.4f)" % [name, r.up_j])
 				assert_gt(r.low, -0.02, "%s: above the mat (%.3f)" % [name, r.low])
 				assert_lt(r.float, 0.012, "%s: lying on the mat, not floating (%.3f)" % [name, r.float])
-				if c[0] != "leg":
+				# (Not for the kneeling variants: leg knockdown, front flash knockdown.)
+				if c[0] != "leg" and c[0] != "flash":
 					# The trunk rests on the mat (not propped up by an elbow or a knee).
 					assert_lt(r.torso, 0.035, "%s: trunk on the mat (%.3f m above)" % [name, r.torso])
 				assert_lt(r.slide, 0.01, "%s: planted feet do not slide (%.4f)" % [name, r.slide])
@@ -426,3 +428,188 @@ func test_ko_secondary_motion() -> void:
 		assert_lt(rest, 0.01, "%s: at rest after the settle (%.4f)" % [c[0], rest])
 		assert_lt(diff[1], diff[0] + 0.002, "%s: frame-rate independent (%.4f vs %.4f)" % [c[0], diff[1], diff[0]])
 	print("\n".join(lines))
+
+
+## After the fight: a KO'd fighter (back / face down) comes round and ends sitting (on the
+## seat / back on the heels); a ground stoppage starts covering and ends sitting. Smooth,
+## above the mat, deterministic (two runs identical).
+func test_after_the_fight() -> void:
+	var lines := PackedStringArray()
+	var cases := [["back_ko", CASES[1], false], ["face_ko", CASES[4], false], ["ground_tko", CASES[1], true]]
+	for cs: Array in cases:
+		var runs: Array = []
+		var res := {}
+		for run in 2:
+			var v := _make(&"striker")
+			var a := CombatAnimState.new()
+			for k in 10:
+				v.update_visual(DT, 0.0, 0.0, a)
+			_setup_fall(a, cs[1], 0.3)
+			var grounded: bool = cs[2]
+			if grounded:
+				a.grapple_prev = &"mount"
+			var prev := TC.joints(v)
+			var vel := PackedVector3Array()
+			vel.resize(prev.size())
+			var step := 0.0
+			var jerk := 0.0
+			var low := INF
+			var seq: Array = []
+			var t := 0.0
+			var n := 0
+			var hand_head := INF
+			var heads := PackedFloat32Array()
+			while t < 14.0:
+				if grounded:
+					a.down_state = &"down"
+					a.down_time = t
+				else:
+					a.down_state = &"falling" if t < DamageSystem.FALL_TIME else &"down"
+					a.down_time = t if t < DamageSystem.FALL_TIME else t - DamageSystem.FALL_TIME
+				v.update_visual(DT, 0.0, 0.0, a)
+				var j := TC.joints(v)
+				for i in j.size():
+					var d := j[i] - prev[i]
+					if n > 0:
+						step = maxf(step, d.length())
+						if n > 1:
+							jerk = maxf(jerk, (d - vel[i]).length())
+						vel[i] = d
+					low = minf(low, j[i].y)
+				if grounded and t < 0.05:
+					hand_head = minf(j[2].distance_to(j[1]), j[3].distance_to(j[1]))
+				heads.append(j[1].y)
+				if n % 30 == 0:
+					seq.append(j)
+				prev = j
+				t += DT
+				n += 1
+			var e := TC.joints(v)
+			# Sit-up timing (back variants): the head's rise speed over the sit-up window.
+			var d: DownPoses = v.animator.downs
+			var prof := {}
+			if d._su_on:
+				var off := 0.0 if grounded else d.fall_length()
+				prof = _situp_profile(heads, d._su_t1 + off, DownPoses.SU_KT[DownPoses.SU_KT.size() - 1])
+			res = {"step": step, "jerk": jerk, "low": low, "pelvis": e[0].y, "head": e[1].y,
+					"hand_head": hand_head, "prof": prof}
+			runs.append(seq)
+			v.free()
+		var same := 0.0
+		for k in mini(runs[0].size(), runs[1].size()):
+			same = maxf(same, TC.max_dist(runs[0][k], runs[1][k]))
+		var name: String = cs[0]
+		lines.append("  %s: max step %.4f m/frame, velocity jump %.4f, lowest bone %.3f m, end pelvis %.3f m head %.3f m, run-to-run %.6f m%s" % [
+				name, res.step, res.jerk, res.low, res.pelvis, res.head, same,
+				", fists to head at the start %.3f m" % res.hand_head if cs[2] else ""])
+		if not res.prof.is_empty():
+			var pf: Dictionary = res.prof
+			lines.append("    sit-up: head rise speed peak %.3f m/s at %.0f%% of the sit-up, first quarter %.0f%% of the peak, last sixth %.0f%%" % [
+					pf.peak, pf.at * 100.0, pf.early * 100.0, pf.late * 100.0])
+			assert_lt(pf.early, 0.35, "%s: the sit-up hangs at first (%.2f)" % [name, pf.early])
+			assert_lt(pf.late, 0.35, "%s: brakes into the sit (%.2f)" % [name, pf.late])
+			assert_true(pf.at > 0.3 and pf.at < 0.8, "%s: fastest in the middle (%.2f)" % [name, pf.at])
+		assert_lt(res.step, 0.12, "%s: no pop (%.4f)" % [name, res.step])
+		assert_lt(res.jerk, 0.06, "%s: smooth (%.4f)" % [name, res.jerk])
+		assert_gt(res.low, -0.02, "%s: above the mat (%.3f)" % [name, res.low])
+		assert_lt(same, 1e-4, "%s: deterministic (%.6f)" % [name, same])
+		assert_gt(res.head, 0.55, "%s: ends sitting up (head %.3f)" % [name, res.head])
+		assert_lt(res.pelvis, 0.2, "%s: ends sitting on the mat (pelvis %.3f)" % [name, res.pelvis])
+		if cs[2]:
+			assert_lt(res.hand_head, 0.3, "%s: starts covering (fists %.3f from the head)" % [name, res.hand_head])
+	print("\n".join(lines))
+
+
+## Ground and pound protection poses: the cover overlay puts both fists by the face, the
+## turtle kneels with the knees on the mat and nothing below it.
+func test_cover_and_turtle() -> void:
+	var v := _make(&"striker")
+	v.update_visual(DT, 0.0, 0.0, CombatAnimState.new())
+	var dp := v.animator.downs
+	var p := FighterPose.new()
+	p.assign(dp.lie_back)
+	dp.cover(p, 1.0)
+	var hd := v.rig.fk_head(p)
+	var dmax := 0.0
+	for s in 2:
+		dmax = maxf(dmax, (p.v[FighterPose.HAND_L + s] as Vector3).distance_to(hd))
+	v.rig.apply(dp.turtle)
+	var j := TC.joints(v)
+	var low := INF
+	for q in j:
+		low = minf(low, q.y)
+	var knee := minf(j[6].y, j[7].y)
+	print("  cover: fists %.3f m from the head; turtle: lowest bone %.3f m, knees %.3f m" % [dmax, low, knee])
+	assert_lt(dmax, 0.25, "cover: fists by the face")
+	assert_gt(low, -0.02, "turtle above the mat")
+	assert_true(not dp.contact_errors.has("turtle knee 0") and not dp.contact_errors.has("turtle knee 1"), "turtle knees reach the mat")
+	v.free()
+
+
+## Head rise speed over the sit-up window [t0, t0 + len] (`heads` = head height per frame from
+## t = 0): the peak speed, where it falls (0..1 of the window), and the mean speed over the
+## first quarter and the last sixth relative to the peak.
+static func _situp_profile(heads: PackedFloat32Array, t0: float, len: float) -> Dictionary:
+	var i0 := int(round(t0 / DT))
+	var i1 := mini(int(round((t0 + len) / DT)), heads.size() - 1)
+	var sp := PackedFloat32Array()
+	for i in range(i0 + 1, i1 + 1):
+		sp.append((heads[i] - heads[i - 1]) / DT)
+	var peak := 0.0
+	var at := 0
+	for i in sp.size():
+		if sp[i] > peak:
+			peak = sp[i]
+			at = i
+	var n := sp.size()
+	var early := 0.0
+	for i in n / 4:
+		early += maxf(sp[i], 0.0)
+	early /= maxf(1.0, float(n / 4))
+	var late := 0.0
+	for i in range(n - n / 6, n):
+		late += absf(sp[i])
+	late /= maxf(1.0, float(n / 6))
+	return {"peak": peak, "at": float(at) / maxf(1.0, float(n)), "early": early / maxf(peak, 1e-6),
+			"late": late / maxf(peak, 1e-6)}
+
+
+## Front flash knockdown: the rear knee lands before the lead glove goes down, the trunk folds
+## moderately over the front knee (no dive), and the glove goes only as low as the kneeling
+## shoulder reaches (on the mat or short of it, never through it).
+func test_flash_knee_first_and_moderate_fold() -> void:
+	var v := _make(&"striker")
+	var a := CombatAnimState.new()
+	for k in 10:
+		v.update_visual(DT, 0.0, 0.0, a)
+	_setup_fall(a, CASES[5], 0.3)
+	var t := 0.0
+	var knee_t := -1.0
+	var glove_t := 0.0
+	var glove_low := INF
+	var fold := 0.0
+	var low := INF
+	while t < 1.5:
+		a.down_state = &"falling" if t < DamageSystem.FALL_TIME else &"down"
+		a.down_time = t if t < DamageSystem.FALL_TIME else t - DamageSystem.FALL_TIME
+		v.update_visual(DT, 0.0, 0.0, a)
+		var j := TC.joints(v)
+		if knee_t < 0.0 and j[7].y < DownPoses.R_KNEE + 0.02:
+			knee_t = t
+		if j[2].y < glove_low - 1e-4:
+			glove_low = j[2].y
+			glove_t = t
+		var tr := j[1] - j[0]
+		fold = maxf(fold, rad_to_deg(tr.angle_to(Vector3.UP)))
+		for p in j:
+			low = minf(low, p.y)
+		t += DT
+	var gap: float = v.animator.downs.flash_glove_gap
+	print("  flash: rear knee down at %.2f s, lead glove lowest at %.2f s (%.3f m, pose gap %.3f m), trunk fold up to %.0f deg, lowest joint %.3f m" % [
+			knee_t, glove_t, glove_low, gap, fold, low])
+	assert_gt(knee_t, 0.0, "the rear knee reaches the mat")
+	assert_lt(knee_t, glove_t - 0.08, "knee first, then the glove")
+	assert_lt(fold, 55.0, "a moderate fold, not a dive (%.0f deg)" % fold)
+	assert_gt(low, -0.02, "nothing through the mat")
+	assert_gt(gap, -1e-4, "the glove does not go below the mat")
+	v.free()

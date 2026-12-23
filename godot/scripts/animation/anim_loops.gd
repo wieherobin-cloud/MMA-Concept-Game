@@ -11,7 +11,10 @@ extends Node3D
 ## Sequences (SEQS): footwork, combo, kicks, hits, knockdown, ko (ends in a KO), grapple, legs (leg
 ## kicks fresh, hurt and with dead legs ending in a leg knockdown), bodydown (body knockdown with
 ## get-up, then a body-shot TKO falling forward), facedown (body-shot TKO: forward KO face down),
-## sidecurl (body knockdown, curled on the side, get-up). `-- --cam=side`: low camera from the
+## sidecurl (body knockdown, curled on the side, get-up), comeround (KO, comes round, sits up;
+## --noclips), flashfront (forward flash knockdown, preset), groundtko (ground stoppage, preset),
+## comeface (face-down KO, comes round, onto the seat; --noclips).
+## `-- --cam=side`: low camera from the
 ## other side (fall reviews). Each writes
 ## build/loops/<tag>_<seq>_fNN.png (up to FRAMES key frames: strike contacts, hits, grapple
 ## changes and a regular interval; the same moments before and after) and a contact sheet
@@ -28,13 +31,13 @@ extends Node3D
 
 const SEQS: Array[StringName] = [&"footwork", &"combo", &"kicks", &"hits", &"knockdown", &"ko", &"grapple",
 		&"legs", &"bodydown", &"react_head", &"react_body", &"react_misc",
-		&"facedown", &"sidecurl"]
+		&"facedown", &"sidecurl", &"comeround", &"flashfront", &"groundtko", &"comeface"]
 const LENGTH := { &"footwork": 9.0, &"combo": 8.0, &"kicks": 8.0, &"hits": 9.0, &"knockdown": 9.0, &"ko": 6.5,
 		&"grapple": 26.0, &"legs": 10.8, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6,
-		&"facedown": 5.5, &"sidecurl": 7.5 }
+		&"facedown": 5.5, &"sidecurl": 7.5, &"comeround": 16.0, &"flashfront": 7.0, &"groundtko": 8.0, &"comeface": 16.0 }
 const FRAMES := 24
 ## Sequences that need more key frames than FRAMES (legs: kicks, fall, lying and get-up).
-const FRAMES_SEQ := { &"legs": 36 }
+const FRAMES_SEQ := { &"legs": 36, &"comeround": 32, &"comeface": 32 }
 const OUT_DIR := "res://build/loops"
 
 var seq: StringName = &"combo"
@@ -153,9 +156,9 @@ func _start_dist() -> float:
 			return 1.15
 		&"hits":
 			return 1.05
-		&"knockdown", &"ko":
+		&"knockdown", &"ko", &"comeround", &"flashfront":
 			return 1.05
-		&"legs", &"bodydown", &"facedown", &"sidecurl":
+		&"legs", &"bodydown", &"facedown", &"sidecurl", &"groundtko", &"comeface":
 			return 1.15
 		&"react_head", &"react_body", &"react_misc":
 			return 1.05
@@ -213,8 +216,11 @@ func _schedule_shots() -> void:
 			tick = 0.12  # falls and get-ups: dense frames
 			_next_tick = minf(_next_tick, t + tick)
 	if (seq == &"legs" and t > 4.4) or (seq == &"bodydown" and t > 0.8) \
-			or ((seq == &"facedown" or seq == &"sidecurl") and t > 0.8 and tick > 0.2):
+			or ((seq == &"facedown" or seq == &"sidecurl") and t > 0.8 and tick > 0.2) \
+			or (seq == &"groundtko" and t > 0.5):
 		tick = 0.3  # falls and get-ups
+	if (seq == &"comeround" or seq == &"comeface") and t > 3.4:
+		tick = 0.5  # lying, coming round, sitting up
 	if t >= _next_tick:
 		_next_tick += tick
 		_add_shot(t)
@@ -436,7 +442,7 @@ func _script(r: Fighter, b: Fighter) -> void:
 				b.combat.knockdowns = 2
 				b.health.body = 0.0
 			if _at(5.3): _strike(r, &"body_kick")
-		&"facedown":
+		&"facedown", &"comeface":
 			# Body-shot TKO on the third knockdown: the forward KO, face down, no arm bracing.
 			if _at(0.4):
 				b.combat.knockdowns = 2
@@ -447,6 +453,48 @@ func _script(r: Fighter, b: Fighter) -> void:
 			if _at(0.5):
 				b.health.body = 2.0
 			if _at(0.7): _strike(r, &"body_kick")
+		&"comeround":
+			# KO (as &"ko"), then the after-the-fight sequence: lying, comes round, sits up and
+			# stays sitting. Run with --noclips (the Death01 clip path has no come-round yet).
+			var s := b.combat
+			var chin := DamageSystem.chin(s, b.health.head)
+			if _at(0.4):
+				s.daze = DamageSystem.ROCKED * chin * 1.25
+				s.daze_delay = 30.0
+			if _at(1.6): _strike(r, &"jab")
+			if _at(2.2):
+				s.daze = DamageSystem.KO * chin - 2.0
+			if _at(2.3): _strike(r, &"rear_hook")
+		&"flashfront":
+			# Head knockdown forced to fall forward (preview preset: the sim only drops head
+			# knockdowns backwards): knee and glove touch, quick get-up.
+			var s := b.combat
+			var chin := DamageSystem.chin(s, b.health.head)
+			if _at(0.4):
+				s.daze = DamageSystem.ROCKED * chin * 1.25
+				s.daze_delay = 30.0
+			if _at(1.0):
+				s.daze = DamageSystem.KNOCKDOWN * chin - 4.0
+			if _at(1.1): _strike(r, &"rear_hook")
+			if s.down_state == &"falling":
+				s.fall_kind = &"front"
+		&"groundtko":
+			# Referee stoppage under ground and pound (preview preset: the sim stops it in a
+			# grapple position): straight into &"down", covering, then sits up.
+			if _at(0.5):
+				var s := b.combat
+				s.ko = true
+				s.fall_kind = &"back"
+				s.fall_side = 0.3
+				s.g_prev_state = &"mount"
+				combat.grapple.prev_state = &"mount"
+				s.down_state = &"down"
+				s.down_timer = 0.0
+				s.prev_down_timer = 0.0
+				s.down_duration = INF
+			if _t > 0.5:
+				# (The grapple system rewrites the previous state every step.)
+				combat.grapple.prev_state = &"mount"
 		&"react_head", &"react_body", &"react_misc":
 			_react_script(r, b)
 

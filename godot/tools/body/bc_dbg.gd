@@ -65,7 +65,28 @@ func _run() -> void:
 			strike = StringName(a2.substr(9))
 		if a2.begins_with("--frac="):
 			frac = float(a2.substr(7))
-	if strike != &"":
+	var shoot_u := -1.0
+	for a3 in OS.get_cmdline_user_args():
+		if a3.begins_with("--shoot="):
+			shoot_u = float(a3.substr(8))
+	if shoot_u >= 0.0:
+		# Double leg from free stance at the shot distance (A shoots), held until shoot_u.
+		va.position = Vector3(0, 0, 0.75)
+		va.rotation = Vector3(0, PI, 0)
+		var dt := 1.0 / 60.0
+		var t := 0.0
+		while t < 0.5 + shoot_u * 0.4 - 1e-6:
+			t += dt
+			if t >= 0.5:
+				aa.grapple_action = &"shoot"
+				aa.grapple_action_time = t - 0.5
+				aa.grapple_action_len = 0.4
+			_fill_opp(va, vb, aa, ab)
+			va.update_visual(dt, 0.0, 0.0, aa)
+			vb.update_visual(dt, 0.0, 0.0, ab)
+		strike = &""
+		layout = ""
+	elif strike != &"":
 		layout = ""
 		va.position = Vector3(0, 0, 1.05)
 		va.rotation = Vector3(0, PI, 0)
@@ -75,9 +96,11 @@ func _run() -> void:
 			an.set(&"opp_yaw", PI)
 			an.set(&"opp_height", 1.0)
 		ab.block = 1.0
-	else:
+	elif shoot_u < 0.0:
 		_layout(va, aa, ab, layout)
-	if strike != &"":
+	if shoot_u >= 0.0:
+		pass
+	elif strike != &"":
 		for k in 60:
 			va.update_visual(1.0 / 60.0, 0.0, 0.0, aa)
 			vb.update_visual(1.0 / 60.0, 0.0, 0.0, ab)

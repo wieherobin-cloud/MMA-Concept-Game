@@ -139,6 +139,30 @@ func test_third_knockdown_is_tko() -> void:
 	assert_true(s.ko)
 
 
+func test_flash_knockdown_falls_forward_with_the_same_times() -> void:
+	var s := _state()
+	var h := HealthZones.new()
+	s.daze = 39.0
+	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 12.0, false, 100.0, false, &"uppercut"), &"knockdown")
+	assert_eq(s.fall_kind, &"front", "an uppercut drops him forward")
+	var s2 := _state()
+	s2.daze = 39.0
+	assert_eq(DamageSystem.on_clean_hit(s2, h, &"head", -1, 12.0, false, 100.0, false, &"lead_hook"), &"knockdown")
+	assert_eq(s2.fall_kind, &"back")
+	assert_eq(s.down_duration, s2.down_duration, "same down time")
+	assert_eq(s.daze, s2.daze, "gets up just as hurt")
+	var s3 := _state()
+	s3.daze = 37.0
+	assert_eq(DamageSystem.flash_kind(&"cross", true), &"front", "a counter too")
+	assert_eq(DamageSystem.flash_kind(&"", true), &"back", "no grapple strikes")
+	assert_eq(DamageSystem.flash_kind(&"lead_hook", true), &"back", "a counter hook falls back")
+	s3.knockdowns = 2
+	assert_eq(DamageSystem.on_clean_hit(s3, h, &"head", -1, 12.0, false, 100.0, false, &"uppercut"), &"tko")
+	assert_eq(s3.fall_kind, &"back", "the stoppage falls backwards")
+	_step_for(s, h, DamageSystem.FALL_TIME + s.down_duration + DamageSystem.GETUP_TIME + 2.0 * DT)
+	assert_eq(s.down_state, &"", "back up after the same time")
+
+
 func test_body_hurt_and_body_knockdown() -> void:
 	var s := _state()
 	var h := HealthZones.new()

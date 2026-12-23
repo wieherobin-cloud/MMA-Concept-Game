@@ -408,6 +408,23 @@ func test_knockdown_on_the_ground_is_rocked_and_ground_and_pound_tko() -> void:
 	assert_true(t.b.combat.ko)
 	assert_eq(t.b.combat.down_state, &"")
 	assert_eq(t.g.state, &"mount", "the grapple state stays")
+	# The winner gets up; the stopped bottom fighter leaves the grapple and lies down for good,
+	# keeping the position he was finished in (render: covering, then coming round).
+	_run(t, GrappleData.POST_FIGHT_STANDUP_DELAY + 0.1)
+	assert_eq(t.b.combat.down_state, &"down")
+	assert_eq(t.b.combat.down_duration, INF)
+	assert_eq(t.b.combat.g_state, &"")
+	assert_eq(t.b.combat.g_prev_state, &"mount")
+	assert_eq(t.b.combat.g_prev_role, &"bottom")
+	assert_eq(t.sys.method, &"tko", "the result does not change")
+	_run(t, 5.0)
+	assert_eq(t.b.combat.down_state, &"down", "stays down")
+	assert_eq(t.b.combat.g_prev_state, &"mount")
+	var an := CombatAnimState.new()
+	t.b.combat.get_anim_state(an, 1.0)
+	assert_eq(an.grapple, &"")
+	assert_eq(an.grapple_prev, &"mount")
+	assert_true(an.ko and an.down_state == &"down")
 
 
 func test_rnc_finishes_the_fight() -> void:
