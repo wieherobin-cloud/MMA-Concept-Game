@@ -34,7 +34,7 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - ground_floor: stamina it never spends on ground actions, whatever the style (Hard keeps
 ##   enough to fight the hands of a choke)
 const LEVELS: Array[Dictionary] = [
-	{ reaction = 0.36, think = 0.45, block = 0.18, evade = 0.1, counter = 0.0, range_error = 0.22,
+	{ reaction = 0.45, think = 0.45, block = 0.18, evade = 0.1, counter = 0.0, range_error = 0.22,
 		aggression = 0.55, max_combo = 2, guard_up = 0.2, finish = 0.35, retreat_hurt = 0.3,
 		sprawl = 0.3, choke_presses = 3.0, ground_think = 0.8, grapple = 1.1, cover_hurt = 0.35,
 		ground_block = 0.15, back_guard = 0.2, ground_iq = 0.0, ground_reserve = 1.8,
