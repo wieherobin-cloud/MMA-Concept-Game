@@ -250,6 +250,13 @@ func test_leg_test_picks_closer_leg() -> void:
 
 func test_jab_hits_head_at_close_range_with_event() -> void:
 	var f := _setup(1.0)
+	# b's body-shaped head volume in its stance (HurtProxy; it stays in the stance until hit).
+	var vol := HurtVolumes.new()
+	vol.update_combatant(f.b, f.a)
+	var head_a := vol.p[HurtProxy.P_HEAD_A]
+	var head_b := vol.p[HurtProxy.P_HEAD_B]
+	var neck_a := vol.p[HurtProxy.P_NECK_A]
+	var neck_b := vol.p[HurtProxy.P_NECK_B]
 	f.a.commands.strike = &"jab"
 	var ev := _run(f, 30)
 	if not assert_eq(ev.size(), 1):
@@ -262,10 +269,14 @@ func test_jab_hits_head_at_close_range_with_event() -> void:
 	var expected := 4.0 * FighterAttributes.attribute_modifier(88) * _striker_def(&"head")
 	assert_close(e.damage, expected, 6)
 	assert_close(f.b.health.head, 100.0 - expected, 6)
-	# Impact on b's head sphere (centre (0, 1.68, 0.98), r 0.12).
-	var dist := sqrt(e.position.x ** 2 + (e.position.y - 1.68) ** 2 + (e.position.z - 0.98) ** 2)
-	assert_close(dist, 0.12, 3)
-	assert_lt(e.position.z, 0.98, "on the side facing the attacker")
+	# Impact on b's head zone (head capsule HEAD_R or neck capsule NECK_R): on its surface, or
+	# at the glove centre line where that passes inside the volume (HitDetection._write_impact),
+	# on the attacker's side.
+	var surf := minf(_seg_dist(e.position, head_a, head_b) - HitDetection.HEAD_R * vol.scale,
+			_seg_dist(e.position, neck_a, neck_b) - HitDetection.NECK_R * vol.scale)
+	assert_lt(surf, 0.002, "impact %s inside / on the head zone" % e.position)
+	assert_gt(surf, -HitDetection.HEAD_R * vol.scale)
+	assert_lt(e.position.z, head_a.z, "on the side facing the attacker")
 	assert_eq(f.b.combat.last_hit_zone, &"head")
 	assert_eq(f.b.combat.last_hit_blocked, false)
 
@@ -343,7 +354,8 @@ func test_block_reduces_to_chip_and_drains_stamina() -> void:
 
 func test_defender_facing_away_cannot_block() -> void:
 	assert_eq(DefenseSystem.is_in_front(0, 1, 0, 0, 0), false)
-	var f := _setup(1.0, 0)  # b faces away (+Z)
+	# b faces away (+Z); 0.9 m: turned away, its guarded head is ~0.2 m further than facing.
+	var f := _setup(0.9, 0)
 	f.b.commands.block = true
 	for i in 10:
 		_step(f)
@@ -537,3 +549,9 @@ func test_is_deterministic() -> void:
 	for v in r1:
 		total += v
 	assert_lt(total, 1000.0)
+
+
+static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
+	return p.distance_to(a + ab * t)

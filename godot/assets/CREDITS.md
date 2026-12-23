@@ -28,3 +28,7 @@ strikes, block, hit reactions) are generated procedurally in code. The Universal
 Library packs (https://quaternius.com/packs/universalanimationlibrary.html,
 https://quaternius.com/packs/universalanimationlibrary2.html, CC0 1.0) were evaluated. UAL1 Standard (assets/animations/ual1/, by Quaternius, CC0 1.0,
 License.txt alongside) is included for the clip viewer and the hybrid clip layer prototype.
+UAL2 Standard (assets/animations/ual2/UAL2_Standard.glb, UAL2_Standard_RM.glb, by Quaternius,
+"Universal Animation Library 2" - https://quaternius.com/packs/universalanimationlibrary2.html,
+CC0 1.0, License.txt alongside) is included for the clip viewer and the clip layer evaluation
+(docs/ual2_clips.md).

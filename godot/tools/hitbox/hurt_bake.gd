@@ -1,0 +1,523 @@
+extends SceneTree
+## Bakes the HurtPoseBank (scripts/combat/data/hurt_poses.res) from the RENDERED skeleton:
+##   Godot_v4.8-stable_win64_console.exe --headless --path . --script res://tools/hitbox/hurt_bake.gd
+## Re-run after animation changes (tests/test_hurt_volumes.gd fails when the bank is stale).
+##
+## Every key pose is measured with HurtBodyRef (bone-attached points HurtProxy.REST_POINTS)
+## in the body frame (Fighter node frame / height scale), idle motion off.
+## - Standing tracks are driven directly through FighterVisual.update_visual with a
+##   CombatAnimState: stance, guard, every strike at both levels (25 samples over the three
+##   phases), the body hurt (time since onset, the same anim values the simulation produces),
+##   the rocked mean pose, hit reaction deltas (zone x side, mean of the three reaction
+##   variants, at strength 0.5 and normalised to strength 1) and the blocked reaction.
+## - Down, grapple and standing-grapple tracks are recorded from the real simulation
+##   (HurtScenarios fighters, presets / debug_enter / commands), binned with the SAME key the
+##   proxy uses at run time (HurtProxy.select_track) at 30 samples per second.
+
+const OUT := "res://scripts/combat/data/hurt_poses.res"
+const DT := 1.0 / 60.0
+const SUB := 1.0 / 240.0
+const STRIKE_SAMPLES := 8  # per phase
+const HIT_RATE := 40.0
+const HIT_STRENGTH := 0.5
+const REC_RATE := 30.0
+const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
+
+var ref := HurtBodyRef.new()
+var _pts := PackedVector3Array()
+## Per global track: Array of PackedVector3Array poses (direct) ...
+var _direct := {}
+## ... or recorded sums: track -> { idx -> [sum PackedVector3Array, n] }.
+var _rec := {}
+
+
+func _init() -> void:
+	var t0 := Time.get_ticks_msec()
+	for ai in HurtProxy.ARCH_IDS.size():
+		_bake_direct(ai)
+	for pair: Array in PAIRS:
+		_bake_recorded(pair[0], pair[1])
+	var bank := _assemble()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://scripts/combat/data"))
+	bank.info = "baked %s from the rendered skeleton (tools/hitbox/hurt_bake.gd)" % Time.get_datetime_string_from_system()
+	var err := ResourceSaver.save(bank, OUT, ResourceSaver.FLAG_COMPRESS)
+	var missing := PackedStringArray()
+	for t in bank.count.size():
+		if bank.count[t] == 0:
+			missing.append("%s:%d" % [HurtProxy.ARCH_IDS[t / HurtProxy.TRACKS], t % HurtProxy.TRACKS])
+	print("hurt_bake: %d poses, %d tracks, saved %s (err %d) in %.1f s" % [bank.pts.size() / (HurtProxy.COUNT * 3),
+		bank.count.size(), OUT, err, (Time.get_ticks_msec() - t0) / 1000.0])
+	if not missing.is_empty():
+		print("hurt_bake: not baked (fall back to stance): ", ", ".join(missing))
+	quit()
+
+
+# -----------------------------------------------------------------------------
+# Direct (FighterVisual + CombatAnimState)
+
+func _body(v: FighterVisual) -> PackedVector3Array:
+	ref.measure(v, Transform3D.IDENTITY, _pts)
+	var out := PackedVector3Array()
+	out.resize(HurtProxy.COUNT)
+	for i in HurtProxy.COUNT:
+		out[i] = _pts[i] / v.height_scale
+	return out
+
+
+func _run(v: FighterVisual, a: CombatAnimState, seconds: float, dt := DT) -> void:
+	var t := 0.0
+	while t < seconds - 1e-9:
+		var d := minf(dt, seconds - t)
+		v.update_visual(d, 0.0, 0.0, a)
+		t += d
+
+
+static func _sub(a: PackedVector3Array, b: PackedVector3Array, k := 1.0) -> PackedVector3Array:
+	var o := PackedVector3Array()
+	o.resize(a.size())
+	for i in a.size():
+		o[i] = (a[i] - b[i]) * k
+	return o
+
+
+func _put(track: int, poses: Array, rate: float, ext: Array = []) -> void:
+	_direct[track] = { poses = poses, rate = rate, ext = ext }
+
+
+func _bake_direct(ai: int) -> void:
+	var id := HurtProxy.ARCH_IDS[ai]
+	var v := FighterVisual.new()
+	root.add_child(v)
+	v.setup(FighterAttributes.ARCHETYPES[id])
+	v.animator.idle_enabled = false
+	ref.setup(v)
+	var base := ai * HurtProxy.TRACKS
+	var a := CombatAnimState.new()
+	_run(v, a, 1.5)
+	var stance := _body(v)
+	_put(base + HurtProxy.T_STANCE, [stance], 1.0)
+	a.block = 1.0
+	_run(v, a, 1.0)
+	var guard := _body(v)
+	_put(base + HurtProxy.T_BLOCK, [guard], 1.0)
+	a.block = 0.0
+	_run(v, a, 1.0)
+
+	# Body hurt: the simulation's anim value over time (body_hurt counts down from
+	# BODY_HURT_TIME; CombatAnimState.body_hurt = clamp(body_hurt / 0.3)).
+	var bh: Array = []
+	var n := int(HurtProxy.BODY_HURT_TRACK * REC_RATE) + 1
+	var e := 0.0
+	for k in n:
+		var at := k / REC_RATE
+		while e < at - 1e-9:
+			var d := minf(SUB, at - e)
+			e += d
+			a.body_hurt = clampf(maxf(0.0, DamageSystem.BODY_HURT_TIME - e) / 0.3, 0.0, 1.0)
+			v.update_visual(d, 0.0, 0.0, a)
+		bh.append(_body(v))
+	_put(base + HurtProxy.T_BODY_HURT, bh, REC_RATE)
+	a.body_hurt = 0.0
+	_run(v, a, 1.5)
+
+	# Rocked: mean pose over several wobble / stumble cycles.
+	a.rocked = 1.0
+	_run(v, a, 0.8)
+	var acc := PackedVector3Array()
+	acc.resize(HurtProxy.COUNT)
+	var frames := int(9.2 / DT)
+	for f in frames:
+		v.update_visual(DT, 0.0, 0.0, a)
+		var b := _body(v)
+		for i in HurtProxy.COUNT:
+			acc[i] += b[i]
+	for i in HurtProxy.COUNT:
+		acc[i] /= frames
+	_put(base + HurtProxy.T_ROCKED, [acc], 1.0)
+	a.rocked = 0.0
+	_run(v, a, 1.5)
+	# Walking: mean pose over the gait at WALK_REF m/s per direction, as a delta from the stance.
+	for dirn in 4:
+		var vf: float = [1.0, -1.0, 0.0, 0.0][dirn] * HurtProxy.WALK_REF
+		var vr: float = [0.0, 0.0, -1.0, 1.0][dirn] * HurtProxy.WALK_REF
+		for f in 60:
+			v.update_visual(DT, vf, vr, a)
+		var wacc := PackedVector3Array()
+		wacc.resize(HurtProxy.COUNT)
+		var wn := 180
+		for f in wn:
+			v.update_visual(DT, vf, vr, a)
+			var b := _body(v)
+			for i in HurtProxy.COUNT:
+				wacc[i] += (b[i] - stance[i]) / wn
+		_put(base + HurtProxy.T_WALK + dirn, [wacc], 1.0)
+		_run(v, a, 1.5)
+	a.rocked = 0.0
+	_run(v, a, 1.5)
+
+	# Strikes.
+	for si in StrikeData.STRIKE_IDS.size():
+		var sid := StrikeData.STRIKE_IDS[si]
+		var def: Dictionary = StrikeData.STRIKES[sid]
+		for lvl in 2:
+			var poses: Array = []
+			var exts: Array = []
+			var keys: PoseLibrary.StrikeKeys = v.library.strikes[sid]
+			var kick: bool = def.kind == &"kick"
+			var wind := 0.5 if kick else (0.35 if def.path == &"straight" else 0.45)
+			var recoil := FighterAnimator.RECOIL_KICK if kick else FighterAnimator.RECOIL_PUNCH
+			a.strike = sid
+			a.level = &"body" if lvl == 1 else &"head"
+			a.strike_time_scale = 1.0
+			var t := 0.0
+			for k in 3 * STRIKE_SAMPLES + 1:
+				var u := float(k) / STRIKE_SAMPLES
+				var at := _phase_to_time(def, u)
+				while t < at - 1e-9:
+					var d := minf(SUB, at - t)
+					t += d
+					a.strike_time = t
+					v.update_visual(d, 0.0, 0.0, a)
+				poses.append(_body(v))
+				exts.append(FighterAnimator._strike_weights(at, float(def.startup), float(def.active), float(def.recovery), wind, keys.retract != null, recoil).y)
+			_put(base + HurtProxy.T_STRIKE + si * 2 + lvl, poses, float(STRIKE_SAMPLES), exts)
+			a.strike = &""
+			a.strike_time = 0.0
+			_run(v, a, 1.0)
+
+	# Hit reactions (deltas from the stance), mean of the three variants.
+	for z in HurtProxy.HIT_ZONES.size():
+		for sb in 3:
+			var side := float(sb - 1)
+			var tracks: Array = []
+			for variant in 3:
+				tracks.append(_hit_track(v, a, HurtProxy.HIT_ZONES[z], side, variant, false, stance))
+			var mean: Array = []
+			for k in (tracks[0] as Array).size():
+				var m := PackedVector3Array()
+				m.resize(HurtProxy.COUNT)
+				for tv: Array in tracks:
+					var q: PackedVector3Array = tv[k]
+					for i in HurtProxy.COUNT:
+						m[i] += q[i] / 3.0
+				mean.append(m)
+			_put(base + HurtProxy.T_HIT + z * 3 + sb, mean, HIT_RATE)
+	a.block = 1.0
+	_run(v, a, 1.0)
+	_put(base + HurtProxy.T_HIT_BLOCKED, _hit_track(v, a, &"head", 0.0, 0, true, guard), HIT_RATE)
+	a.block = 0.0
+	# Strike-specific reactions (HitReactions): per strike x zone (head, body, legs, blocked),
+	# with the hit detail the simulation gives that strike from a striker at 1 m.
+	for si in StrikeData.STRIKE_IDS.size():
+		var sid := StrikeData.STRIKE_IDS[si]
+		for lvl in 2:
+			for blk in 2:
+				var hd := _sim_hit(sid, lvl == 1, id, blk == 1)
+				if hd.is_empty():
+					continue
+				var zi: int = 3 if hd.blocked else HurtProxy.HIT_ZONES.find(hd.zone)
+				var tr := base + HurtProxy.T_HITS + si * 4 + zi
+				if _direct.has(tr):
+					continue
+				if hd.blocked:
+					a.block = 1.0
+					_run(v, a, 1.0)
+				_put(tr, _hit_track2(v, a, hd, guard if hd.blocked else stance), HIT_RATE)
+				a.block = 0.0
+				_run(v, a, 1.0)
+	v.free()
+
+
+## Hit detail of a real simulated hit (CombatSystem): striker attacker at 1 m, defender `did`
+## (blocking or not). Empty if the strike did not connect.
+func _sim_hit(sid: StringName, body: bool, did: StringName, block: bool) -> Dictionary:
+	var sys := CombatSystem.new()
+	var at := TestCombatant.new(&"striker")
+	var df := TestCombatant.new(did)
+	df.height_scale = float(FighterAttributes.ARCHETYPES[did].appearance.height)
+	at.movement.reset(0.0, 0.0, 0.0)
+	df.movement.reset(0.0, 1.0, PI)
+	sys.reset(at, df)
+	df.commands.block = block
+	for i in 15:
+		sys.pre_step(DT, at, df)
+		sys.post_step(DT, at, df)
+	at.commands.strike = sid
+	at.commands.body_level = body
+	for i in 60:
+		sys.pre_step(DT, at, df)
+		sys.post_step(DT, at, df)
+		for e in sys.events:
+			if e.attacker == 0 and (e.type == &"hit" or e.type == &"blocked"):
+				var s := df.combat
+				return { zone = s.last_hit_zone, strength = s.last_hit_strength, side = s.last_hit_side,
+					blocked = s.last_hit_blocked, leg = s.last_hit_leg, hitstun = s.hitstun, strike = sid }
+	return {}
+
+
+## Strike-specific hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT2_END.
+func _hit_track2(v: FighterVisual, a: CombatAnimState, hd: Dictionary, rest: PackedVector3Array) -> Array:
+	var st: float = maxf(0.05, hd.strength)
+	var out: Array = []
+	a.hit_zone = hd.zone
+	a.hit_strength = st
+	a.hit_side = hd.side
+	a.hit_blocked = hd.blocked
+	a.hit_strike = hd.strike
+	a.hit_counter = false
+	a.hit_leg = hd.leg
+	a.hit_liver = false
+	var hs0: float = hd.hitstun
+	var age := 0.0
+	a.hit_age = 0.0
+	a.hitstun = hs0
+	var n := int(HurtProxy.HIT2_END * HIT_RATE) + 1
+	for k in n:
+		var at := k / HIT_RATE
+		while age < at - 1e-9:
+			var d := minf(SUB, at - age)
+			age += d
+			a.hit_age = age
+			a.hitstun = maxf(0.0, hs0 - age)
+			v.update_visual(d, 0.0, 0.0, a)
+		if k == 0:
+			v.update_visual(1e-4, 0.0, 0.0, a)
+		out.append(_sub(_body(v), rest, 1.0 / st))
+	a.hit_zone = &""
+	a.hit_age = 0.0
+	a.hit_strength = 0.0
+	a.hit_blocked = false
+	a.hit_strike = &""
+	a.hit_leg = -1
+	a.hitstun = 0.0
+	_run(v, a, 1.2)
+	return out
+
+
+## Strike time (strike_time_scale 1) at phase-normalised time u (0..3).
+static func _phase_to_time(def: Dictionary, u: float) -> float:
+	var s := float(def.startup)
+	var ac := float(def.active)
+	var r := float(def.recovery)
+	if u <= 1.0:
+		return s * u
+	if u <= 2.0:
+		return s + ac * (u - 1.0)
+	return s + ac + r * (u - 2.0)
+
+
+## Hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT_END.
+func _hit_track(v: FighterVisual, a: CombatAnimState, zone: StringName, side: float, variant: int,
+		blocked: bool, rest: PackedVector3Array) -> Array:
+	var an := v.animator
+	# FighterAnimator: variant = (hit_count + int(strength * 7) + (1 if side < 0 else 0)) % 3.
+	var off := int(HIT_STRENGTH * 7.0) + (1 if side < 0.0 else 0)
+	if "_hit_count" in an:  # legacy animator variants (HitReactions has none)
+		an.set("_hit_count", posmod(variant - off, 3))
+	var out: Array = []
+	a.hit_zone = zone
+	a.hit_strength = HIT_STRENGTH
+	a.hit_side = side
+	a.hit_blocked = blocked
+	var age := 0.0
+	a.hit_age = 0.0
+	var n := int(HurtProxy.HIT_END * HIT_RATE) + 1
+	for k in n:
+		var at := k / HIT_RATE
+		while age < at - 1e-9:
+			var d := minf(SUB, at - age)
+			age += d
+			a.hit_age = age
+			v.update_visual(d, 0.0, 0.0, a)
+		if k == 0:
+			a.hit_age = 0.0
+			v.update_visual(1e-4, 0.0, 0.0, a)
+		out.append(_sub(_body(v), rest, 1.0 / HIT_STRENGTH))
+	a.hit_zone = &""
+	a.hit_age = 0.0
+	a.hit_strength = 0.0
+	a.hit_blocked = false
+	_run(v, a, 1.2)
+	return out
+
+
+# -----------------------------------------------------------------------------
+# Recorded from the simulation
+
+func _record(sc: HurtScenarios, settled_only := false) -> void:
+	for i in 2:
+		var f: Fighter = sc.red if i == 0 else sc.blue
+		var o: Fighter = sc.blue if i == 0 else sc.red
+		var s := f.combat
+		var sel := HurtProxy.select_track(s, o.combat)
+		var tr := int(sel.x)
+		if tr < 0:
+			continue
+		var static_track := (tr >= HurtProxy.T_HOLD and tr < HurtProxy.T_TAKEDOWN) \
+				or (tr >= HurtProxy.T_LIE and tr < HurtProxy.T_GETUP)
+		var idx := 0
+		if static_track:
+			if tr < HurtProxy.T_TAKEDOWN and tr >= HurtProxy.T_HOLD:
+				# Settled hold only: no transition, no action of either fighter.
+				if s.g_time < 0.6 or s.g_action != &"" or o.combat.g_action != &"":
+					continue
+		else:
+			var f_idx := sel.y * REC_RATE
+			idx = int(round(f_idx))
+			if absf(f_idx - idx) > 0.26:
+				continue
+		var g := HurtProxy.arch_index(f.attributes) * HurtProxy.TRACKS + tr
+		ref.measure(f.visual, Transform3D.IDENTITY, _pts)
+		if not _rec.has(g):
+			_rec[g] = {}
+		var bins: Dictionary = _rec[g]
+		if not bins.has(idx):
+			var z := PackedVector3Array()
+			z.resize(HurtProxy.COUNT)
+			bins[idx] = [z, 0]
+		var bin: Array = bins[idx]
+		var sum: PackedVector3Array = bin[0]
+		for k in HurtProxy.COUNT:
+			sum[k] += _pts[k] / f.height_scale
+		bin[0] = sum
+		bin[1] = int(bin[1]) + 1
+
+
+func _case(red_id: StringName, blue_id: StringName, seconds: float, setup: Callable, each: Callable) -> void:
+	var sc := HurtScenarios.new()
+	sc.start(root, red_id, blue_id, &"bake", false)
+	ref.setup(sc.red.visual)
+	setup.call(sc)
+	var steps := int(seconds / DT)
+	for k in steps:
+		each.call(sc, k * DT)
+		sc.step()
+		_record(sc)
+	sc.finish()
+
+
+func _bake_recorded(red_id: StringName, blue_id: StringName) -> void:
+	# Falls, lying and get-ups (blue): back / front x side, and KO falls.
+	for kind in 3:
+		for sb in 3:
+			var side := float(sb - 1)
+			_case(red_id, blue_id, 5.2 if kind != 1 else 3.0, func(sc: HurtScenarios) -> void:
+				var s := sc.blue.combat
+				s.down_state = &"falling"
+				s.down_timer = 0.0
+				s.prev_down_timer = 0.0
+				s.down_duration = DamageSystem.DOWN_BASE
+				s.fall_kind = &"front" if kind == 2 else &"back"
+				s.fall_side = side
+				s.ko = kind == 1
+				s.knockdowns = 1,
+				func(_sc: HurtScenarios, _t: float) -> void: pass)
+	# Grapple holds, both fighters on top / in control.
+	for st: StringName in HurtProxy.HOLD_STATES:
+		for top in 2:
+			_case(red_id, blue_id, 2.2, func(sc: HurtScenarios) -> void:
+				sc.combat.grapple.debug_enter(st, top, sc.red, sc.blue),
+				func(_sc: HurtScenarios, _t: float) -> void: pass)
+	# Shoot -> double-leg takedown -> guard (red on top).
+	_case(red_id, blue_id, 2.6, func(sc: HurtScenarios) -> void:
+		sc.combat.grapple.force_roll = 0.0,
+		func(sc: HurtScenarios, t: float) -> void:
+			if absf(t - 0.2) < 0.5 * DT:
+				sc.red.commands.grapple = &"takedown")
+	# Shoot sprawled and stuffed.
+	_case(red_id, blue_id, 2.0, func(sc: HurtScenarios) -> void:
+		sc.combat.grapple.force_roll = 0.99,
+		func(sc: HurtScenarios, t: float) -> void:
+			if absf(t - 0.2) < 0.5 * DT:
+				sc.red.commands.grapple = &"takedown"
+			if absf(t - 0.25) < 0.5 * DT:
+				sc.blue.commands.grapple = &"takedown")
+	# Clinch reach (success) and whiff (failure).
+	for fr: float in [0.0, 0.99]:
+		_case(red_id, blue_id, 1.2, func(sc: HurtScenarios) -> void:
+			sc.combat.grapple.force_roll = fr
+			sc.red.movement.reset(-0.42, 0.0, PI / 2.0)
+			sc.blue.movement.reset(0.42, 0.0, -PI / 2.0),
+			func(sc: HurtScenarios, t: float) -> void:
+				if absf(t - 0.2) < 0.5 * DT:
+					sc.red.commands.grapple = &"clinch")
+	# Trip from the clinch.
+	_case(red_id, blue_id, 2.4, func(sc: HurtScenarios) -> void:
+		sc.combat.grapple.force_roll = 0.0
+		sc.combat.grapple.debug_enter(&"clinch", 0, sc.red, sc.blue),
+		func(sc: HurtScenarios, t: float) -> void:
+			if absf(t - 0.7) < 0.5 * DT:
+				sc.red.commands.grapple = &"takedown")
+	# Dive onto a downed fighter.
+	_case(red_id, blue_id, 2.4, func(sc: HurtScenarios) -> void:
+		sc.combat.grapple.force_roll = 0.0
+		var s := sc.blue.combat
+		s.down_state = &"down"
+		s.down_timer = 0.0
+		s.down_duration = 5.0
+		s.fall_kind = &"back",
+		func(sc: HurtScenarios, t: float) -> void:
+			if absf(t - 0.4) < 0.5 * DT:
+				sc.red.commands.grapple = &"advance")
+	# Stand-up from the guard (top disengages).
+	_case(red_id, blue_id, 3.0, func(sc: HurtScenarios) -> void:
+		sc.combat.grapple.force_roll = 0.0
+		sc.combat.grapple.debug_enter(&"guard", 0, sc.red, sc.blue),
+		func(sc: HurtScenarios, t: float) -> void:
+			if absf(t - 0.8) < 0.5 * DT:
+				sc.red.commands.grapple = &"clinch")
+
+
+# -----------------------------------------------------------------------------
+
+func _assemble() -> HurtPoseBank:
+	var bank := HurtPoseBank.new()
+	var total := HurtProxy.ARCH_IDS.size() * HurtProxy.TRACKS
+	bank.offset.resize(total)
+	bank.count.resize(total)
+	bank.rate.resize(total)
+	var flat := PackedFloat32Array()
+	var poses := 0
+	for t in total:
+		var list: Array = []
+		var exts: Array = []
+		var rate := 1.0
+		if _direct.has(t):
+			list = _direct[t].poses
+			exts = _direct[t].ext
+			rate = _direct[t].rate
+		elif _rec.has(t):
+			var bins: Dictionary = _rec[t]
+			var keys := bins.keys()
+			keys.sort()
+			var last: int = keys[keys.size() - 1]
+			rate = REC_RATE
+			var prev := PackedVector3Array()
+			for k in last + 1:
+				if bins.has(k):
+					var bin: Array = bins[k]
+					var mean := PackedVector3Array()
+					mean.resize(HurtProxy.COUNT)
+					for i in HurtProxy.COUNT:
+						mean[i] = (bin[0] as PackedVector3Array)[i] / float(bin[1])
+					prev = mean
+					list.append(mean)
+				else:
+					list.append(prev)  # gap: hold (filled forward)
+			# Gaps at the start: take the first real sample.
+			var first: int = keys[0]
+			for k in first:
+				list[k] = list[first]
+		for i in list.size():
+			bank.ext.append(float(exts[i]) if i < exts.size() else 0.0)
+		bank.offset[t] = poses
+		bank.count[t] = list.size()
+		bank.rate[t] = rate
+		for pose: PackedVector3Array in list:
+			for i in HurtProxy.COUNT:
+				flat.append(snappedf(pose[i].x, 0.0001))
+				flat.append(snappedf(pose[i].y, 0.0001))
+				flat.append(snappedf(pose[i].z, 0.0001))
+		poses += list.size()
+	bank.pts = flat
+	return bank

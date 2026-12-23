@@ -69,6 +69,23 @@ var elbow_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var wrist_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var knee_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var chest_xf := Transform3D.IDENTITY
+## More outputs of the last apply() for the body collision model (BodyCollision):
+## shoulder / hip joints, neck joint, toe tips, the pelvis and head delta rotations (model
+## axes, relative to the rest pose) and the chest "carry" transform that maps the pose's
+## hand goals / elbow poles to model space.
+var shoulder_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var hip_joint_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var toe_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var neck_pos := Vector3.ZERO
+var pelvis_basis := Basis.IDENTITY
+var head_basis := Basis.IDENTITY
+var carry_xf := Transform3D.IDENTITY
+## Render-side correction (BodyCollision): extra head rotation in model axes, applied on
+## top of the gaze. Identity except during BodyCollision's re-apply.
+var head_push := Quaternion.IDENTITY
+## Floor settings of the last apply() (reapply() repeats them).
+var _applied_floor_on := false
+var _applied_floor_plane := Plane(Vector3.UP, 0.0)
 ## Optional floor (model space, set by the animator while a fighter is down): feet are pitched
 ## about the ankle so the toe tips stay at least FLOOR_TOE_MARGIN above it.
 var floor_on := false
@@ -188,6 +205,7 @@ func _rotate_rest_local(b: int, model_axis: Vector3, angle: float) -> void:
 ## rotation Q (model axes), origin = spine_03 joint position.
 func fk_chest(hip_pos: Vector3, hip_rot: Vector3, spine_rot: Vector3) -> Transform3D:
 	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
+	pelvis_basis = q
 	var o := hip_pos
 	var prev := b_pelvis
 	for i in 3:
@@ -235,6 +253,8 @@ func max_leg_reach(side: int) -> float:
 
 ## Applies the pose to the skeleton.
 func apply(p: FighterPose) -> void:
+	_applied_floor_on = floor_on
+	_applied_floor_plane = floor_plane
 	var sk := skeleton
 	var hip_pos: Vector3 = p.v[FighterPose.HIP_POS]
 	var hip_rot: Vector3 = p.v[FighterPose.HIP_ROT]
@@ -267,11 +287,14 @@ func apply(p: FighterPose) -> void:
 	_g_s3 = Transform3D(q * rest_g[s3].basis, o)
 	# Hands/elbows ride with the chest's additive motion.
 	var carry := chest_xf * ref_chest.affine_inverse()
+	carry_xf = carry
 
 	# Neck + head: stabilise the gaze towards model forward, plus extra rotation.
 	var gaze := clampf(p.v[FighterPose.MISC].x, 0.0, 1.0)
 	var q_chest := q.get_rotation_quaternion()
 	var q_des := q_chest.slerp(Quaternion.from_euler(p.v[FighterPose.NECK_ROT]), gaze)
+	q_des = head_push * q_des
+	head_basis = Basis(q_des)
 	var e_tot := q_chest.inverse() * q_des
 	var e_neck := Quaternion.IDENTITY.slerp(e_tot, 0.45)
 	var e_head := e_neck.inverse() * e_tot
@@ -279,6 +302,7 @@ func apply(p: FighterPose) -> void:
 	sk.set_bone_pose_rotation(b_neck, (_c_s3_inv * bn * rest_g[b_neck].basis).get_rotation_quaternion())
 	sk.set_bone_pose_rotation(b_head, (_c_neck_inv * Basis(e_head) * rest_g[b_head].basis).get_rotation_quaternion())
 	var neck_o := o + q * _c_neck_off
+	neck_pos = neck_o
 	head_pos = neck_o + (q * bn) * _c_head_off
 
 	# Arms.
@@ -290,6 +314,7 @@ func apply(p: FighterPose) -> void:
 		var g_clav_b := qc * rest_g[cb].basis
 		var c_o := o + q * _c_clav_off[s]
 		var sh := c_o + qc * _c_sh_off[s]
+		shoulder_pos[s] = sh
 		var target: Vector3 = carry * p.v[FighterPose.HAND_L + s]
 		var pole: Vector3 = carry.basis * p.v[FighterPose.ELBOW_L + s]
 		_solve_limb(sh, target, pole, arm_l1[s], arm_l2[s], s, true, g_clav_b,
@@ -298,6 +323,7 @@ func apply(p: FighterPose) -> void:
 	# Legs.
 	for s in 2:
 		var hp := hip_pos + (_g_pelvis.basis * _c_pelvis_inv) * _c_thigh_off[s]
+		hip_joint_pos[s] = hp
 		_solve_limb(hp, p.v[FighterPose.FOOT_L + s], p.v[FighterPose.KNEE_L + s], leg_l1[s], leg_l2[s], s,
 				false, _g_pelvis.basis, p.v[FighterPose.FOOT_L_ROT + s],
 				p.v[FighterPose.MISC].y if s == 0 else p.v[FighterPose.MISC].z)
@@ -348,13 +374,16 @@ func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l
 	else:
 		var planted := Basis.from_euler(extra, EULER_ORDER_YXZ) * rest_g[b_end].basis
 		if follow > 0.001:
-			var pointed := Basis(n, -extra.x) * lo_delta * rest_g[b_end].basis
+			# Pointed (kicking) foot: extra.x bends it about the knee axis, extra.z twists it
+			# about the shin (turns the instep / shin to the target).
+			var pointed := Basis(c, extra.z) * Basis(n, -extra.x) * lo_delta * rest_g[b_end].basis
 			g_end = Basis(planted.get_rotation_quaternion().slerp(pointed.get_rotation_quaternion(), clampf(follow, 0.0, 1.0)))
 		else:
 			g_end = planted
 		if floor_on:
 			g_end = _keep_toes_up(end, g_end, s)
 		ankle_pos[s] = end
+		toe_pos[s] = end + g_end * _toe_local[s]
 		knee_pos[s] = elbow
 	sk.set_bone_pose_rotation(b_end, (g_lo.inverse() * g_end).get_rotation_quaternion())
 
@@ -405,3 +434,12 @@ func _cache_rests() -> void:
 		_c_clav_off[s] = rest_g[b_clav[s]].origin - rest_g[s3].origin
 		_c_sh_off[s] = rest_g[b_upper[s]].origin - rest_g[b_clav[s]].origin
 		_c_thigh_off[s] = rest_g[b_thigh[s]].origin - rest_g[b_pelvis].origin
+
+
+## Applies `p` again with the floor settings of the last apply() (BodyCollision re-solves
+## the IK after moving goals; the animator's floor state is gone by then).
+func reapply(p: FighterPose) -> void:
+	floor_on = _applied_floor_on
+	floor_plane = _applied_floor_plane
+	apply(p)
+	floor_on = false

@@ -199,7 +199,7 @@ func guard_override(i: int, block_held: bool) -> int:
 		return 0
 	var id := _act[i] if not _act_done[i] else &""
 	if state == &"":
-		if id == &"shoot" or id == &"sprawl" or id == &"stuffed" or id == &"clinch_reach":
+		if id == &"shoot" or id == &"sprawl" or id == &"stuffed":
 			return 0
 		return -1
 	if state == &"clinch":
@@ -209,6 +209,13 @@ func guard_override(i: int, block_held: bool) -> int:
 	if id == &"escape" or id == &"sweep" or id == &"getup" or id == &"g_up_punch":
 		return 0
 	return 1 if block_held else 0
+
+
+## Upper limit for fighter i's guard weight this step (CombatSystem clamps after the ramp).
+func guard_cap(i: int) -> float:
+	if state == &"" and _act[i] == &"clinch_reach" and not _act_done[i]:
+		return GrappleData.CLINCH_REACH_GUARD
+	return 1.0
 
 
 ## Movement: frozen in every grapple state (the layout places the fighters) and during the
@@ -270,9 +277,12 @@ static func takedown_chance(me: Dictionary, opp: Dictionary, opp_hurt: bool, opp
 	return c
 
 
-static func advance_chance(me: Dictionary, opp: Dictionary, bottom_covers: bool, in_guard: bool) -> float:
+static func advance_chance(me: Dictionary, opp: Dictionary, bottom_covers: bool, in_guard: bool,
+		to_back: bool = false) -> float:
 	var c := GrappleData.ADVANCE_BASE \
 			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ADVANCE_MUL
+	if to_back:
+		c += (att(me, &"submission_attack") - GrappleData.SINK_SKILL_REF) * GrappleData.BACK_TAKE_SUB_MUL
 	if bottom_covers:
 		c += GrappleData.ADVANCE_COVER_BONUS
 	if in_guard:
@@ -282,6 +292,8 @@ static func advance_chance(me: Dictionary, opp: Dictionary, bottom_covers: bool,
 
 static func escape_chance(me: Dictionary, opp: Dictionary, st: StringName) -> float:
 	var hold: float = GrappleData.POSITION_HOLD.get(st, 0.0)
+	if st == &"back":
+		hold += GrappleData.BACK_HOLD_SUB_MUL * att(opp, &"submission_attack")
 	return GrappleData.ESCAPE_BASE \
 			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ESCAPE_MUL - hold
 
@@ -294,13 +306,26 @@ static func sweep_chance(me: Dictionary, opp: Dictionary, in_guard: bool) -> flo
 
 static func getup_chance(me: Dictionary, opp: Dictionary) -> float:
 	return GrappleData.GETUP_BASE \
-			+ (att(me, &"takedown_defense") - att(opp, &"ground_control")) * GrappleData.GETUP_MUL
+			+ (att(me, &"takedown_defense") - att(opp, &"ground_control")) * GrappleData.GETUP_MUL \
+			- (att(opp, &"submission_attack") - GrappleData.SINK_SKILL_REF) * GrappleData.GETUP_SUB_MUL
 
 
 static func sink_chance(me: Dictionary, opp: Dictionary, bottom_blocked: bool) -> float:
 	var c := GrappleData.SINK_BASE \
-			+ (att(me, &"submission_attack") - att(opp, &"submission_defense")) * GrappleData.SINK_MUL
+			+ (att(me, &"submission_attack") - att(opp, &"submission_defense")) * GrappleData.SINK_MUL \
+			+ (att(me, &"submission_attack") - GrappleData.SINK_SKILL_REF) * GrappleData.SINK_SKILL_MUL
 	return c - GrappleData.SINK_BLOCK_PENALTY if bottom_blocked else c
+
+
+## Ground-and-pound multiplier against fighter `bottom` in guard / half guard (<= 1).
+static func guard_strike_factor(bottom: Dictionary) -> float:
+	return minf(1.0, GrappleData.GUARD_DEF_BASE - GrappleData.GUARD_DEF_MUL * att(bottom, &"submission_defense"))
+
+
+## Seconds to sink the choke in: submission specialists are quicker.
+static func sink_time(me: Dictionary) -> float:
+	return GrappleData.CHOKE_SINK_TIME \
+			* (GrappleData.SINK_TIME_BASE - GrappleData.SINK_TIME_MUL * att(me, &"submission_attack"))
 
 
 ## Choke progress per second.
@@ -496,13 +521,14 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 			if state == &"back":
 				if choke_cooldown > 0.0:
 					return
-				_start_position(i, &"choke_sink", GrappleData.CHOKE_SINK_TIME, false)
+				_start_position(i, &"choke_sink", sink_time(me.attributes), false)
 				var bc: CombatCommands = opp.commands
 				_act_flag[i] = bc.block
 			else:
 				var covers := os.guard >= GrappleData.COVER_THRESHOLD
 				_start_position(i, &"advance", GrappleData.ADVANCE_TIME,
-						_roll(advance_chance(me.attributes, opp.attributes, covers, state == &"guard")))
+						_roll(advance_chance(me.attributes, opp.attributes, covers, state == &"guard",
+								state == &"mount")))
 		elif g == &"" and strike != &"":
 			var id := GrappleData.map_strike(state, &"top", strike)
 			if id != &"" and body_level and StrikeData.STRIKES[strike].kind == &"punch":
@@ -726,6 +752,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var damage := base * FighterAttributes.attribute_modifier(float(att_c.attributes.punch_power)) \
 			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
 			* float(GrappleData.POSITION_STRIKE_MUL.get(state, 1.0))
+	if j != top and (state == &"guard" or state == &"half_guard"):
+		damage *= guard_strike_factor(dfd.attributes)
 	var blocked := false
 	var stamina_damage := 0.0
 	if state == &"clinch":
@@ -1155,6 +1183,7 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 	s.prev_g_action_time = _act_prev[i]
 	s.g_action_len = _act_len[i]
 	s.g_action_ok = _act_ok[i]
+	s.g_landing = _landing if state == &"takedown" else &""
 	s.g_choke = choke
 	s.prev_g_choke = prev_choke
 	s.g_tapped = tapped >= 0

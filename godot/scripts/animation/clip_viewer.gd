@@ -1,6 +1,6 @@
 class_name ClipViewer
 extends Node3D
-## UAL1 clip viewer (scenes/clip_viewer.tscn): the striker character (our tints, gloves,
+## UAL1 / UAL2 clip viewer (scenes/clip_viewer.tscn, `-- --lib=ual2` for UAL2): the striker character (our tints, gloves,
 ## hair) plays a Quaternius UAL1 clip on the LEFT, and a second striker runs the CURRENT
 ## procedural FighterAnimator for the matching situation on the RIGHT ("twin"), in the
 ## arena lighting. Loops the clip, writes a contact sheet and quits (Movie Maker writes the
@@ -26,6 +26,9 @@ var clip: StringName = &"Idle_Loop"
 var mode := "raw"
 var twin_kind := "auto"
 var out_name := ""
+## Library: "ual" (UAL1, default) or "ual2" (`-- --lib=ual2`).
+var lib_tag := "ual"
+var lib_path := UalClipSampler.SCENE_PATH
 
 var ual: FighterVisual
 var twin: FighterVisual
@@ -38,7 +41,9 @@ var arena: Arena
 
 var _t := 0.0
 var _period := 2.0
-var _clip_len := 1.0
+var _clip_len := 0.0
+var _chain: Array[StringName] = []
+var _chain_len := PackedFloat32Array()
 var _total := 6.0
 var _twin_speed := 0.0
 var _frames: Array[Image] = []
@@ -56,14 +61,23 @@ func _ready() -> void:
 			mode = arg.substr(7)
 		elif arg.begins_with("--twin="):
 			twin_kind = arg.substr(7)
+		elif arg.begins_with("--lib="):
+			lib_tag = arg.substr(6)
 		elif arg.begins_with("--out="):
 			out_name = arg.substr(6)
+	lib_path = UalClipSampler.UAL2_SCENE_PATH if lib_tag == "ual2" else UalClipSampler.SCENE_PATH
+	sampler = UalClipSampler.new(lib_path)
 	if args.has("--clip-info"):
 		_clip_info.call_deferred()
 		return
 	_build_scene()
-	_clip_len = maxf(sampler.clip_length(clip), 0.1)
-	if UalClipSampler.is_loop_clip(clip):
+	# `--clip=A+B` plays clips back to back (e.g. a fall followed by its getup).
+	for part in String(clip).split("+"):
+		_chain.append(StringName(part))
+		_chain_len.append(sampler.clip_length(StringName(part)))
+		_clip_len += _chain_len[_chain_len.size() - 1]
+	_clip_len = maxf(_clip_len, 0.1)
+	if _chain.size() == 1 and sampler.is_loop(clip):
 		_period = _clip_len * maxi(1, ceili(1.2 / _clip_len))
 		_total = maxf(4.0, _period * 3.0)
 	else:
@@ -72,7 +86,7 @@ func _ready() -> void:
 	if twin_kind == "auto":
 		twin_kind = _auto_twin(clip)
 	if twin_kind == "walk" or twin_kind == "jog" or twin_kind == "sprint":
-		var rm := load(UalClipSampler.RM_LIBRARY_PATH) as AnimationLibrary
+		var rm := load(UalClipSampler.rm_path_for(lib_path)) as AnimationLibrary
 		var d := UalClipSampler.root_motion(rm, clip)
 		# Clip speed, capped at the game's fast speed (FighterMovement.FAST_SPEED).
 		_twin_speed = minf(Vector2(d.x, d.z).length() / _clip_len * sampler.hip_scale, FighterMovement.FAST_SPEED)
@@ -80,7 +94,7 @@ func _ready() -> void:
 			var fallback := {"walk": 1.4, "jog": 2.8, "sprint": 4.5}
 			_twin_speed = float(fallback[twin_kind])
 	if out_name == "":
-		out_name = "ual_" + ("" if mode == "raw" else mode + "_") + String(clip)
+		out_name = lib_tag + "_" + ("" if mode == "raw" else mode + "_") + String(clip).replace("+", "_then_")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 	print("clip_viewer: %s mode=%s len=%.3f period=%.3f twin=%s speed=%.2f" % [clip, mode,
 			_clip_len, _period, twin_kind, _twin_speed])
@@ -113,8 +127,8 @@ func _build_scene() -> void:
 	twin.setup(def)
 	twin.position = Vector3(SPACING, 0.0, 0.0)
 	twin.rotation.y = YAW
-	_label(Vector3(-SPACING, 2.15, 0.0), "UAL1 %s  [%s]" % [clip, mode])
-	_label(Vector3(SPACING, 2.15, 0.0), "procedural (current)")
+	_label(Vector3(-SPACING, 2.15, 0.0), "%s %s  [%s]" % [lib_tag.to_upper(), clip, mode])
+	_label(Vector3(SPACING, 2.15, 0.0), "current animator")
 
 
 func _label(at: Vector3, text: String) -> void:
@@ -130,6 +144,10 @@ func _label(at: Vector3, text: String) -> void:
 
 static func _auto_twin(c: StringName) -> String:
 	var n := String(c)
+	if n.contains("+") and not (n.begins_with("Hit_Knockback") or n.begins_with("Death")):
+		n = n.get_slice("+", 0)
+	if n.contains("+") and (n.begins_with("Hit_Knockback") or n.begins_with("Death")):
+		return "knock_getup"
 	if n.begins_with("Idle") or n == "Crouch_Idle":
 		return "idle"
 	if n.begins_with("Walk") or n == "Crouch_Fwd":
@@ -150,8 +168,21 @@ static func _auto_twin(c: StringName) -> String:
 		return "jab"
 	if n == "Punch_Cross":
 		return "cross"
-	if n.begins_with("Dance"):
+	if n.begins_with("Dance") or n == "Yes":
 		return "celebrate"
+	# UAL2.
+	if n == "Hit_Knockback":
+		return "knockdown"
+	if n == "LayToIdle":
+		return "getup"
+	if n.begins_with("Melee_Hook"):
+		return "rear_hook"
+	if n == "Idle_Shield_Break" or n.begins_with("Zombie"):
+		return "rocked"
+	if n == "Sword_Block" or n == "Idle_Shield_Loop":
+		return "block"
+	if n == "OverhandThrow":
+		return "rear_hook"
 	return "idle"
 
 
@@ -175,8 +206,15 @@ func _process(delta: float) -> void:
 
 ## Left fighter: the clip (time tc within the cycle; one-shots hold their last frame).
 func _drive_clip(tc: float) -> void:
-	var t := minf(tc, _clip_len) if not UalClipSampler.is_loop_clip(clip) else tc
-	sampler.sample(clip, t)
+	if _chain.size() == 1:
+		sampler.sample(clip, tc if sampler.is_loop(clip) else minf(tc, _clip_len))
+	else:
+		var t := minf(tc, _clip_len)
+		var i := 0
+		while i < _chain.size() - 1 and t > _chain_len[i]:
+			t -= _chain_len[i]
+			i += 1
+		sampler.sample(_chain[i], minf(t, _chain_len[i]))
 	match mode:
 		"ik":
 			# Left fist: guard <-> jab extension, 1 Hz, eased; elbow pole from the guard.
@@ -210,17 +248,25 @@ func _drive_twin(delta: float, tc: float) -> void:
 	a.ko = false
 	a.celebrate = 0.0
 	a.block = 0.0
+	a.rocked = 0.0
 	var fwd := 0.0
-	match twin_kind:
+	var kind := twin_kind
+	if StrikeData.STRIKES.has(StringName(kind)):
+		kind = "strike"
+	match kind:
 		"walk", "jog", "sprint":
 			fwd = _twin_speed
-		"hit_head", "hit_body":
-			a.hit_zone = &"head" if twin_kind == "hit_head" else &"body"
+		"hit_head", "hit_body", "hit_heavy":
+			a.hit_zone = &"body" if twin_kind == "hit_body" else &"head"
 			a.hit_age = tc
-			a.hit_strength = 0.7
+			a.hit_strength = 1.0 if twin_kind == "hit_heavy" else 0.7
 			a.hit_side = 0.0
 			a.hit_blocked = false
-		"jab", "cross":
+		"rocked":
+			a.rocked = 1.0
+		"block":
+			a.block = 1.0
+		"strike":
 			var id := StringName(twin_kind)
 			var def: Dictionary = StrikeData.STRIKES[id]
 			var tot := float(def.startup) + float(def.active) + float(def.recovery)
@@ -235,6 +281,21 @@ func _drive_twin(delta: float, tc: float) -> void:
 			a.ko = true
 			a.down_state = &"falling" if tc < DamageSystem.FALL_TIME else &"down"
 			a.down_time = tc if tc < DamageSystem.FALL_TIME else tc - DamageSystem.FALL_TIME
+		"knockdown", "knock_getup":
+			# Non-KO knockdown on the back; knock_getup gets up when the clip chain's
+			# second clip (the getup) starts.
+			a.fall_kind = &"back"
+			a.fall_side = 0.0
+			var up_at := _chain_len[0] if twin_kind == "knock_getup" else INF
+			if tc < DamageSystem.FALL_TIME:
+				a.down_state = &"falling"
+				a.down_time = tc
+			elif tc < up_at:
+				a.down_state = &"down"
+				a.down_time = tc - DamageSystem.FALL_TIME
+			elif tc < up_at + DamageSystem.GETUP_TIME:
+				a.down_state = &"getting_up"
+				a.down_time = tc - up_at
 		"getup":
 			a.fall_kind = &"back"
 			if tc < 0.4:
@@ -272,17 +333,17 @@ func _finish() -> void:
 	get_tree().quit()
 
 
-## Prints the clip table (markdown) for docs/ual1_clips.md.
+## Prints the clip table (markdown) for docs/ual1_clips.md / docs/ual2_clips.md.
 func _clip_info() -> void:
-	var lib := UalClipSampler.library()
-	var rm := load(UalClipSampler.RM_LIBRARY_PATH) as AnimationLibrary
-	print("| Clip | Length (s) | Loop | Tracks | Root motion (RM file, m: x, y, z) | Speed (m/s) |")
+	var lib := UalClipSampler.library(lib_path)
+	var rm := load(UalClipSampler.rm_path_for(lib_path)) as AnimationLibrary
+	print("| Clip | Length (s) | Loop | Pelvis (in-place): min height m @ s; end dx, dz m | Root motion (RM, m: x, y, z) | Speed (m/s) |")
 	print("| --- | --- | --- | --- | --- | --- |")
 	for n in lib.get_animation_list():
 		var a := lib.get_animation(n)
 		var d := UalClipSampler.root_motion(rm, n)
-		print("| %s | %.3f | %s | %d | %.2f, %.2f, %.2f | %.2f |" % [n, a.length,
-				"yes" if UalClipSampler.is_loop_clip(n) else "no", a.get_track_count(),
+		print("| %s | %.3f | %s | %s | %.2f, %.2f, %.2f | %.2f |" % [n, a.length,
+				"yes" if UalClipSampler.is_loop_clip(n, lib_path) else "no", _pelvis_info(a),
 				d.x, d.y, d.z, Vector2(d.x, d.z).length() / maxf(a.length, 0.001)])
 	print("hip_scale(target/source) = ", _hip_scale_info())
 	get_tree().quit()
@@ -292,8 +353,32 @@ func _hip_scale_info() -> float:
 	var ps := load(FighterVisual.BODY_SCENE) as PackedScene
 	var inst := ps.instantiate()
 	var sk := inst.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
-	var s := UalClipSampler.new()
+	var s := UalClipSampler.new(lib_path)
 	s.setup(sk)
 	var h := s.hip_scale
 	inst.free()
 	return h
+
+
+## Pelvis of the in-place clip in model space: lowest height (and when) and the horizontal
+## offset at the end (falls / knockbacks move the hips although the root stays put).
+func _pelvis_info(a: Animation) -> String:
+	var root_b := UalClipSampler.source_rest_global("root", lib_path).basis
+	for ti in a.get_track_count():
+		if a.track_get_type(ti) != Animation.TYPE_POSITION_3D:
+			continue
+		if String(a.track_get_path(ti).get_concatenated_subnames()) != "pelvis":
+			continue
+		var min_y := INF
+		var min_t := 0.0
+		var t := 0.0
+		while t <= a.length + 1e-4:
+			var p := root_b * a.position_track_interpolate(ti, t)
+			if p.y < min_y:
+				min_y = p.y
+				min_t = t
+			t += 1.0 / 30.0
+		var p0 := root_b * a.position_track_interpolate(ti, 0.0)
+		var p1 := root_b * a.position_track_interpolate(ti, a.length)
+		return "%.2f @ %.2f, %.2f, %.2f" % [min_y, min_t, p1.x - p0.x, p1.z - p0.z]
+	return "-"

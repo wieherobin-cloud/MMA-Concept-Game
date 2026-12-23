@@ -14,6 +14,8 @@ const CLINCH_REACH_TIME := 0.25
 const CLINCH_BASE := 0.6
 const CLINCH_MUL := 0.6
 const WHIFF_TIME := 0.4
+## Guard weight cap while reaching for the clinch (the guard stays half up).
+const CLINCH_REACH_GUARD := 0.5
 const CLINCH_COST := 4.0
 ## Clinch break: chance 0.55 + (att(wrestling) - opp) x 0.8, held fighter -0.1.
 const BREAK_TIME := 0.3
@@ -88,12 +90,18 @@ const ADVANCE_BASE := 0.45
 const ADVANCE_MUL := 0.8
 const ADVANCE_COVER_BONUS := 0.15
 const ADVANCE_GUARD_PENALTY := 0.1
+## Taking the back (mount -> back) is a submission skill:
+## + BACK_TAKE_SUB_MUL x (att(submission_attack) - SINK_SKILL_REF).
+const BACK_TAKE_SUB_MUL := 1.0
 ## escape: 0.35 + (att(ground_control) - opp) x 0.8 - POSITION_HOLD[state].
 const ESCAPE_BASE := 0.35
 const ESCAPE_MUL := 0.5
 const POSITION_HOLD := {
-	&"half_guard": 0.0, &"side_control": 0.05, &"mount": 0.15, &"back": 0.1,
+	&"half_guard": 0.0, &"side_control": 0.05, &"mount": 0.15, &"back": 0.2,
 }
+## Escaping the back also gets harder with the top's choke threat:
+## hold += BACK_HOLD_SUB_MUL x att(top submission_attack).
+const BACK_HOLD_SUB_MUL := 0.15
 ## sweep: 0.25 + (att(ground_control) - opp) x 0.6 + 0.1 from guard.
 const SWEEP_BASE := 0.25
 const SWEEP_MUL := 0.45
@@ -105,6 +113,9 @@ const SWEEP_COOLDOWN := 2.0
 ## getup: 0.5 + (att(takedown_defense) - opp.att(ground_control)) x 0.6.
 const GETUP_BASE := 0.5
 const GETUP_MUL := 0.6
+## Getting up under a submission specialist risks the back:
+## - GETUP_SUB_MUL x (att(top submission_attack) - SINK_SKILL_REF).
+const GETUP_SUB_MUL := 0.3
 ## Stamina for a position action: actor / the other fighter.
 const ACTION_COST := 6.0
 const SCRAMBLE_COST := 2.0
@@ -128,6 +139,10 @@ const POSITION_STRIKE_MUL := {
 	&"guard": 0.6, &"half_guard": 0.8, &"side_control": 1.0, &"mount": 1.3, &"back": 0.9, &"clinch": 1.0,
 }
 const STRIKE_COST := 3.0
+## A good guard (guard and half guard) smothers ground and pound: strikes from the top are
+## x (GUARD_DEF_BASE - GUARD_DEF_MUL x att(bottom submission_defense)), at most 1.
+const GUARD_DEF_BASE := 1.2
+const GUARD_DEF_MUL := 0.5
 ## Ground bottom covering up: head damage from ground strikes x this.
 const COVER_HEAD_MUL := 0.35
 ## Clinch strikes into a guard.
@@ -142,17 +157,23 @@ const SINK_BASE := 0.5
 const SINK_MUL := 0.8
 const SINK_BLOCK_PENALTY := 0.2
 const SINK_FAIL_COOLDOWN := 3.0
+## Submission skill: sink chance += SINK_SKILL_MUL x (att(submission_attack) - SINK_SKILL_REF),
+## sink time x (SINK_TIME_BASE - SINK_TIME_MUL x att(submission_attack)).
+const SINK_SKILL_MUL := 0.4
+const SINK_SKILL_REF := 0.5
+const SINK_TIME_BASE := 1.3
+const SINK_TIME_MUL := 0.5
 const CHOKE_START := 0.15
-## choke/s = 0.16 x (0.5 + att(submission_attack) x 0.6) x (1.3 - 0.6 x opp stamina / max).
-const CHOKE_RATE := 0.16
+## choke/s = 0.13 x (0.5 + att(submission_attack) x 0.6) x (1.3 - 0.6 x opp stamina / max).
+const CHOKE_RATE := 0.13
 const CHOKE_ATTACK_BASE := 0.5
 const CHOKE_ATTACK_MUL := 0.6
 const CHOKE_STAMINA_BASE := 1.3
 const CHOKE_STAMINA_MUL := 0.6
 ## Choke rate multiplier while the bottom holds block (hand fighting).
 const CHOKE_BLOCK_MUL := 0.7
-## Each hand-fighting press: choke -= 0.018 x (0.4 + att(submission_defense)), costs 2 stamina.
-const HAND_FIGHT_RELIEF := 0.018
+## Each hand-fighting press: choke -= 0.03 x (0.4 + att(submission_defense)), costs 2 stamina.
+const HAND_FIGHT_RELIEF := 0.03
 const HAND_FIGHT_BASE := 0.4
 const HAND_FIGHT_COST := 2.0
 ## Length of the &"hand_fight" animation action (restarts on every press).

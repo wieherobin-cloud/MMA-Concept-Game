@@ -171,7 +171,7 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	if g_guard >= 0:
 		# Covering up / hand fighting on the ground also works while doubled over.
 		guard_held = g_guard == 1 and not s.ko and s.down_state == &""
-	s.guard = DefenseSystem.step_guard(s.guard, guard_held, dt)
+	s.guard = minf(DefenseSystem.step_guard(s.guard, guard_held, dt), grapple.guard_cap(index))
 
 	# Regen delay counts from the END of a strike.
 	if striking:
@@ -235,8 +235,13 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	else:
 		target = &"head"
 	var dm: FighterMovement = dfd.movement
-	_vol.update(dm.x, dm.z, dm.yaw, dfd.height_scale)
-	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius)
+	# Body-shaped hurt volumes placed from the defender's simulation state (HurtProxy).
+	_vol.update_combatant(dfd, att)
+	# Raised gloves / forearms count for the strike's zone when the block rules would apply.
+	var guard_arms := target != &"legs" and not grapple.is_shooting(1 - attacker_index) \
+			and DefenseSystem.is_blocked(ds.guard, ds.strike != &"", &"head" if target == &"head" else &"body",
+			dm.x, dm.z, dm.yaw, am.x, am.z)
+	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius, guard_arms, Vector3(am.x, 0.0, am.z))
 	var impact := _hit.impact
 	if target == &"head" and part != HitDetection.PART_HEAD:
 		# Torso touched by a head strike: remember it, but give the head the rest of the
@@ -317,6 +322,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	ds.last_hit_strength = strength
 	ds.last_hit_side = clampf(side, -1.0, 1.0)
 	ds.last_hit_blocked = blocked
+	ds.set_hit_detail(def.id, counter, leg)
 
 	# Knockback along the attacker's facing.
 	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength)
@@ -343,7 +349,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	# Phase 3: hurt states, knockdowns, the end of the fight.
 	if blocked or fight_over:
 		return
-	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before)
+	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before, false, def.id)
 	if result == &"":
 		return
 	if DamageSystem.is_down(ds):

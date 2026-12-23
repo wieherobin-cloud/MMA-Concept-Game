@@ -8,11 +8,14 @@ extends Node3D
 ##       --write-movie build/loops/before_combo.avi res://scenes/character_preview.tscn \
 ##       -- --loops --seq=combo --tag=before
 ##
-## Sequences (SEQS): footwork, combo, kicks, hits, knockdown, grapple. Each writes
+## Sequences (SEQS): footwork, combo, kicks, hits, knockdown, ko (ends in a KO), grapple, legs (leg
+## kicks fresh, hurt and with dead legs ending in a leg knockdown), bodydown (body knockdown with
+## get-up, then a body-shot TKO falling forward). Each writes
 ## build/loops/<tag>_<seq>_fNN.png (up to FRAMES key frames: strike contacts, hits, grapple
 ## changes and a regular interval; the same moments before and after) and a contact sheet
 ## <tag>_<seq>_sheet.png, then quits (Movie Maker finishes the .avi on quit).
-## `-- --clips` turns the hybrid UAL1 clip layer on. `--a=<tag> --b=<tag>` picks the compared tags.
+## `-- --clips` turns the whole hybrid UAL1 clip layer on, `-- --noclips` all of it off. `-- --ual2` /
+## `-- --noual2`: UAL2 get-up and heavy-hit stagger on / off. `--a=<tag> --b=<tag>` picks the compared tags.
 ## `-- --loops-compare --seq=<name>` (any renderer) builds compare_<seq>.png from the
 ## before / after frames: before on the left, after on the right.
 ##
@@ -21,8 +24,10 @@ extends Node3D
 ## hit. Animation changes cannot change what happens: before and after frames show the
 ## same moments.
 
-const SEQS: Array[StringName] = [&"footwork", &"combo", &"kicks", &"hits", &"knockdown", &"grapple"]
-const LENGTH := { &"footwork": 9.0, &"combo": 8.0, &"kicks": 8.0, &"hits": 9.0, &"knockdown": 9.0, &"grapple": 26.0 }
+const SEQS: Array[StringName] = [&"footwork", &"combo", &"kicks", &"hits", &"knockdown", &"ko", &"grapple",
+		&"legs", &"bodydown", &"react_head", &"react_body", &"react_misc"]
+const LENGTH := { &"footwork": 9.0, &"combo": 8.0, &"kicks": 8.0, &"hits": 9.0, &"knockdown": 9.0, &"ko": 6.5,
+		&"grapple": 26.0, &"legs": 9.5, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6 }
 const FRAMES := 24
 const OUT_DIR := "res://build/loops"
 
@@ -91,6 +96,23 @@ func _ready() -> void:
 		# Hybrid UAL1 clip layer on (FighterAnimator.clip_layer_enabled).
 		red.visual.animator.clip_layer_enabled = true
 		blue.visual.animator.clip_layer_enabled = true
+	for fv: Fighter in [red, blue]:
+		var an := fv.visual.animator
+		if OS.get_cmdline_user_args().has("--ual2"):
+			an.clip_getup_enabled = true
+			an.clip_stagger_enabled = true
+		if OS.get_cmdline_user_args().has("--noual2"):
+			an.clip_getup_enabled = false
+			an.clip_stagger_enabled = false
+	if OS.get_cmdline_user_args().has("--noclips"):
+		# Fully procedural (no Death01 KO fall either).
+		red.visual.animator.clip_ko_enabled = false
+		blue.visual.animator.clip_ko_enabled = false
+	if OS.get_cmdline_user_args().has("--hitreact"):
+		# HitReactions through the proposed FighterAnimator hook (hit_reaction_preview.gd).
+		var pv := load("res://scripts/animation/hit_reaction_preview.gd")
+		for fv: Fighter in [red, blue]:
+			pv.use(fv.visual, true)
 	red.reset_combat()
 	blue.reset_combat()
 	combat.reset(red, blue, 7)
@@ -124,7 +146,11 @@ func _start_dist() -> float:
 			return 1.15
 		&"hits":
 			return 1.05
-		&"knockdown":
+		&"knockdown", &"ko":
+			return 1.05
+		&"legs", &"bodydown":
+			return 1.15
+		&"react_head", &"react_body", &"react_misc":
 			return 1.05
 		&"grapple":
 			return 1.25
@@ -152,6 +178,14 @@ func _physics_process(dt: float) -> void:
 ## state event, 0.4 s after a grapple state change, and a regular interval in between.
 func _schedule_shots() -> void:
 	var t := _step / 60.0
+	if String(seq).begins_with("react_"):
+		# Hit reactions: four frames per landed / blocked hit (impact, snap, follow-through,
+		# settle), nothing else.
+		for e: CombatEvent in combat.events:
+			if e.type == &"hit" or e.type == &"blocked":
+				for o: float in [0.05, 0.15, 0.3, 0.55]:
+					_add_shot(t + o)
+		return
 	var fs: Array[Fighter] = [red, blue]
 	for i in 2:
 		var c := fs[i].combat
@@ -165,6 +199,14 @@ func _schedule_shots() -> void:
 		_prev_g = combat.grapple.state
 		_add_shot(t + 0.4)
 	var tick := 0.5 if seq == &"footwork" else (1.2 if seq == &"grapple" else 0.9)
+	if seq == &"ko" and t > 2.25 and t < 3.4:
+		tick = 0.1  # the KO fall: every 0.1 s
+	for fv: Fighter in [red, blue]:
+		if fv.combat.down_state == &"getting_up" or fv.combat.down_state == &"falling":
+			tick = 0.12  # falls and get-ups: dense frames
+			_next_tick = minf(_next_tick, t + tick)
+	if (seq == &"legs" and t > 4.4) or (seq == &"bodydown" and t > 0.8):
+		tick = 0.3  # falls and get-ups
 	if t >= _next_tick:
 		_next_tick += tick
 		_add_shot(t)
@@ -346,8 +388,84 @@ func _script(r: Fighter, b: Fighter) -> void:
 			if _at(2.3): _strike(r, &"rear_hook")
 			if t > 5.0 and s.down_state == &"" and _at(7.2):
 				_strike(r, &"jab")
+		&"ko":
+			# Rocked, then a rear hook with the daze just under the KO threshold: knocked out.
+			var s := b.combat
+			var chin := DamageSystem.chin(s, b.health.head)
+			if _at(0.4):
+				s.daze = DamageSystem.ROCKED * chin * 1.25
+				s.daze_delay = 30.0
+			if _at(1.6): _strike(r, &"jab")
+			if _at(2.2):
+				s.daze = DamageSystem.KO * chin - 2.0
+			if _at(2.3): _strike(r, &"rear_hook")
 		&"grapple":
 			_grapple_script(r, b)
+		&"legs":
+			# Leg kicks on a fresh, a hurt (limping) and a finished leg: the reaction grows with
+			# the leg damage, the last kick takes the leg out (front knockdown, get-up).
+			if _at(0.6): _strike(r, &"leg_kick")
+			if _at(1.9):
+				b.health.leg_l = 40.0
+				b.health.leg_r = 40.0
+			if _at(2.1): _strike(r, &"leg_kick")
+			if _at(3.4): _strike(r, &"leg_kick")
+			if _at(4.4):
+				b.health.leg_l = 1.0
+				b.health.leg_r = 1.0
+			if _at(4.6): _strike(r, &"leg_kick")
+		&"bodydown":
+			# A body knockdown and get-up, then a TKO on the third knockdown (forward collapse).
+			if _at(0.5):
+				b.health.body = 2.0
+			if _at(0.7): _strike(r, &"body_kick")
+			if _at(5.0):
+				b.combat.knockdowns = 2
+				b.health.body = 0.0
+			if _at(5.3): _strike(r, &"body_kick")
+		&"react_head", &"react_body", &"react_misc":
+			_react_script(r, b)
+
+
+## Hit-reaction sequences: one strike per 1.2 s on a fresh blue (health and daze reset before
+## each), so each reaction is seen on its own. react_body forces the stun after the body kick
+## and a liver shot after the last body hook (direct presets, like the hurt sequences above).
+func _react_script(r: Fighter, b: Fighter) -> void:
+	var t := _t
+	var list: Array = []
+	match seq:
+		&"react_head":
+			list = [[&"jab", false], [&"cross", false], [&"lead_hook", false], [&"rear_hook", false],
+				[&"uppercut", false], [&"cross", false]]
+		&"react_body":
+			list = [[&"jab", true], [&"lead_hook", true], [&"rear_hook", true], [&"body_kick", false],
+				[&"lead_hook", true], [&"cross", true]]
+		&"react_misc":
+			list = [[&"leg_kick", false], [&"leg_kick", false], [&"cross", false], [&"lead_hook", false],
+				[&"body_kick", false], [&"jab", false]]
+	for i in list.size():
+		var at := 0.6 + 1.2 * i
+		if _at(at - 0.2):
+			b.health.head = 100.0
+			b.health.body = 100.0
+			b.combat.daze = 0.0
+			if seq == &"react_misc":
+				var hurt := 40.0 if i == 1 else 100.0
+				b.health.leg_l = hurt
+				b.health.leg_r = hurt
+		if _at(at):
+			_strike(r, list[i][0], list[i][1])
+	if seq == &"react_misc":
+		b.commands.block = t > 2.9 and t < 6.6
+	var c := b.combat
+	if seq == &"react_body" and c.last_hit_age < 0.02 and c.last_hit_zone == &"body" and not c.last_hit_blocked:
+		if c.last_hit_strike == &"body_kick" and c.stun <= 0.0 and c.body_hurt <= 0.0:
+			c.stun_len = 0.5
+			c.stun = 0.5
+		elif c.last_hit_strike == &"lead_hook" and t > 5.0 and c.body_hurt <= 0.0:
+			c.last_hit_liver = true
+			c.body_hurt = DamageSystem.BODY_HURT_TIME
+			c.body_hurt_cooldown = DamageSystem.BODY_HURT_COOLDOWN
 
 
 ## Wrestler (red) takes the BJJ fighter (blue) down and climbs the ladder to the choke.

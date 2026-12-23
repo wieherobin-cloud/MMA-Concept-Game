@@ -1,0 +1,22 @@
+# Autonomes Arbeitsprotokoll
+
+## 22.12.2026, ~23:15
+- Autonomer Modus gestartet. Heartbeat alle 30 min (xx:13 / xx:43).
+- Laufende Agenten: Schläge/Kampfstand, Stürze/Aufstehen, Grappling-Look, UAL2 + Beinarbeit/Deckung, Hitboxen, Clipping, Trefferreaktionen + Stun, Balance.
+- Letzter Commit: 03b11a3 (Phase 5/6). PR #2 (Browser-Prototyp-Fixes) offen.
+
+## 23.12.2026, nach dem Limit-Reset
+- In der Nacht haben alle Agenten wegen des 5-Stunden-Limits angehalten (Reset 3:50). Ihr Zwischenstand ist gespeichert.
+- Sieben Agenten setzen ihre Arbeit fort: Stürze, Spezialist, Trefferreaktionen, Hitboxen, Schläge, Clipping und Grappling-Look. Der Balance-Agent soll seinen Bericht nachliefern.
+- Noch nichts aus dieser Runde ist committet. Das passiert, sobald die Testsuite grün ist.
+- Schläge fertig (pose_library.gd): Kampfstand pro Archetyp, Jab/Cross mit Schulter am Kinn, Hooks mit Hüftdrehung und Fersenhub, Uppercut mit Knie-Dip. Bei den Kicks war das Standbein verdreht (bis ca. 160°); es dreht jetzt richtig auf. Trefferpunkte bleiben auf 1 cm genau. Kickfuß-Ausrichtung und Standbein-Knie gehen an den Spezialisten.
+- Balance Runde 2 (Grappling): Wrestler vs BJJ 83 % → 60 %, BJJ gewinnt öfter per Aufgabe (Choke schneller je nach Submission-Skill, Rückenkontrolle hält länger, Mount → Rücken). Nebenwirkungen: Striker vs BJJ 40 %, und bei BJJ gegen BJJ gewinnt die höhere KI-Stufe nicht mehr klar. Runde 3 läuft (Choke-Abwehr je KI-Stufe).
+- Grappling-Look fertig (grapple_poses.gd): Griffe sitzen jetzt auf der Körperoberfläche des Gegners (vorher bis 30 cm daneben), Rumpf-Überlappung von bis zu 17 cm auf ca. 2 cm gesenkt. Takedown in vier Phasen, Sprawl, Clinch mit Collar-Tie, Rear-Naked-Choke mit richtigem Griff. Nächste Runde: Escape, Sweep, Pass und Aufstehen als echte Technik-Abläufe.
+- Spezialist fertig: Beinarbeit neu als Step-Drag (Rutschen der Füße max. 9 % → 6 %), eigener Block-Absorb (Unterarme werden zurückgedrückt, Kopf zieht ein), Kickfuß mit gestrecktem Spann, Standbein steppt mit. UAL2-Aufstehen vom Rücken eingebaut (Schalter clip_getup_enabled). Entscheidung: Das selbst animierte Aufstehen wird Standard, wenn es gleich gut misst (≤ 0,10 m/Frame), sonst bleibt der Clip.
+- Trefferreaktionen fertig (hit_reactions.gd): Kopf schnappt je nach Schlag zurück bzw. zur Seite (Uppercut hebt das Kinn 34°), Körpertreffer klappen sichtbar zusammen (bis 37–49°), Leberhaken mit verzögertem Schmerz und Hand an der Seite, Low Kicks knicken das Knie. Neuer Körpertreffer-Stun (0,4–0,6 s, kann nicht schlagen oder blocken, Bewegung halbiert, 3 s Cooldown). Einbau in den Animator läuft über den Spezialisten.
+- Aufgefallen: Smoke 35/38, offenbar weil die halbfertigen neuen Hitboxen keine Treffer durchlassen. Der Hitbox-Agent ist informiert.
+- Balance Runde 3: Bei BJJ gegen BJJ gewinnt die höhere KI-Stufe wieder (68–80 %; Hard spart jetzt Ausdauer am Boden für die Choke-Abwehr). Striker vs BJJ 53 %. Choke langsamer, Abwehr wirksamer. Die KI bedrängt gestunnte Gegner. Wrestler vs BJJ (80 %) und Striker vs Wrestler (15 %) sind wegen der halbfertigen Hitbox-Arbeit nicht aussagekräftig; nachmessen, wenn die Hitboxen fertig sind.
+- Grappling-Techniken fertig: Technical Stand-up, Shrimp/Knee-Shield, Upa aus dem Mount, Hip-Bump- und Underhook-Sweep, Knee-Cut-Pass, Knee-Slide, Knee-on-Belly → Mount, jeweils als Abfolge von 2–3 Schlüsselposen. Ein fehlgeschlagener Versuch spult zurück. Side Control liegt 8 cm tiefer, kein Buckel beim Drive, der Bodenellbogen trifft mit der Spitze.
+- Selbst eingebaut: grapple_landing (der Takedown kann direkt in der Half Guard landen) und opp_grapple_action (der Partner sieht die Aktion des Gegners und kann reagieren). Der Grappling-Agent nutzt beides jetzt für Partner-Reaktionen.
+- Hitboxen fertig: Die Trefferzonen folgen jetzt der echten animierten Körperform (Kopf, Hals, Brust, Bauch, Oberschenkel, Schienbeine; Arme zählen beim Blocken). Abweichung zum sichtbaren Körper im Stand: Kopf 26,8 → 2,9 cm, Rumpf 22,5 → 2,8 cm; Kicks 92–140 → 9–17 cm. Rein aus dem Simulationszustand, also deterministisch (gebakene Posen in data/hurt_poses.res, nach Animationsänderungen neu baken mit tools/hitbox/hurt_bake.gd). F4 bzw. --hitboxes zeigt sie an. Smoke wieder 38/38.
+- Entscheidung: Die körpergenauen Hitboxen bleiben. Folge: Der Wrestler gewinnt jetzt 77 %, weil seine geduckte Deckung den Kopf wirklich schützt. Balance Runde 4 läuft. Der Hitbox-Agent repariert, dass Hooks aus kurzer Distanz durch den geduckten Kopf gehen.

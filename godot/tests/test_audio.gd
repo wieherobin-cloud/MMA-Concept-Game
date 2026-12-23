@@ -206,3 +206,102 @@ func test_quitting_during_async_setup_cancels_quickly() -> void:
 	assert_true(waited < 1500, "cancel waited %d ms" % waited)
 	assert_true(bank.cancelled, "build cancelled")
 	assert_true(bank.streams.is_empty(), "nothing half-built is kept")
+
+
+# ------------------------------------------------------------------ swoosh / near miss
+
+## Runs a strike of fighter a against b (b at distance d, facing a) for `steps` fixed steps,
+## feeding the events to FightAudio and then the WhiffTracker, like Game._physics_process.
+func _swing_fight(strike: StringName, d: float, fa: FightAudio, tr: WhiffTracker, steps := 50) -> int:
+	var sys := CombatSystem.new()
+	var a := TestCombatant.new()
+	var b := TestCombatant.new()
+	a.movement.reset(0, 0, 0)
+	b.movement.reset(0, d, PI)
+	sys.reset(a, b)
+	a.commands.strike = strike
+	var contacts := 0
+	for i in steps:
+		sys.pre_step(1.0 / 60.0, a, b)
+		sys.post_step(1.0 / 60.0, a, b)
+		a.commands.strike = &""
+		for e: CombatEvent in sys.events:
+			if e.type == &"hit" or e.type == &"blocked":
+				contacts += 1
+			if fa != null:
+				fa.on_combat_event(e)
+		tr.step(0, a, b, fa)
+		tr.step(1, b, a, fa)
+	return contacts
+
+
+func _audio_off_tree() -> FightAudio:
+	var fa := FightAudio.new()
+	fa.bank = _shared_bank()
+	fa.setup(1)
+	return fa
+
+
+func test_far_miss_swooshes_once_without_ooh() -> void:
+	var fa := _audio_off_tree()
+	var tr := WhiffTracker.new()
+	assert_eq(_swing_fight(&"jab", 2.0, fa, tr), 0, "no contact at 2 m")
+	assert_eq(tr.swings, 1, "one swoosh at the active phase")
+	assert_eq(tr.whiffs, 1)
+	assert_eq(tr.near_misses, 0, "gap %.2f m is not a near miss" % tr.last_gap)
+	assert_true(tr.last_gap > WhiffTracker.NEAR_MISS)
+	assert_eq(fa.swings_cut, 0)
+	fa.free()
+
+
+func test_close_miss_is_a_near_miss() -> void:
+	var fa := _audio_off_tree()
+	var tr := WhiffTracker.new()
+	assert_eq(_swing_fight(&"jab", 1.35, fa, tr), 0, "the jab falls just short")
+	assert_eq(tr.whiffs, 1)
+	assert_true(tr.last_gap > 0.0 and tr.last_gap <= WhiffTracker.NEAR_MISS, "gap %.3f m" % tr.last_gap)
+	assert_eq(tr.near_misses, 1)
+	assert_eq(fa.last_sound, &"crowd_ooh", "the crowd reacts")
+	fa.free()
+
+
+func test_kick_whiff_uses_the_kick_swoosh() -> void:
+	var fa := _audio_off_tree()
+	var tr := WhiffTracker.new()
+	assert_eq(_swing_fight(&"head_kick", 2.6, fa, tr, 80), 0)
+	assert_eq(tr.swings, 1)
+	assert_eq(tr.whiffs, 1)
+	assert_eq(fa.last_sound, &"whoosh_kick")
+	fa.free()
+
+
+func test_no_swoosh_over_a_landed_or_blocked_strike() -> void:
+	for blocked in [false, true]:
+		var fa := _audio_off_tree()
+		var tr := WhiffTracker.new()
+		var sys := CombatSystem.new()
+		var a := TestCombatant.new()
+		var b := TestCombatant.new()
+		a.movement.reset(0, 0, 0)
+		b.movement.reset(0, 1.0, PI)
+		sys.reset(a, b)
+		a.commands.strike = &"cross"
+		var contacts := 0
+		for i in 50:
+			b.commands.block = blocked
+			sys.pre_step(1.0 / 60.0, a, b)
+			sys.post_step(1.0 / 60.0, a, b)
+			a.commands.strike = &""
+			for e: CombatEvent in sys.events:
+				if e.type == &"hit" or e.type == &"blocked":
+					contacts += 1
+					assert_eq(e.type, &"blocked" if blocked else &"hit")
+				fa.on_combat_event(e)
+			tr.step(0, a, b, fa)
+			tr.step(1, b, a, fa)
+		assert_eq(contacts, 1, "blocked %s" % blocked)
+		assert_eq(tr.whiffs, 0, "a connecting strike is no whiff")
+		# Every swoosh that started was cut by the contact (or never started).
+		print("    blocked %s: swooshes started %d, cut %d" % [blocked, tr.swings, fa.swings_cut])
+		assert_eq(tr.swings, fa.swings_cut, "blocked %s: swings %d cut %d" % [blocked, tr.swings, fa.swings_cut])
+		fa.free()

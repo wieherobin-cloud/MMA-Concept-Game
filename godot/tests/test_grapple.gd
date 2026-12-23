@@ -415,7 +415,7 @@ func test_rnc_finishes_the_fight() -> void:
 	f.a.commands.grapple = &"advance"
 	_step(f)
 	assert_eq(f.g.action_of(0), &"choke_sink")
-	_run(f, GrappleData.CHOKE_SINK_TIME)
+	_run(f, GrappleSystem.sink_time(f.a.attributes))
 	assert_true(f.g.choke_active)
 	assert_true(_has(f, &"choke", 0))
 	assert_eq(f.g.action_of(0), &"choking")
@@ -453,7 +453,7 @@ func test_rnc_finishes_the_fight() -> void:
 func test_hand_fighting_escapes_the_choke() -> void:
 	var f := _ground(&"back", 0, &"striker", &"bjj")
 	f.a.commands.grapple = &"advance"
-	_run(f, GrappleData.CHOKE_SINK_TIME + DT)
+	_run(f, GrappleSystem.sink_time(f.a.attributes) + DT)
 	assert_true(f.g.choke_active)
 	f.b.commands.block = true
 	var steps := 0
@@ -595,7 +595,7 @@ func test_escape_during_the_sink_does_not_erase_a_locked_choke() -> void:
 	f.b.commands.grapple = &"advance"
 	_step(f)
 	assert_eq(f.g.action_of(1), &"escape", "escape started during the sink")
-	_run(f, GrappleData.CHOKE_SINK_TIME)
+	_run(f, GrappleSystem.sink_time(f.a.attributes))
 	assert_true(f.g.choke_active)
 	assert_eq(f.g.action_of(1), &"", "the escape is lost when the choke locks")
 	_run(f, GrappleData.ESCAPE_TIME)
@@ -640,7 +640,7 @@ func test_simultaneous_presses_do_not_depend_on_resolve_order() -> void:
 func test_body_hurt_fighter_can_hand_fight_and_block_a_choke() -> void:
 	var f := _ground(&"back", 0, &"bjj", &"striker")
 	f.a.commands.grapple = &"advance"
-	_run(f, GrappleData.CHOKE_SINK_TIME + DT)
+	_run(f, GrappleSystem.sink_time(f.a.attributes) + DT)
 	assert_true(f.g.choke_active)
 	f.b.combat.body_hurt = 5.0
 	f.b.commands.block = true
@@ -745,3 +745,34 @@ func test_fight_over_without_winner_does_not_crash() -> void:
 	f.sys.winner = -1
 	_run(f, GrappleData.POST_FIGHT_STANDUP_DELAY + 0.5)
 	assert_eq(f.g.state, &"mount")
+
+
+func test_submission_skill_sinks_faster_and_holds_the_back() -> void:
+	var bjj: Dictionary = FighterAttributes.ARCHETYPES[&"bjj"].attributes
+	var wre: Dictionary = FighterAttributes.ARCHETYPES[&"wrestler"].attributes
+	assert_lt(GrappleSystem.sink_time(bjj), GrappleSystem.sink_time(wre) - 0.05, "BJJ sinks faster")
+	assert_gt(GrappleSystem.sink_chance(bjj, bjj, false), GrappleSystem.sink_chance(wre, bjj, false) + 0.2)
+	# Escaping the back of a choke specialist is harder than the plain hold.
+	var plain := GrappleData.ESCAPE_BASE - float(GrappleData.POSITION_HOLD[&"back"])
+	assert_close(GrappleSystem.escape_chance(bjj, bjj, &"back"),
+			plain - GrappleData.BACK_HOLD_SUB_MUL * 0.96, 4)
+
+
+func test_clinch_reach_keeps_half_a_guard() -> void:
+	var f := _duel(0.9)
+	f.g.force_roll = 0.99
+	f.a.commands.block = true
+	_run(f, 0.3)
+	f.a.commands.grapple = &"clinch"
+	_run(f, 0.1)
+	assert_eq(f.g.action_of(0), &"clinch_reach")
+	assert_near(f.a.combat.guard, GrappleData.CLINCH_REACH_GUARD, 1e-6)
+
+
+func test_back_take_and_getup_scale_with_submission_skill() -> void:
+	var bjj: Dictionary = FighterAttributes.ARCHETYPES[&"bjj"].attributes
+	var wre: Dictionary = FighterAttributes.ARCHETYPES[&"wrestler"].attributes
+	assert_gt(GrappleSystem.advance_chance(bjj, wre, false, false, true),
+			GrappleSystem.advance_chance(bjj, wre, false, false) + 0.4, "BJJ takes the back from mount")
+	assert_lt(GrappleSystem.getup_chance(wre, bjj), GrappleSystem.getup_chance(wre, wre) - 0.05,
+			"harder to get up under a submission specialist")

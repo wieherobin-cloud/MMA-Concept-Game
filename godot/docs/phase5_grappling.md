@@ -70,6 +70,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Reach: `CLINCH_REACH_TIME` 0.25 s, then roll chance `0.6 + (att(wrestling) - opp.att(wrestling)) * 0.6`.
 - Success: clinch, with the attacker as `control`.
 - Failure: action `&"whiff"` for 0.4 s, no new actions during it.
+- The guard stays half up during the reach (guard weight capped at `CLINCH_REACH_GUARD` 0.5).
 - Cost: 4 stamina.
 
 **Clinch break** (`&"clinch"` in the clinch, either fighter):
@@ -106,10 +107,10 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 
 | action | who | time | chance |
 | --- | --- | --- | --- |
-| `&"advance"` | top | `ADVANCE_TIME` 0.7 s | `0.45 + (att(ground_control) - opp.att(ground_control)) * 0.8 + 0.15 if bottom covers up - 0.1 if bottom is in guard (closed guard is hard to pass)` |
-| `&"escape"` | bottom | `ESCAPE_TIME` 0.8 s | `0.35 + (att(ground_control) - opp.att(ground_control)) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.1 |
+| `&"advance"` | top | `ADVANCE_TIME` 0.7 s | `0.45 + (att(ground_control) - opp.att(ground_control)) * 0.8 + 0.15 if bottom covers up - 0.1 if bottom is in guard (closed guard is hard to pass)`; mount → back (taking the back) also `+ (att(submission_attack) - 0.5) * 1.0` |
+| `&"escape"` | bottom | `ESCAPE_TIME` 0.8 s | `0.35 + (att(ground_control) - opp.att(ground_control)) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.2 + 0.15 × top's att(submission_attack) |
 | `&"sweep"` | bottom, guard or half guard | `SWEEP_TIME` 0.7 s | `0.25 + (att(ground_control) - opp.att(ground_control)) * 0.45 + (0.1 if guard)`; not within `SWEEP_COOLDOWN` 2 s after a successful sweep (either fighter) |
-| `&"getup"` | bottom, guard only | `GETUP_TIME` 1.0 s | `0.5 + (att(takedown_defense) - opp.att(ground_control)) * 0.6` |
+| `&"getup"` | bottom, guard only | `GETUP_TIME` 1.0 s | `0.5 + (att(takedown_defense) - opp.att(ground_control)) * 0.6 - (opp.att(submission_attack) - 0.5) * 0.3` (getting up under a submission specialist risks the back) |
 | `&"standup"` | top | 0.5 s | always (disengage) |
 
 - **Advance success:** next rung. In `&"back"`, advance starts the choke instead of moving up a rung (see below).
@@ -132,18 +133,18 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 | `knee` | clinch | 0.25 | 0.3 | body | 7 | |
 | `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
 
-- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.6, half_guard 0.8, side_control 1.0, mount 1.3, back 0.9, clinch 1.0.
+- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.6, half_guard 0.8, side_control 1.0, mount 1.3, back 0.9, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
 - **Stamina cost:** 3 per strike for the attacker.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
 - **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO. If the defender's daze is ≥ the knockdown threshold, the hit also counts toward `ground_hurt`. At 3 such hits in a row without the bottom improving position, the referee stops the fight: `&"tko"`.
 
 **Rear-naked choke** (`&"advance"` by top in `&"back"`):
-1. **Sink in:** action `&"choke_sink"` for 0.6 s. Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8`, −0.2 if the bottom held block during the sink.
+1. **Sink in:** action `&"choke_sink"` for `0.6 × (1.3 - 0.5 × att(submission_attack))` s (BJJ 0.49 s, wrestler 0.59 s). Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8 + (att(submission_attack) - 0.5) * 0.4`, −0.2 if the bottom held block during the sink.
 2. **Failure:** nothing happens. Choke cooldown 3 s.
 3. **Success:** the choke is locked (`choke_active`, `choke` = 0.15).
-   - `choke` rises by `0.16 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block.
-   - Each bottom `&"advance"` press (hand fighting) lowers it by `0.018 × (0.4 + att(submission_defense))` and costs the bottom 2 stamina.
+   - `choke` rises by `0.13 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block.
+   - Each bottom `&"advance"` press (hand fighting) lowers it by `0.03 × (0.4 + att(submission_defense))` and costs the bottom 2 stamina.
    - The top loses 2 stamina per second while choking.
    - `choke ≥ 1` → **tap**: `fight_over`, `method = &"submission"`, winner = top.
    - `choke ≤ 0`, or the top's stamina reaches 0 → the choke is broken. Stay in `&"back"`, choke cooldown 4 s, top −10 stamina.

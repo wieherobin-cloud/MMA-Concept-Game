@@ -16,18 +16,24 @@ extends RefCounted
 ## Only the pelvis and root translations are transferred (scaled by the hip-height ratio);
 ## other bones keep the target's bone lengths.
 
+##
+## Several libraries share this code: UAL1 (default, SCENE_PATH) and UAL2 (UAL2_SCENE_PATH,
+## same mannequin skeleton): `UalClipSampler.new(UalClipSampler.UAL2_SCENE_PATH)`.
+
 const SCENE_PATH := "res://assets/animations/ual1/UAL1_Standard.glb"
 const RM_LIBRARY_PATH := "res://assets/animations/ual1/UAL1_Standard_RM.glb"
+const UAL2_SCENE_PATH := "res://assets/animations/ual2/UAL2_Standard.glb"
+const UAL2_RM_LIBRARY_PATH := "res://assets/animations/ual2/UAL2_Standard_RM.glb"
 
 const T_POS := 0
 const T_ROT := 1
 
-## Library (in-place clips) and the source skeleton's rests, shared by all samplers.
-static var _lib: AnimationLibrary = null
-static var _src_rest_local: Dictionary = {}   # bone name -> Transform3D (local rest)
-static var _src_rest_global: Dictionary = {}  # bone name -> Transform3D (global rest)
-static var _src_parent: Dictionary = {}       # bone name -> parent bone name ("" = none)
+## Per library scene path: { lib, rest_local, rest_global, parent } (shared by all samplers).
+##   lib: AnimationLibrary (in-place clips); rest_local / rest_global: bone name ->
+##   Transform3D of the source skeleton; parent: bone name -> parent name ("" = none).
+static var _sources: Dictionary = {}
 
+var source_path := SCENE_PATH
 var skeleton: Skeleton3D
 ## Leave finger bones alone (FighterRig curls them into fists inside the gloves).
 var skip_fingers := true
@@ -37,6 +43,10 @@ var in_place := true
 ## Target / source pelvis height.
 var hip_scale := 1.0
 
+var _lib: AnimationLibrary = null
+var _src_rest_local: Dictionary = {}
+var _src_rest_global: Dictionary = {}
+var _src_parent: Dictionary = {}
 var _tgt_rest_global: Array[Transform3D] = []
 ## Per clip: binding arrays (see _bind).
 var _bindings: Dictionary = {}
@@ -44,22 +54,35 @@ var _root_bone := -1
 var _pelvis_bone := -1
 
 
-static func library() -> AnimationLibrary:
-	_load_source()
-	return _lib
+func _init(scene_path := SCENE_PATH) -> void:
+	source_path = scene_path
 
 
-static func _load_source() -> void:
-	if _lib != null:
-		return
-	var ps := load(SCENE_PATH) as PackedScene
+## The RM library that belongs to a scene path ("" if unknown).
+static func rm_path_for(scene_path: String) -> String:
+	if scene_path == SCENE_PATH:
+		return RM_LIBRARY_PATH
+	if scene_path == UAL2_SCENE_PATH:
+		return UAL2_RM_LIBRARY_PATH
+	return ""
+
+
+static func library(scene_path := SCENE_PATH) -> AnimationLibrary:
+	var s := _load_source(scene_path)
+	return s.lib if not s.is_empty() else null
+
+
+static func _load_source(scene_path: String) -> Dictionary:
+	if _sources.has(scene_path):
+		return _sources[scene_path]
+	var ps := load(scene_path) as PackedScene
 	if ps == null:
-		push_error("UalClipSampler: cannot load " + SCENE_PATH)
-		return
+		push_error("UalClipSampler: cannot load " + scene_path)
+		return {}
 	var inst := ps.instantiate()
 	var player := inst.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
-	_lib = player.get_animation_library(&"")
 	var sk := inst.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	var s := { lib = player.get_animation_library(&""), rest_local = {}, rest_global = {}, parent = {} }
 	var glob: Array[Transform3D] = []
 	glob.resize(sk.get_bone_count())
 	for i in sk.get_bone_count():
@@ -68,15 +91,17 @@ static func _load_source() -> void:
 		var r := sk.get_bone_rest(i)
 		glob[i] = r if parent < 0 else glob[parent] * r
 		var n := sk.get_bone_name(i)
-		_src_rest_local[n] = r
-		_src_rest_global[n] = glob[i]
-		_src_parent[n] = sk.get_bone_name(parent) if parent >= 0 else ""
+		s.rest_local[n] = r
+		s.rest_global[n] = glob[i]
+		s.parent[n] = sk.get_bone_name(parent) if parent >= 0 else ""
 	inst.free()
+	_sources[scene_path] = s
+	return s
 
 
-static func clip_names() -> PackedStringArray:
+static func clip_names(scene_path := SCENE_PATH) -> PackedStringArray:
 	var out := PackedStringArray()
-	var lib := library()
+	var lib := library(scene_path)
 	if lib == null:
 		return out
 	for n in lib.get_animation_list():
@@ -86,20 +111,35 @@ static func clip_names() -> PackedStringArray:
 
 ## Godot's importer strips the "_Loop" suffix of the glTF names ("Idle_Loop" -> "Idle") and
 ## sets the loop mode instead; Sword_Idle has no suffix and is still a loop.
-static func is_loop_clip(clip: StringName) -> bool:
-	var lib := library()
+static func is_loop_clip(clip: StringName, scene_path := SCENE_PATH) -> bool:
+	var lib := library(scene_path)
 	if lib == null or not lib.has_animation(clip):
 		return false
 	return lib.get_animation(clip).loop_mode != Animation.LOOP_NONE or String(clip) == "Sword_Idle"
 
 
-static func source_bone_names() -> PackedStringArray:
-	_load_source()
-	return PackedStringArray(_src_rest_local.keys())
+static func source_bone_names(scene_path := SCENE_PATH) -> PackedStringArray:
+	var s := _load_source(scene_path)
+	return PackedStringArray(s.rest_local.keys()) if not s.is_empty() else PackedStringArray()
+
+
+## Source skeleton global rest of a bone (for rest comparisons between libraries).
+static func source_rest_global(bone: String, scene_path := SCENE_PATH) -> Transform3D:
+	var s := _load_source(scene_path)
+	return s.rest_global.get(bone, Transform3D.IDENTITY) if not s.is_empty() else Transform3D.IDENTITY
+
+
+func is_loop(clip: StringName) -> bool:
+	return is_loop_clip(clip, source_path)
 
 
 func setup(skel: Skeleton3D) -> void:
-	_load_source()
+	var s := _load_source(source_path)
+	if not s.is_empty():
+		_lib = s.lib
+		_src_rest_local = s.rest_local
+		_src_rest_global = s.rest_global
+		_src_parent = s.parent
 	skeleton = skel
 	_tgt_rest_global.resize(skel.get_bone_count())
 	for i in skel.get_bone_count():
@@ -177,7 +217,7 @@ func sample(clip: StringName, t: float, weight := 1.0) -> void:
 	var a: Animation = d.anim
 	if a == null:
 		return
-	var tt := fposmod(t, a.length) if is_loop_clip(clip) else clampf(t, 0.0, a.length)
+	var tt := fposmod(t, a.length) if is_loop(clip) else clampf(t, 0.0, a.length)
 	var tracks: PackedInt32Array = d.tracks
 	var types: PackedInt32Array = d.types
 	var bones: PackedInt32Array = d.bones

@@ -66,6 +66,14 @@ var _strike_env := 0.0
 var _kick_env := 0.0
 var _bounce_amp := 0.0
 var _bounce_hz := 1.0
+## Bounce on the balls of the feet: heel lift scale (style), tempo drift, ankle-to-ball
+## distance and height of each foot (rest).
+var _heels := 0.0
+var _bounce_jitter := 1.6
+var _ball_len: Array[float] = [0.13, 0.13]
+var _ball_h: Array[float] = [-0.06, -0.06]
+const HEEL_BASE := 0.012
+const HEEL_BOUNCE := 0.02
 var _standing := FighterPose.new()
 var _limp := 0.0
 var _limp_leg := 0
@@ -89,12 +97,11 @@ var _from_down := false
 var _rocked_s := Vector2.ZERO
 var _body_s := Vector2.ZERO
 var _limp_s := Vector2.ZERO
-# Hit reaction of this frame (delta pose); when the next hit lands, the reaction still
-# running is carried and faded out under the new one.
+# Hit layer of this frame (delta pose); _hit_last_age detects a new hit (stagger start).
+## Hit reactions (head / body / legs / blocked, body hurt and stun): scripts/animation/hit_reactions.gd.
+var hit_reactions := HitReactions.new()
 var _hit_d := FighterPose.new()
 var _hit_prev := FighterPose.new()
-var _hit_carry := FighterPose.new()
-var _hit_carry_t := 1.0
 var _hit_last_age := INF
 # Strike channel groups: 1 = moves with the striking limb, 0 = moves with the torso.
 var _mask_punch := PackedByteArray()
@@ -109,6 +116,8 @@ var _o_gloves := Vector3.ZERO
 var _o_guard := 0.0
 ## Last visual contact correction of the strike effector (model space, for tests).
 var contact_shift := Vector3.ZERO
+var _c_dir := Vector3.FORWARD
+var _c_mask := 0
 # Secondary motion: spring-filtered torso / head channels (x = filtered value, v = velocity).
 var secondary_enabled := true
 var _sec_x := PackedVector3Array()
@@ -118,9 +127,27 @@ var _sec_init := false
 var _strike_hold := 0.0
 # Idle noise (layered simplex noise, seeded per fighter).
 var _noise := FastNoiseLite.new()
-## Hybrid clip layer (UAL1 clips in goal space, docs/ual1_hybrid_plan.md): KO fall, hit
-## recoil detail, idle torso micro-motion. Baked on first use.
+## Hybrid clip layer (UAL1 clips in goal space, docs/ual1_hybrid_plan.md), baked on first
+## use. `clip_ko_enabled`: Death01 as the KO fall (on: knees fold and the body collapses
+## instead of tipping over like a plank, see build/loops/compare_before_clips_ko.png).
+## `clip_layer_enabled`: also hit recoil detail and idle torso micro-motion (off: no visible
+## gain over the procedural layers in the loops).
+var clip_ko_enabled := true
 var clip_layer_enabled := false
+## UAL2 (docs/ual2_clips.md). `clip_getup_enabled`: LayToIdle as the get-up from the back
+## (not after a KO). `clip_stagger_enabled`: Idle_Shield_Break on heavy unblocked head hits
+## (strength >= STAGGER_MIN) and on the rocked onset (torso and neck only).
+var clip_getup_enabled := true
+var clip_stagger_enabled := false
+## Kicking foot at contact (see _build_strike): extra pitch (pointed) and twist about the shin.
+## Measured at contact (striker): shin-foot angle 26 -> 40 deg (anatomical pointed foot), body
+## kick toes level (y 0.20 -> 0.00) with the instep facing the direction of travel.
+var kick_plantar := -0.25
+var kick_turn := 0.5
+## Head kick: the shin rises steeply into the target, so the foot needs more twist for
+## level toes (with the knee turned over flat, pose_library _build_kick): toes y +0.48 ->
+## +0.05 at contact, ankle path unchanged.
+var kick_turn_head := 1.0
 var clips := ClipLayer.new()
 var _clip_tried := false
 var _ko_t := 0.0
@@ -136,8 +163,15 @@ func setup(r: FighterRig, library: PoseLibrary, height_scale: float, time_seed: 
 	_noise.seed = int(time_seed * 1000.0) + 17
 	_bounce_amp = float(lib.style.bounce)
 	_bounce_hz = float(lib.style.bounce_hz)
+	_heels = float(lib.style.get("heels", 0.0))
+	_bounce_jitter = float(lib.style.get("jitter", 1.6))
+	for s in 2:
+		var bo: Vector3 = rig.rest_g[rig.b_ball[s]].origin - rig.rest_g[rig.b_foot[s]].origin
+		_ball_len[s] = maxf(Vector2(bo.x, bo.z).length(), 0.05)
+		_ball_h[s] = bo.y
 	downs.build(lib)
 	grapples.build(lib, downs)
+	hit_reactions.setup(lib)
 	pose.assign(lib.stance)
 	_mask_punch.resize(FighterPose.COUNT)
 	for s in 2:
@@ -216,13 +250,16 @@ func _secondary(dt: float, p: FighterPose) -> void:
 
 func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimState) -> void:
 	_time += dt
-	if clip_layer_enabled and not _clip_tried:
+	if _clips_wanted() and not _clip_tried:
 		_clip_tried = true
 		clips.setup(rig)
 	if _time > 10000.0:
 		_time -= 10000.0
 	# Fighter-local velocity -> model space (x = left = -right).
 	var vel := Vector3(-loco_right, 0.0, loco_forward) / _height
+	_loco_vel = vel
+	if anim != null:
+		_yaw_now = anim.self_yaw
 	var speed := vel.length()
 	var k_move := 1.0 - exp(-10.0 * dt)
 	_gait_w += (clampf(speed / 0.25, 0.0, 1.0) - _gait_w) * k_move
@@ -250,6 +287,9 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	p.v[FighterPose.HIP_POS] += Vector3(0.0, -absf(_lean.x) * 0.015, 0.0)
 
 	# 2. Strike layer.
+	_strike_home[0] = Vector3.ZERO
+	_strike_home[1] = Vector3.ZERO
+	_strike_step_t = -1.0
 	_build_strike(dt, anim)
 	p.add_scaled(_strike_out, 1.0)
 
@@ -277,6 +317,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 
 	# 6. Hit reaction.
 	_hit(dt, p, anim)
+	# Blocked hits: HitReactions._blocked_reaction (the old _block_absorb layer is unused).
 
 	# 7. Damage states and celebration.
 	root_xf = Transform3D.IDENTITY
@@ -294,7 +335,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_g_fix_t = GRAPPLE_FIX_TIME
 		_was_down = true
 		_standing.assign(p)
-		if clip_layer_enabled and clips.ready and anim.ko and anim.fall_kind != &"front":
+		if (clip_layer_enabled or clip_ko_enabled) and clips.ready and anim.ko and anim.fall_kind != &"front":
 			# KO: Death01 (buckling knees, collapse with weight), then lying as the clip ends.
 			var falling := anim.down_state == &"falling"
 			if falling:
@@ -306,6 +347,9 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 			root_xf = Transform3D.IDENTITY
 			if not falling:
 				downs._down_life(anim, p, _time, maxf(anim.down_time, 0.0))
+		elif clip_getup_enabled and clips.ready2 and not anim.ko and anim.fall_kind == &"back" \
+				and anim.down_state == &"getting_up":
+			root_xf = _clip_getup(anim, p)
 		else:
 			root_xf = downs.evaluate(anim, _standing, p, _time)
 		_keep_goals_above_floor(p)
@@ -345,6 +389,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		rig.floor_on = false
 		_lift_root()
 	else:
+		_keep_feet_in_reach(p)
 		rig.apply(p)
 		floor_clearance = 1.0
 
@@ -395,56 +440,262 @@ func _apply_fix(dt: float, p: FighterPose) -> void:
 	_g_fix_t += dt
 
 
+## MMA footwork: step-drag. The foot on the side of the travel direction steps first
+## (forward: lead foot, backward: rear foot, sideways: the outside foot), the other foot
+## follows right after it lands and restores the stance; between the steps both feet are
+## planted. Planted feet are pinned to the world: they move exactly against the body's
+## velocity and turn with the fighter's yaw (pivot), so they never slide; a foot whose
+## position or angle has drifted too far takes a step. When the fighter stops, a recovery
+## step (bigger error first) brings both feet back to the stance. Feet never cross: both
+## take the same step, the leader first, and lateral steps are shorter.
+const STEP_TIME := 0.15
+const STEP_DRAG_DELAY := 0.02
+const PIVOT_STEP := 0.45
+## A planted foot further than this from its stance spot must step (leg reach).
+const REACH_STEP := 0.35
+var _step_time := STEP_TIME
+var _fo: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _f_yaw: Array[float] = [0.0, 0.0]
+var _f_u: Array[float] = [-1.0, -1.0]
+var _f_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _f_yaw_from: Array[float] = [0.0, 0.0]
+var _f_home: Array[bool] = [false, false]
+var _f_disp: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Stance spot shift of each foot asked by a punch (its reach-assist step), and the shift
+## the last strike step went to.
+var _strike_home: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _sh_land: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Step time of a strike step (lands by contact) and the second foot of a strike step
+## (drags in once the first is DRAG_AT through its swing).
+var _strike_step_t := -1.0
+var _strike_drag := -1
+## Per step: spot shift captured at lift-off, frames done / total (a step lasts a whole
+## number of frames, so touchdown lands exactly on its planned world spot).
+var _f_sh: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _f_k: Array[int] = [0, 0]
+var _f_n: Array[int] = [1, 1]
+var _f_to: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Strike shift each foot's current spot carries (blends from the old to the new one
+## during a step); the hips' support centre leaves it out (the strike keys move the hips).
+var _f_sh_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _sp: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Leader swing progress at which the follower lifts.
+const DRAG_AT := 0.25
+## Double support between step-drag cycles (s) and where the leader goes again (fraction
+## of the half stride still ahead of the stance spot).
+const STEP_GAP := 0.05
+const LEAD_TRIGGER := 0.2
+var _loco_dt := 1.0 / 60.0
+var _drag := -1
+var _drag_t := 0.0
+var _land := 0.0
+var _mid_s := Vector3.ZERO
+var _loco_vel := Vector3.ZERO
+var _yaw_prev := INF
+var _yaw_now := 0.0
+
+
 func _locomotion(dt: float, speed: float, p: FighterPose) -> void:
-	# Stride: one cycle = two steps; each foot is planted for half a cycle, during which it
-	# travels step_len backwards relative to the body -> cycle rate = speed / (2 * step_len).
-	var target_len := 0.2 + 0.1 * speed
-	_step_len += (target_len - _step_len) * (1.0 - exp(-4.0 * dt))
-	# Lateral steps are shorter so the feet do not cross; the cadence rises to match and the
-	# step keeps the exact travel direction, so a planted foot moves at exactly the body
-	# velocity (no skating).
-	var dl := maxf(Vector2(_dir.x * 0.65, _dir.z).length(), 0.3)
-	var dir := _dir * dl
-	_phase = fposmod(_phase + speed / (2.0 * _step_len * dl) * dt, 1.0)
-	# Punches keep the gait (stepping jabs); kicks take the legs.
-	var w := _gait_w * (1.0 - _kick_env)
-	if w < 0.001:
-		return
-	var lift_h := 0.035 + 0.015 * minf(speed, 3.0)
-	# Limp: the hurt leg is planted for a shorter part of the cycle (weight comes off it)
-	# and so takes a shorter step; the healthy leg a longer one. Each planted foot still
-	# moves at exactly the body speed (no skating): step = 2 * step_len * stance fraction.
-	# The hurt leg's stance starts when the healthy leg lifts, so one foot is always down.
-	var sf_h := 0.5 + 0.15 * _limp
-	var sf_d := 1.0 - sf_h
+	var vel := _loco_vel
+	_loco_dt = maxf(dt, 1e-4)
+	# Kicks take the legs (the kick keys move the feet and return them to the stance).
+	var free := 1.0 - _kick_env
+	# Yaw since the last frame: planted feet stay where they are in the world (pivot).
+	var dyaw := 0.0
+	if _yaw_prev != INF:
+		dyaw = wrapf(_yaw_now - _yaw_prev, -PI, PI)
+	_yaw_prev = _yaw_now
+	if absf(dyaw) > 0.6:
+		# Teleport / reset: start from the stance.
+		dyaw = 0.0
+		for s in 2:
+			_fo[s] = Vector3.ZERO
+			_f_yaw[s] = 0.0
+			_f_u[s] = -1.0
+		_drag = -1
+	var turn := Basis(Vector3.UP, -dyaw)
+	var dirn := vel.normalized() if speed > 0.05 else Vector3.ZERO
+	# Step: half a stride each side of the stance spot; shorter sideways.
+	# Step time shortens with speed; the stride is long enough that one leader + follower
+	# pair (plus a short double support) covers the distance the body travels meanwhile.
+	var lat := absf(dirn.x)
+	_step_time = clampf(0.16 - 0.04 * speed, 0.09, 0.16)
+	# Step-drag cadence: the follower lifts at DRAG_AT of the leader's swing and the leader
+	# goes again soon after it lands, so one cycle is ~(1 + DRAG_AT) step times plus a short
+	# double support. Short strides at a high cadence keep the stance length (no lunge).
+	var half := clampf(0.5 * speed * ((1.0 + DRAG_AT) * _step_time + STEP_GAP), 0.06, 0.15 - 0.03 * lat)
+	var lead_s := 0
+	if speed > 0.05:
+		var sl: Vector3 = lib.stance.v[FighterPose.FOOT_L] - lib.stance.v[FighterPose.FOOT_R]
+		lead_s = 0 if dirn.dot(Vector3(sl.x, 0.0, sl.z)) >= 0.0 else 1
+	var swinging := _f_u[0] >= 0.0 or _f_u[1] >= 0.0
 	for s in 2:
-		var hurt := s == _limp_leg and _limp > 0.0
-		var sf := sf_d if hurt else sf_h
-		var off: float
-		if _limp_leg == 1:
-			off = 0.0 if s == 0 else -sf_h
+		var home: Vector3 = lib.stance.v[FighterPose.FOOT_L + s]
+		home.y = 0.0
+		if _f_u[s] < 0.0:
+			# Planted: pinned to the mat.
+			_fo[s] = turn * (home + _fo[s]) - home - vel * dt
+			_f_yaw[s] -= dyaw
+			if free < 0.5:
+				_fo[s] *= 1.0 - minf(1.0, 12.0 * dt)
+				_f_yaw[s] *= 1.0 - minf(1.0, 12.0 * dt)
+	# Start steps. Errors are measured from each foot's spot: the stance spot shifted by a
+	# punch's step (_strike_home).
+	var sh := _strike_home
+	var strike_step := false
+	if free > 0.5:
+		# A punch moved a foot's spot (step-in jab, cross pivot): that foot steps there now
+		# (timed to land by contact), and back in the recovery. The second foot drags in
+		# behind the first.
+		var want := [false, false]
+		for s in 2:
+			want[s] = (sh[s] - _sh_land[s]).length() > 0.03
+		if _strike_drag >= 0:
+			var o := 1 - _strike_drag
+			if _f_u[_strike_drag] < 0.0 and (_f_u[o] < 0.0 or _f_u[o] >= DRAG_AT):
+				if want[_strike_drag]:
+					_sh_land[_strike_drag] = sh[_strike_drag]
+					_start_step(_strike_drag, false, _strike_step_t)
+				_strike_drag = -1
+			strike_step = true
+		elif not swinging and (want[0] or want[1]):
+			# The lead foot (larger shift) first.
+			var s := 0 if (want[0] and (not want[1] or sh[0].length() - _sh_land[0].length() >= sh[1].length() - _sh_land[1].length())) else 1
+			_sh_land[s] = sh[s]
+			_start_step(s, false, _strike_step_t)
+			if want[1 - s]:
+				_strike_drag = 1 - s
+			_drag = -1
+			strike_step = true
+		swinging = _f_u[0] >= 0.0 or _f_u[1] >= 0.0
+	# The follower (drag) lifts when the leader is DRAG_AT through its swing: overlapping
+	# steps keep the stance length nearly constant.
+	if _drag >= 0 and free > 0.5 and _f_u[_drag] < 0.0:
+		var lo := 1 - _drag
+		if _f_u[lo] < 0.0 or _f_u[lo] >= DRAG_AT:
+			_start_step(_drag, speed > 0.05)
+			_drag = -1
+		swinging = true
+	if free > 0.5 and not swinging and not strike_step and _drag < 0:
+		if speed > 0.05:
+			# The leader steps when it has fallen half a stride behind or drifted sideways;
+			# the follower when it is far behind on its own (after a change of direction).
+			for k in 2:
+				var s := lead_s if k == 0 else 1 - lead_s
+				var es := _fo[s] - sh[s]
+				var along := es.dot(dirn)
+				var off := (es - dirn * along).length()
+				var limit := -half * LEAD_TRIGGER if k == 0 else half * 1.6
+				if along < -limit or off > half * 1.2 or absf(_f_yaw[s]) > PIVOT_STEP \
+						or es.length() > REACH_STEP - 0.07 * lat:
+					_start_step(s, true)
+					if k == 0:
+						_drag = 1 - s
+						_drag_t = 0.0
+					break
 		else:
-			off = 0.5 - sf_h if s == 0 else 0.5
-		var frac := fposmod(_phase + off, 1.0)
-		var o: float
+			# Recovery: the foot furthest from its stance spot steps home first.
+			var e0 := (_fo[0] - sh[0]).length() + absf(_f_yaw[0]) * 0.1
+			var e1 := (_fo[1] - sh[1]).length() + absf(_f_yaw[1]) * 0.1
+			var s := 0 if e0 >= e1 else 1
+			if maxf(e0, e1) > 0.03:
+				_start_step(s, false)
+				if minf(e0, e1) > 0.03:
+					_drag = 1 - s
+					_drag_t = 0.0
+	# Swing.
+	var lift_h := 0.022 + 0.012 * minf(speed, 3.0)
+	for s in 2:
 		var lift := 0.0
-		if frac < sf:
-			o = 0.5 - frac / sf
-			if hurt:
-				# Hitch: the hips dip while the hurt leg carries weight.
-				p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.03 * _limp * w * sin(PI * frac / sf), 0.0)
-		else:
-			var u := (frac - sf) / (1.0 - sf)
-			o = -0.5 + _smooth(u)
-			lift = sin(PI * u) * lift_h * (1.0 - 0.6 * _limp if hurt else 1.0)
+		if _f_u[s] >= 0.0:
+			_f_k[s] += 1
+			_f_u[s] = float(_f_k[s]) / float(_f_n[s])
+			var u := minf(_f_u[s], 1.0)
+			var t_left := float(_f_n[s] - _f_k[s]) * dt
+			var to := _f_sh[s]
+			if not _f_home[s]:
+				var o := 1 - s
+				if s != lead_s and _f_u[o] < 0.0:
+					# Follower, leader down: lands where the stance is restored next to it.
+					to = _fo[o] - _f_sh[o] + _f_sh[s] - vel * t_left
+				elif s != lead_s and not _f_home[o]:
+					# Follower, leader still in the air: next to where it will land.
+					var t_left_o := float(_f_n[o] - _f_k[o]) * dt
+					to = _f_to[o] - _f_sh[o] + _f_sh[s] - vel * maxf(t_left - t_left_o, 0.0)
+				else:
+					to = dirn * half + _f_sh[s]
+			# The swing is planned in the world (relative to the lift-off point): smootherstep,
+			# so the foot leaves and settles onto the mat at zero world speed and acceleration.
+			# _f_disp = body travel since lift-off; at touchdown it will be d_land.
+			var su := _smooth(u)
+			_f_disp[s] += vel * dt
+			_f_to[s] = to
+			var d_land := _f_disp[s] + vel * t_left
+			# Time warp: the travel is mostly done early and the foot settles (the frame
+			# before touchdown is within a few mm of the spot).
+			var uw := 1.0 - pow(1.0 - u, 1.4)
+			var ss := uw * uw * uw * (uw * (uw * 6.0 - 15.0) + 10.0)
+			_fo[s] = _f_from[s] - _f_disp[s] + (to - _f_from[s] + d_land) * ss
+			_sp[s] = _f_sh_from[s].lerp(_f_sh[s], ss)
+			_f_yaw[s] = lerpf(_f_yaw_from[s], 0.0, su)
+			lift = sin(PI * u) * lift_h
+			if _f_u[s] >= 1.0:
+				_f_u[s] = -1.0
+				_land = 1.0
+		if _f_u[s] < 0.0:
+			_sp[s] = _f_sh[s]
 		var ch := FighterPose.FOOT_L + s
-		p.v[ch] += (dir * (o * 2.0 * _step_len * sf) + Vector3(0.0, lift, 0.0)) * w
-	# Pelvis bob (lowest at mid-stance) and counter-rotation.
-	var c2 := cos(_phase * TAU * 2.0)
-	p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.012 * (0.5 + 0.5 * c2) * w, 0.0)
-	var sw := sin(_phase * TAU)
-	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, sw * 0.05 * w, 0.0)
-	p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.0, -sw * 0.04 * w, 0.0)
+		p.v[ch] += (_fo[s] + Vector3(0.0, lift, 0.0)) * free
+		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(0.0, _f_yaw[s] * free, 0.0)
+	# Hips ride over the feet: the weight goes onto the stepping side, the pelvis dips when
+	# a foot lands and turns a little with the feet's pivot.
+	# Support centre: a swinging foot carries little weight, so the hips move over the
+	# planted one (keeps it in reach and reads as a weight transfer).
+	var sw0 := 0.15 if _f_u[0] >= 0.0 else 1.0
+	var sw1 := 0.15 if _f_u[1] >= 0.0 else 1.0
+	var mid := ((_fo[0] - _sp[0]) * sw0 + (_fo[1] - _sp[1]) * sw1) / (sw0 + sw1)
+	_mid_s = _mid_s.lerp(mid, 1.0 - exp(-18.0 * dt))
+	mid = _mid_s
+	p.v[FighterPose.ADD_HIP_POS] += Vector3(mid.x * 0.6, -0.014 * _land, mid.z * 0.6) * free
+	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, (_f_yaw[0] + _f_yaw[1]) * 0.35 * free, 0.0)
+	p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.0, -(_f_yaw[0] + _f_yaw[1]) * 0.15 * free, 0.0)
+	_land *= exp(-dt / 0.09)
+
+
+## Planted feet out of leg reach (long stride, lunge, the pelvis riding over the other
+## foot) would make the IK lift the ankle off the mat and drag it. Instead the pelvis
+## sinks just enough that both planted feet can be reached (the knees take it).
+const REACH_KEEP := 0.985
+
+
+func _keep_feet_in_reach(p: FighterPose) -> void:
+	var hip: Vector3 = p.v[FighterPose.HIP_POS] + p.v[FighterPose.ADD_HIP_POS]
+	var drop := 0.0
+	for s in 2:
+		var foot: Vector3 = p.v[FighterPose.FOOT_L + s]
+		if foot.y > lib.stance.v[FighterPose.FOOT_L + s].y + 0.03:
+			continue
+		var hp := hip + (rig.hip_joint_pos[s] - rig.pelvis_pos)
+		var reach := rig.max_leg_reach(s) * REACH_KEEP
+		var d := foot - hp
+		var h2 := d.x * d.x + d.z * d.z
+		if h2 >= reach * reach or d.length_squared() <= reach * reach:
+			continue
+		drop = maxf(drop, -d.y - sqrt(reach * reach - h2))
+	if drop > 0.0:
+		p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -minf(drop, 0.12), 0.0)
+
+
+func _start_step(s: int, moving: bool, t_step := -1.0) -> void:
+	_f_u[s] = 0.0
+	_f_sh_from[s] = _f_sh[s]
+	_f_k[s] = 0
+	_f_n[s] = maxi(1, roundi((t_step if t_step > 0.0 else _step_time) / _loco_dt))
+	_f_sh[s] = _strike_home[s]
+	_f_disp[s] = Vector3.ZERO
+	_f_from[s] = _fo[s]
+	_f_yaw_from[s] = _f_yaw[s]
+	_f_home[s] = not moving
 
 
 ## Idle: layered noise instead of fixed sines, so the motion never visibly repeats. The
@@ -456,10 +707,14 @@ func _idle(p: FighterPose, sway: float) -> void:
 	var idle := (1.0 - _gait_w * 0.6) * sway
 	var nz := _noise
 	# Bounce: phase jitter (tempo drifts +-15 %) and amplitude 0.55..1.2 of the style's.
-	var ph := t * PI * _bounce_hz + 1.6 * nz.get_noise_1d(t * 0.22)
+	# A light style (striker) keeps a steady rhythm; heavy ones drift more.
+	var ph := t * PI * _bounce_hz + _bounce_jitter * nz.get_noise_1d(t * 0.22)
 	var sb := sin(ph)
-	var amp := _bounce_amp * (0.85 + 0.45 * nz.get_noise_1d(t * 0.17 + 31.0))
-	var bounce := (sb * sb - 0.5) * amp * idle
+	var amp := _bounce_amp * (1.0 + _bounce_jitter * 0.28 * nz.get_noise_1d(t * 0.17 + 31.0))
+	var h := sb * sb
+	var bounce := (h - 0.5) * amp * idle
+	if _heels > 0.0:
+		_bounce_heels(p, h, idle * (1.0 - _kick_env))
 	# Weight shift: slow wander plus a faster settle component.
 	var wx := 0.016 * nz.get_noise_1d(t * 0.21 + 57.0) + 0.005 * nz.get_noise_1d(t * 0.9 + 83.0)
 	var wz := 0.01 * nz.get_noise_1d(t * 0.27 + 101.0)
@@ -476,6 +731,38 @@ func _idle(p: FighterPose, sway: float) -> void:
 	p.v[FighterPose.NECK_ROT] += Vector3(0.025 * nz.get_noise_1d(t * 0.4 + 320.0), 0.05 * nz.get_noise_1d(t * 0.35 + 340.0), 0.0) * sway
 	if clip_layer_enabled and clips.ready:
 		clips.idle_delta(t, 0.5 * sway, p)
+
+
+## On the balls of the feet: the heels come off the mat (a little always, more at the top
+## of each bounce). The foot pitches about the ball, so the ball stays where it is on the
+## mat and the ankle rises; the toes bend back to stay flat.
+func _bounce_heels(p: FighterPose, h: float, w: float) -> void:
+	if w <= 0.001:
+		return
+	for s in 2:
+		var lift := (HEEL_BASE + HEEL_BOUNCE * h) * _heels * w
+		var rot: Vector3 = p.v[FighterPose.FOOT_L_ROT + s]
+		var L := _ball_len[s]
+		var hb := _ball_h[s]
+		# Pitch already in the pose (rear foot): extra pitch so the ankle rises by `lift`.
+		var th0 := rot.x
+		var y0 := L * sin(th0) + hb * (1.0 - cos(th0))
+		var th := asin(clampf((y0 + lift) / L, -0.9, 0.9))
+		var y1 := L * sin(th) + hb * (1.0 - cos(th))
+		var z0 := -hb * sin(th0) + L * (1.0 - cos(th0))
+		var z1 := -hb * sin(th) + L * (1.0 - cos(th))
+		var fwd := Basis(Vector3.UP, rot.y) * Vector3(0.0, 0.0, 1.0)
+		p.v[FighterPose.FOOT_L + s] += Vector3(0.0, y1 - y0, 0.0) + fwd * (z1 - z0)
+		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(th - th0, 0.0, 0.0)
+		var tz: Vector3 = p.v[FighterPose.TOES]
+		if s == 0:
+			tz.x += TOE_SIGN * (th - th0)
+		else:
+			tz.y += TOE_SIGN * (th - th0)
+		p.v[FighterPose.TOES] = tz
+
+
+const TOE_SIGN := -1.0
 
 
 ## Strike curve tuning (shape only; the simulation's phase times are untouched).
@@ -529,8 +816,19 @@ static func _strike_weights(time: float, t_s: float, t_a: float, t_r: float, win
 	return Vector3(wa, wb, arc)
 
 
-## Model-space point on the strike's hit path where the glove / foot surface first touches
-## the opponent's hurt volumes (or their raised gloves); INF vector if the path is clear.
+## Opponent volumes a strike can stop on (bit mask for _touch).
+const VOL_HEAD := 1
+const VOL_TORSO := 2
+const VOL_LEGS := 4
+const VOL_GLOVES := 8
+
+
+## Model-space point where the glove / foot surface first touches the strike's target zone
+## (or the raised gloves in front of the head); INF vector if the path is clear.
+## The path runs from the strike's start point towards its key target, but ends at the
+## centre of the zone when that is nearer (opponent closer than the key's reach): the
+## strike is fitted to the target (a close body kick folds and lands on the torso instead of
+## wrapping behind it, a close jab lands on the face). Sets _c_dir and _c_mask.
 func _contact_point(def: Dictionary, body: bool, tgt: Vector3, a: CombatAnimState) -> Vector3:
 	var h := _height
 	var oh := a.opp_height
@@ -548,19 +846,40 @@ func _contact_point(def: Dictionary, body: bool, tgt: Vector3, a: CombatAnimStat
 	_o_guard = a.opp_guard
 	var kick: bool = def.kind == &"kick"
 	var r := (0.075 if kick else 0.055) / h
-	var legs: bool = def.id == &"leg_kick"
 	var from := lib.to_model(def.from)
 	if body and def.can_target_body:
 		from.y += float(def.body_drop) * 0.5
-	if _touch(from, r, legs) <= 0.0:
+	# Target zone and its centre nearest to the key target.
+	var zone: StringName = &"body" if body else def.zone
+	var centre: Vector3
+	match zone:
+		&"head":
+			_c_mask = VOL_HEAD | VOL_GLOVES
+			if def.path == &"uppercut":
+				# Rises along the chest: must not cut through it on the way up.
+				_c_mask |= VOL_TORSO
+			centre = _o_head
+		&"legs":
+			_c_mask = VOL_LEGS
+			var lead := 0 if _seg_dist(tgt, _o_leg_a[0], _o_leg_b[0]) < _seg_dist(tgt, _o_leg_a[1], _o_leg_b[1]) else 1
+			centre = _seg_point(tgt, _o_leg_a[lead], _o_leg_b[lead])
+		_:
+			_c_mask = VOL_TORSO
+			centre = _seg_point(tgt, _o_torso_a, _o_torso_b)
+	var end := tgt
+	_c_dir = (tgt - from).normalized()
+	if (centre - from).dot(_c_dir) < (tgt - from).length():
+		end = centre
+		_c_dir = (centre - from).normalized()
+	if _touch(from, r, _c_mask) <= 0.0:
 		return from
-	# First touch along from -> target: coarse march (volumes are >= 0.17 m thick, so a
-	# 1/12 step cannot jump over one), then bisection.
+	# First touch along from -> end: coarse march (volumes are >= 0.17 m thick, so a 1/12
+	# step cannot jump over one), then bisection.
 	var lo := 0.0
 	var hi := -1.0
 	for i in range(1, 13):
 		var m := i / 12.0
-		if _touch(from.lerp(tgt, m), r, legs) <= 0.0:
+		if _touch(from.lerp(end, m), r, _c_mask) <= 0.0:
 			hi = m
 			break
 		lo = m
@@ -568,24 +887,34 @@ func _contact_point(def: Dictionary, body: bool, tgt: Vector3, a: CombatAnimStat
 		return Vector3.INF
 	for i in 14:
 		var m := (lo + hi) * 0.5
-		if _touch(from.lerp(tgt, m), r, legs) > 0.0:
+		if _touch(from.lerp(end, m), r, _c_mask) > 0.0:
 			lo = m
 		else:
 			hi = m
-	return from.lerp(tgt, lo)
+	return from.lerp(end, lo)
 
 
-## Surface distance from a sphere (centre p, radius r, model space) to the opponent volumes.
-func _touch(p: Vector3, r: float, legs: bool) -> float:
+## Surface distance from a sphere (centre p, radius r, model space) to the opponent volumes
+## in `mask` (VOL_*; the gloves only count while the guard is up).
+func _touch(p: Vector3, r: float, mask: int) -> float:
 	var h := _height
-	var d := p.distance_to(_o_head) - HitDetection.HEAD_RADIUS / h
-	d = minf(d, _seg_dist(p, _o_torso_a, _o_torso_b) - HitDetection.TORSO_RADIUS / h)
-	if legs:
+	var d := INF
+	if mask & VOL_HEAD:
+		d = p.distance_to(_o_head) - HitDetection.HEAD_RADIUS / h
+	if mask & VOL_TORSO:
+		d = minf(d, _seg_dist(p, _o_torso_a, _o_torso_b) - HitDetection.TORSO_RADIUS / h)
+	if mask & VOL_LEGS:
 		for s in 2:
 			d = minf(d, _seg_dist(p, _o_leg_a[s], _o_leg_b[s]) - HitDetection.LEG_RADIUS / h)
-	if _o_guard > 0.3:
+	if mask & VOL_GLOVES and _o_guard > 0.3:
 		d = minf(d, p.distance_to(_o_gloves) - 0.1 / h)
 	return d - r
+
+
+static func _seg_point(p: Vector3, a: Vector3, b: Vector3) -> Vector3:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
+	return a + ab * t
 
 
 static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
@@ -655,14 +984,37 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	var ch := (FighterPose.FOOT_L if is_kick else FighterPose.HAND_L) + keys.side
 	if wl.z > 0.0:
 		out.v[ch] += keys.arc * wl.z
+	if is_kick:
+		# Striking surface: the foot is pointed (plantar flexion) so the instep / shin, not
+		# the toes, meets the target, and turned about the shin so the instep faces it.
+		# Rotation only (about the ankle): the ankle path and the hit are unchanged.
+		var turn := kick_turn_head if anim.strike == &"head_kick" else kick_turn
+		out.v[FighterPose.FOOT_L_ROT + keys.side] += Vector3(kick_plantar, 0.0, turn * (1.0 if keys.side == 0 else -1.0)) * wl.y
 	if not is_kick:
-		# The reach assist steps the feet: lift them while they travel (a step and a drag
-		# on the ball of the foot) instead of gliding flat over the mat.
-		var bump := 4.0 * wt.y * (1.0 - wt.y)
+		# The reach assist's foot step goes through the step planner (_locomotion): a real
+		# step, lifted and then planted in the world, instead of the feet gliding over the
+		# mat with the strike weights. Only the horizontal part; heights stay in the keys.
 		for s in 2:
 			var fd: Vector3 = b.v[FighterPose.FOOT_L + s] - st.v[FighterPose.FOOT_L + s]
-			var hl := Vector2(fd.x, fd.z).length()
-			out.v[FighterPose.FOOT_L + s].y += bump * hl * (0.45 if s == 0 else 0.2)
+			fd.y = 0.0
+			var wf: float = wl.y if mask[FighterPose.FOOT_L + s] == 1 else wt.y
+			var o: Vector3 = out.v[FighterPose.FOOT_L + s]
+			out.v[FighterPose.FOOT_L + s] = Vector3(0.0, o.y, 0.0)
+			# In from the start of the strike (lands by contact), back home in the recovery.
+			var stepping_in := time < t_s + t_a + 0.35 * t_r
+			_strike_home[s] = fd if stepping_in and fd.length() > 0.001 else Vector3.ZERO
+		_strike_step_t = clampf(0.85 * (t_s - time), 0.06, 0.2) if time < t_s else -1.0
+	else:
+		# Kicks: the support foot steps out / pivots in the keys; lift it while it travels
+		# (a small step on the ball) instead of gliding. The head kick also gives a little
+		# knee on the support leg (pelvis 2 cm lower; the kicking ankle goal is absolute, so
+		# the hit path is unchanged).
+		var sup := 1 - keys.side
+		var wsup: float = wl.y if mask[FighterPose.FOOT_L + sup] == 1 else wt.y
+		var fd2: Vector3 = b.v[FighterPose.FOOT_L + sup] - st.v[FighterPose.FOOT_L + sup]
+		out.v[FighterPose.FOOT_L + sup].y += 4.0 * wsup * (1.0 - wsup) * Vector2(fd2.x, fd2.z).length() * 0.45
+		if def.id == &"head_kick":
+			out.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.02 * wl.y, 0.0)
 	# Visual contact: the glove / foot stops on the opponent's surface instead of going
 	# through it (the hit itself is decided by the simulation, unchanged).
 	contact_shift = Vector3.ZERO
@@ -674,38 +1026,127 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 			out.v[ch] += contact_shift
 		# Curved paths (hooks, uppercut, kicks) can still cut into the target on the way:
 		# back the goal out along the strike direction until it is clear.
-		var dir := (tgt - lib.to_model(def.from)).normalized()
 		var goal: Vector3 = lib.stance.v[ch] + out.v[ch]
 		var r_e := (0.075 if is_kick else 0.055) / _height
-		var legs: bool = def.id == &"leg_kick"
 		var back := 0.0
-		while back < 0.4 and _touch(goal - dir * back, r_e, legs) < 0.0:
+		while back < 0.4 and _touch(goal - _c_dir * back, r_e, _c_mask) < 0.0:
 			back += 0.01
 		if back > 0.0:
-			out.v[ch] -= dir * back
-			contact_shift -= dir * back
-			# The body does not lunge as far either.
-			out.v[FighterPose.HIP_POS] += Vector3(contact_shift.x, 0.0, contact_shift.z) * 0.4
+			out.v[ch] -= _c_dir * back
+			contact_shift -= _c_dir * back
+		# The body does not lunge as far either.
+		out.v[FighterPose.HIP_POS] += Vector3(contact_shift.x, 0.0, contact_shift.z) * 0.4
 	if xw < 1.0:
 		for i in n:
 			out.v[i] = from.v[i].lerp(out.v[i], xw)
 
 
-## Hit reaction: additive snap with fast attack and smooth decay. When a new hit lands while
-## the previous reaction still runs (combinations), that reaction is carried and faded out
-## over HIT_CARRY s under the new one instead of dropping to zero in one frame.
-const HIT_CARRY := 0.16
+func _clips_wanted() -> bool:
+	return clip_layer_enabled or clip_ko_enabled or clip_getup_enabled or clip_stagger_enabled
 
 
+## Clip get-up (LayToIdle) blend times, as fractions of the get-up / seconds.
+const GETUP_ENTER := 0.25
+const GETUP_ARMS_FROM := 0.6
+const GETUP_FEET_FROM := 0.72
+const GETUP_EXIT_FROM := 0.86
+var _gu_clip := FighterPose.new()
+var _gu_lie := FighterPose.new()
+var _gu_zero := FighterPose.new()
+
+
+## Get-up from the back with LayToIdle, retimed into GETUP_TIME. Enters from the procedural
+## lying pose (goals and root) over GETUP_ENTER s while the clip is still lying; the planar
+## pelvis offset between that lying pose and the clip fades to zero over the get-up (no
+## slide, no teleport); the arms go back to the guard from u = 0.7 and everything blends
+## into the live standing pose over u 0.86..1 (ends exactly in the stance).
+func _clip_getup(anim: CombatAnimState, p: FighterPose) -> Transform3D:
+	var gt := maxf(anim.down_time, 0.0)
+	var u := clampf(gt / DownPoses.GETUP_TIME, 0.0, 1.0)
+	clips.getup(u * clips.getup_length(), _gu_clip)
+	var lie_root := downs.lying(anim, _gu_lie)
+	clips.getup(0.0, _gu_zero)
+	var lp: Vector3 = lie_root * (_gu_lie.v[FighterPose.HIP_POS] as Vector3)
+	var cp: Vector3 = _gu_zero.v[FighterPose.HIP_POS]
+	var off := Vector3(lp.x - cp.x, 0.0, lp.z - cp.z) * (1.0 - _smooth(u))
+	var wa := _smooth((u - GETUP_ARMS_FROM) / (1.0 - GETUP_ARMS_FROM))
+	if wa > 0.0:
+		for base: int in [FighterPose.CLAV_L, FighterPose.HAND_L, FighterPose.ELBOW_L, FighterPose.WRIST_L]:
+			for s in 2:
+				_gu_clip.v[base + s] = _blend_ch(base, _gu_clip.v[base + s], _standing.v[base + s], wa)
+	# Our style: the guard comes up as soon as the posting hand leaves the mat, and the
+	# feet blade into the stance while rising instead of standing up square.
+	var wf := _smooth((u - GETUP_FEET_FROM) / (1.0 - GETUP_FEET_FROM))
+	if wf > 0.0:
+		for base: int in [FighterPose.FOOT_L, FighterPose.KNEE_L, FighterPose.FOOT_L_ROT]:
+			for s in 2:
+				_gu_clip.v[base + s] = _blend_ch(base, _gu_clip.v[base + s], _standing.v[base + s], wf)
+	var we := _smooth((u - GETUP_EXIT_FROM) / (1.0 - GETUP_EXIT_FROM))
+	if we > 0.0:
+		_gu_clip.lerp_poses(_gu_clip, _standing, we)
+	var root := Transform3D(Basis.IDENTITY, off)
+	var wi := _smooth(gt / GETUP_ENTER)
+	if wi < 1.0:
+		# The lying pose re-expressed in the identity root (the clip's frame), then blended;
+		# rotations through quaternions (pitch -90 deg is the Euler singularity).
+		# (shifted by -off: under the returned root it stays exactly where it was lying).
+		_reroot(_gu_lie, Transform3D(lie_root.basis, lie_root.origin - off))
+		p.lerp_poses(_gu_lie, _gu_clip, wi)
+		for ch: int in [FighterPose.HIP_ROT, FighterPose.FOOT_L_ROT, FighterPose.FOOT_R_ROT]:
+			var qa := Basis.from_euler(_gu_lie.v[ch], EULER_ORDER_YXZ).get_rotation_quaternion()
+			var qb := Basis.from_euler(_gu_clip.v[ch], EULER_ORDER_YXZ).get_rotation_quaternion()
+			p.v[ch] = Basis(qa.slerp(qb, wi)).get_euler(EULER_ORDER_YXZ)
+		return root
+	p.assign(_gu_clip)
+	return root
+
+
+## Blends one channel: pole directions (elbow / knee) turn on the sphere instead of
+## passing through zero (a straight lerp of opposite poles flips the joint); everything
+## else lerps.
+static func _blend_ch(base: int, a: Vector3, b: Vector3, w: float) -> Vector3:
+	if base == FighterPose.ELBOW_L or base == FighterPose.KNEE_L:
+		var la := a.length()
+		var lb := b.length()
+		if la > 1e-5 and lb > 1e-5:
+			var na := a / la
+			var nb := b / lb
+			if na.dot(nb) > -0.999:
+				return na.slerp(nb, w) * lerpf(la, lb, w)
+	return a.lerp(b, w)
+
+
+## Re-expresses pose `q` (goals under root `r`) in the identity root: positions and pole
+## directions are transformed, model-axis rotations composed with the root's rotation.
+static func _reroot(q: FighterPose, r: Transform3D) -> void:
+	var b := r.basis
+	for ch: int in [FighterPose.HIP_POS, FighterPose.HAND_L, FighterPose.HAND_R,
+			FighterPose.FOOT_L, FighterPose.FOOT_R]:
+		q.v[ch] = r * (q.v[ch] as Vector3)
+	for ch: int in [FighterPose.ELBOW_L, FighterPose.ELBOW_R, FighterPose.KNEE_L,
+			FighterPose.KNEE_R, FighterPose.ADD_HIP_POS]:
+		q.v[ch] = b * (q.v[ch] as Vector3)
+	for ch: int in [FighterPose.HIP_ROT, FighterPose.FOOT_L_ROT, FighterPose.FOOT_R_ROT]:
+		q.v[ch] = (b * Basis.from_euler(q.v[ch], EULER_ORDER_YXZ)).get_euler(EULER_ORDER_YXZ)
+
+
+## Hit layer: the HitReactions delta, the UAL2 stagger (heavy head hits) and the optional
+## UAL1 recoil detail.
 func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 	var d := _hit_d
 	d.set_zero()
+	# HitReactions runs every frame (it owns the reaction blends and the sustained states).
+	d.add_scaled(hit_reactions.evaluate(dt, cs, 1.0 - 0.7 * _strike_env), 1.0)
 	if cs != null and cs.hit_zone != &"" and cs.hit_age >= 0.0:
 		if cs.hit_age + 1e-4 < _hit_last_age:
-			_hit_carry.assign(_hit_prev)
-			_hit_carry_t = 0.0
+			if cs.hit_zone == &"head" and not cs.hit_blocked and cs.hit_strength >= STAGGER_MIN:
+				_stag_t = cs.hit_age
+				_stag_side = cs.hit_side
+				_stag_w_to = clampf((cs.hit_strength - 0.6) / 0.4, 0.0, 1.0)
+				_stag_w = _stag_w_to
+				_stag_a = 0.0
+				_stag_a_to = 0.0
 		_hit_last_age = cs.hit_age
-		_hit_reaction(d, cs)
 		if clip_layer_enabled and clips.ready and cs.hit_age < HIT_END:
 			# Clip recoil detail (the clips start at the peak: ramp in with HIT_ATTACK).
 			var cw := _smooth(cs.hit_age / HIT_ATTACK) * clampf(cs.hit_strength, 0.0, 1.0)
@@ -713,55 +1154,54 @@ func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 			clips.hit_delta(cs.hit_zone == &"head", cs.hit_age, cs.hit_side, cw, d)
 	else:
 		_hit_last_age = INF
-	if _hit_carry_t < HIT_CARRY:
-		d.add_scaled(_hit_carry, 1.0 - _smooth(_hit_carry_t / HIT_CARRY))
-		_hit_carry_t += dt
+	_stagger(dt, d, cs)
 	_hit_prev.assign(d)
 	p.add_scaled(d, 1.0)
 
 
-func _hit_reaction(p: FighterPose, cs: CombatAnimState) -> void:
-	if cs.hit_zone == &"" or cs.hit_age >= HIT_END or cs.hit_age < 0.0:
+## Heavy-hit stagger (UAL2 Idle_Shield_Break, see clip_stagger_enabled).
+const STAGGER_MIN := 0.75
+## Arms of the clip (flung wide, a shield break) stay off: the guard stays up, and even at
+## 0.25 they made a 0.13 m/frame pop.
+const STAGGER_ARMS := 0.0
+## The clip is a shield-break stagger (head thrown back 0.43 m): scaled to a fighter who
+## keeps his guard and stance.
+const STAGGER_GAIN := 0.35
+## Clip seconds per hit second (0..0.6 s of the clip over the 0.5 s hit window).
+const STAGGER_RATE := 1.2
+var _stag_t := INF
+var _stag_side := 0.0
+var _stag_w := 0.0
+var _stag_w_to := 0.0
+var _stag_a := 0.0
+var _stag_a_to := 0.0
+var _rock_prev := false
+
+
+## Adds the stagger to the hit delta `d`. Started by a heavy head hit (in _hit) or by the
+## rocked onset; a rocked onset during a running stagger only raises its weights (eased,
+## no restart, no pop). Fades out over the end of the hit window.
+func _stagger(dt: float, d: FighterPose, cs: CombatAnimState) -> void:
+	var rk := cs != null and cs.rocked > 0.5 and cs.down_state == &"" and cs.grapple == &""
+	if rk and not _rock_prev and clip_stagger_enabled:
+		if _stag_t >= HIT_END:
+			_stag_t = 0.0
+			_stag_side = cs.hit_side if cs.hit_zone != &"" else 0.0
+			_stag_w = 0.0
+			_stag_a = 0.0
+		_stag_w_to = 1.0
+		_stag_a_to = STAGGER_ARMS
+	_rock_prev = rk
+	if _stag_t >= HIT_END or not clip_stagger_enabled or not clips.ready2:
+		_stag_t = INF
 		return
-	var age := cs.hit_age
-	var env := _smooth(age / HIT_ATTACK) * (1.0 - _smooth((age - HIT_ATTACK) / (HIT_END - HIT_ATTACK)))
-	var s := env * clampf(cs.hit_strength, 0.0, 1.0)
-	if s < 1e-4:
-		return
-	var side := clampf(cs.hit_side, -1.0, 1.0)
-	if cs.hit_blocked:
-		# Guard knocked back into the face, small head nod back.
-		var j := s * 0.6
-		p.v[FighterPose.HAND_L] += Vector3(0.0, 0.015, -0.07) * j
-		p.v[FighterPose.HAND_R] += Vector3(0.0, 0.015, -0.07) * j
-		p.v[FighterPose.NECK_ROT] += Vector3(-0.15 * j, -side * 0.1 * j, 0.0)
-		p.v[FighterPose.ADD_SPINE_ROT] += Vector3(-0.08 * j, -side * 0.12 * j, 0.0)
-		p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, 0.0, -0.03 * j)
-		return
-	var straight := 1.0 - absf(side)
-	match cs.hit_zone:
-		&"head":
-			# Turn and tilt away from the blow; straight shots snap the head back.
-			p.v[FighterPose.NECK_ROT] += Vector3(-(0.2 + 0.4 * straight) * s, -side * 0.65 * s, side * 0.35 * s)
-			p.v[FighterPose.ADD_SPINE_ROT] += Vector3(-0.12 * s, -side * 0.12 * s, side * 0.06 * s)
-			p.v[FighterPose.ADD_HIP_POS] += Vector3(-side * 0.02 * s, 0.0, -0.04 * s)
-		&"body":
-			# Crunch forward around the impact, hips back, chin drops, elbows in.
-			p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.35 * s, 0.0, side * 0.12 * s)
-			p.v[FighterPose.NECK_ROT] += Vector3(0.15 * s, 0.0, 0.0)
-			p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.035 * s, -0.05 * s)
-			p.v[FighterPose.HAND_L] += Vector3(-0.02, -0.06, -0.02) * s
-			p.v[FighterPose.HAND_R] += Vector3(0.02, -0.06, -0.02) * s
-		&"legs":
-			# Knee buckles: lead leg for kicks from the left / straight, rear leg otherwise.
-			var lead := side >= 0.0
-			var ch := FighterPose.KNEE_L if lead else FighterPose.KNEE_R
-			p.v[ch] += Vector3(-0.4 if lead else 0.4, -0.2, 0.0) * s
-			p.v[FighterPose.FOOT_L_ROT if lead else FighterPose.FOOT_R_ROT] += Vector3(0.3 * s, 0.0, 0.0)
-			p.v[FighterPose.FOOT_L if lead else FighterPose.FOOT_R] += Vector3(0.0, 0.03 * s, 0.0)
-			p.v[FighterPose.ADD_HIP_POS] += Vector3(0.03 * s if lead else -0.03 * s, -0.08 * s, -0.02 * s)
-			p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.05 * s, 0.0, (-0.14 if lead else 0.14) * s)
-			p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.08 * s, 0.0, (0.1 if lead else -0.1) * s)
+	var k := 1.0 - exp(-20.0 * dt)
+	_stag_w += (_stag_w_to - _stag_w) * k
+	_stag_a += (_stag_a_to - _stag_a) * k
+	var fade := 1.0 - _smooth((_stag_t - 0.3) / (HIT_END - 0.3))
+	clips.stagger_delta(minf(_stag_t * STAGGER_RATE, ClipLayer.STAGGER_TO), _stag_side,
+			_stag_w * fade * STAGGER_GAIN, _stag_a * fade, d)
+	_stag_t += dt
 
 
 ## Phase 3 standing damage layers (additive, layer with strikes and locomotion).
@@ -795,17 +1235,6 @@ func _damage(p: FighterPose, a: CombatAnimState) -> void:
 			p.v[FighterPose.FOOT_L + foot] += Vector3(0.0, 0.07 * w * r, 0.0)
 			p.v[FighterPose.ADD_HIP_POS] += Vector3(sgn * 0.07, -0.04, 0.0) * w * r
 			p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.0, 0.0, -sgn * 0.12) * w * r
-	# Body hurt: doubled over around the liver (fighter's right), guard drops to the body.
-	var b := clampf(_body_s.x, 0.0, 1.0)
-	if b > 0.001:
-		p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.62, -0.15, 0.24) * b
-		p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.15, 0.0, 0.05) * b
-		p.v[FighterPose.ADD_HIP_POS] += Vector3(0.02, -0.07, -0.06) * b
-		p.v[FighterPose.NECK_ROT] += Vector3(0.12, 0.0, 0.0) * b
-		p.v[FighterPose.MISC] += Vector3(-0.2 * b, 0.0, 0.0)
-		p.v[FighterPose.HAND_R] += Vector3(0.03, -0.22, -0.06) * b * guard_w
-		p.v[FighterPose.HAND_L] += Vector3(-0.04, -0.12, -0.03) * b * guard_w
-		p.v[FighterPose.ELBOW_R] += Vector3(0.2, -0.5, 0.0) * b
 	# Limp: weight shifted off the hurt leg (pelvis over the healthy one, hurt side drops),
 	# hurt heel lighter on the mat.
 	if _limp > 0.001:

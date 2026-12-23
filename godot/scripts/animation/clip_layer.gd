@@ -11,7 +11,10 @@ extends RefCounted
 ## - KO fall: Death01 0.45..1.3 s retimed into DamageSystem.FALL_TIME (`ko_fall`).
 ## - Hit recoil: Hit_Head / Hit_Chest as an additive torso / neck delta (`hit_delta`).
 ## - Idle: the Idle clip's torso micro-motion as a low-weight additive (`idle_delta`).
-## Strikes, guard, footwork and the get-up stay procedural (UAL1 has no fighting content).
+## UAL2 (docs/ual2_clips.md, baked separately; `ready2`):
+## - Get-up from the back: LayToIdle retimed into DamageSystem.GETUP_TIME (`getup`).
+## - Heavy head hit / rocked onset: Idle_Shield_Break 0..0.6 s as an additive (`stagger_delta`).
+## Strikes, guard and footwork stay procedural (neither library has fighting content).
 
 const RATE := 60.0
 const KO_CLIP := &"Death01"
@@ -21,14 +24,21 @@ const KO_TO := 1.3
 const HIT_HEAD := &"Hit_Head"
 const HIT_CHEST := &"Hit_Chest"
 const IDLE := &"Idle"
+const GETUP_CLIP := &"LayToIdle"
+const STAGGER_CLIP := &"Idle_Shield_Break"
+## Used part of Idle_Shield_Break: impact, head thrown back, back towards neutral.
+const STAGGER_TO := 0.6
 
 ## clip name -> Array of FighterPose (60 Hz goal poses); shared by all fighters.
 static var _cache: Dictionary = {}
 ## clip name -> FighterPose reference used for additive deltas (neutral frame / mean).
 static var _ref: Dictionary = {}
 static var _failed := false
+static var _failed2 := false
+static var _baked2 := false
 
 var ready := false
+var ready2 := false
 var _tmp := FighterPose.new()
 
 
@@ -36,11 +46,12 @@ var _tmp := FighterPose.new()
 ## UAL1 library is not in the project.
 func setup(rig: FighterRig) -> bool:
 	ready = _bake(rig)
+	ready2 = _bake2(rig)
 	return ready
 
 
 static func _bake(rig: FighterRig) -> bool:
-	if not _cache.is_empty():
+	if _cache.has(KO_CLIP):
 		return true
 	if _failed:
 		return false
@@ -89,8 +100,9 @@ static func _bake(rig: FighterRig) -> bool:
 		sk.set_bone_pose_position(b, saved_p[b])
 		sk.set_bone_pose_rotation(b, saved_r[b])
 	if _failed:
-		_cache.clear()
-		_ref.clear()
+		for c: StringName in [KO_CLIP, HIT_HEAD, HIT_CHEST, IDLE]:
+			_cache.erase(c)
+			_ref.erase(c)
 	return not _failed
 
 
@@ -161,3 +173,87 @@ static func _wrap(e: Vector3) -> Vector3:
 static func _smooth(x: float) -> float:
 	x = clampf(x, 0.0, 1.0)
 	return x * x * (3.0 - 2.0 * x)
+
+
+# --- UAL2 -----------------------------------------------------------------------------
+
+static func _bake2(rig: FighterRig) -> bool:
+	if _baked2:
+		return true
+	if _failed2:
+		return false
+	if not ResourceLoader.exists(UalClipSampler.UAL2_SCENE_PATH):
+		_failed2 = true
+		return false
+	var sk := rig.skeleton
+	var n := sk.get_bone_count()
+	var saved_p := PackedVector3Array()
+	var saved_r: Array[Quaternion] = []
+	saved_p.resize(n)
+	saved_r.resize(n)
+	for b in n:
+		saved_p[b] = sk.get_bone_pose_position(b)
+		saved_r[b] = sk.get_bone_pose_rotation(b)
+	var sampler := UalClipSampler.new(UalClipSampler.UAL2_SCENE_PATH)
+	sampler.setup(sk)
+	var poc := UalHybridPoc.new()
+	poc.setup(rig)
+	for clip: StringName in [GETUP_CLIP, STAGGER_CLIP]:
+		var length := sampler.clip_length(clip)
+		if length <= 0.0:
+			_failed2 = true
+			break
+		var t1 := STAGGER_TO if clip == STAGGER_CLIP else length
+		var frames: Array[FighterPose] = []
+		var count := int(ceil(t1 * RATE)) + 1
+		for i in count:
+			sampler.sample(clip, minf(i / RATE, t1))
+			var p := FighterPose.new()
+			poc.extract_goals(p)
+			frames.append(p)
+		_cache[clip] = frames
+		# Both start neutral (lying / standing): additive deltas are relative to frame 0.
+		var ref := FighterPose.new()
+		ref.assign(frames[0])
+		_ref[clip] = ref
+	for b in n:
+		sk.set_bone_pose_position(b, saved_p[b])
+		sk.set_bone_pose_rotation(b, saved_r[b])
+	if _failed2:
+		_cache.erase(GETUP_CLIP)
+		_cache.erase(STAGGER_CLIP)
+		return false
+	_baked2 = true
+	return true
+
+
+## LayToIdle length (s).
+func getup_length() -> float:
+	return (_cache[GETUP_CLIP] as Array).size() / RATE
+
+
+## Get-up clip pose at clip time t (identity root, lying on the mat at t = 0).
+func getup(t: float, out: FighterPose) -> void:
+	_at(GETUP_CLIP, t, out)
+
+
+## Idle_Shield_Break (clip minus its neutral first frame) at clip time t: torso / neck at
+## weight `w`, arms (clavicles, fists, elbow poles, wrists) at `arms`; side < 0 mirrors.
+func stagger_delta(t: float, side: float, w: float, arms: float, d: FighterPose) -> void:
+	_at(STAGGER_CLIP, t, _tmp)
+	var ref: FighterPose = _ref[STAGGER_CLIP]
+	var m := -1.0 if side < 0.0 else 1.0
+	_add_torso(d, _tmp, ref, w, m)
+	if arms <= 0.0:
+		return
+	for s in 2:
+		# Mirrored: the left channels take the right side of the clip.
+		var src := s if m > 0.0 else 1 - s
+		for base: int in [FighterPose.CLAV_L, FighterPose.HAND_L, FighterPose.ELBOW_L, FighterPose.WRIST_L]:
+			var dv: Vector3 = _tmp.v[base + src] - ref.v[base + src]
+			if m < 0.0:
+				if base == FighterPose.HAND_L or base == FighterPose.ELBOW_L:
+					dv.x = -dv.x
+				elif base == FighterPose.WRIST_L:
+					dv = Vector3(dv.x, -dv.y, -dv.z)
+			d.v[base + s] += dv * arms

@@ -26,6 +26,18 @@ var hit_strength: float = 0.0
 var hit_side: float = 0.0
 ## True if that hit was blocked.
 var hit_blocked: bool = false
+## Strike id of that hit (&"" unknown), whether it was a counter, the leg it hit (0 lead /
+## 1 rear, -1 not a leg hit) and whether it was a liver shot (HitReactions).
+var hit_strike: StringName = &""
+var hit_counter: bool = false
+var hit_leg: int = -1
+var hit_liver: bool = false
+## Seconds of hitstun left (not interpolated).
+var hitstun: float = 0.0
+## 0..1 body-shot stun (DamageSystem: cannot strike or block, slowed) and seconds since it
+## began.
+var stun: float = 0.0
+var stun_time: float = 0.0
 
 # --- Phase 3: damage states (see DamageSystem) ---------------------------------
 ## 0..1 wobble intensity while rocked (heavy short-term head trauma). Fades out as the
@@ -69,6 +81,8 @@ var grapple_action_time: float = 0.0
 var grapple_action_len: float = 0.0
 ## Outcome of a position action. It is only known at the action's end; false until then.
 var grapple_action_ok: bool = false
+## During &"takedown": the state it lands in (&"guard", &"half_guard", &"side_control"), else &"".
+var grapple_landing: StringName = &""
 ## 0..1 rear-naked choke progress (both fighters see it), 0 when there is no choke.
 var choke: float = 0.0
 ## The bottom fighter tapped (fight over by submission).
@@ -86,6 +100,12 @@ var opp_yaw: float = 0.0
 var opp_height: float = 1.0
 ## Opponent guard weight 0..1 (gloves in front of the face).
 var opp_guard: float = 0.0
+## Opponent's current grapple action (time interpolated, length, outcome), so this fighter
+## can react to it (e.g. the shooter flattened by a sprawl, the top lifted by a bridge).
+var opp_grapple_action: StringName = &""
+var opp_grapple_action_time: float = 0.0
+var opp_grapple_action_len: float = 0.0
+var opp_grapple_action_ok: bool = false
 
 # --- Cage (render side, filled by Fighter.render_update) -----------------------------
 ## This fighter's interpolated world position (x, z) and yaw, and the cage's inradius

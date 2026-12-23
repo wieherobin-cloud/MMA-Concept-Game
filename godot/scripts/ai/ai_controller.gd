@@ -263,7 +263,7 @@ func _record(opp: Variant) -> void:
 	_pgtime[_head] = os.g_action_time
 	_pel[_head] = os.elapsed
 	_pbody[_head] = 1 if os.level == &"body" else 0
-	_phurt[_head] = 1 if (os.rocked or os.body_hurt > 0.0) else 0
+	_phurt[_head] = 1 if (os.rocked or os.body_hurt > 0.0 or os.stun > 0.0) else 0
 
 
 func _perceived() -> int:
@@ -292,7 +292,7 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 		_set_state(&"outside")
 
 	# Hurt: back off and cover up for a while.
-	var hurt := s.rocked or s.body_hurt > 0.0
+	var hurt := s.rocked or s.body_hurt > 0.0 or s.stun > 0.0
 	if state == &"defend":
 		if (not hurt and _state_time > 0.8) or _state_time > DEFEND_MAX:
 			_set_state(&"outside")
@@ -730,7 +730,8 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 		_g_think = _ground_interval()
 		_g_cover = _rng.randf() < float(params.guard_up) * float(style.guard_mul)
 		var c: Dictionary = style.clinch
-		var reserve := float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(params.ground_reserve)
+		var reserve := maxf(float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(params.ground_reserve),
+				float(params.ground_floor))
 		var fresh := _fresh(s, reserve)
 		var brk: float = c.brk if s.stamina >= GrappleData.BREAK_COST else 0.0
 		var trip: float = float(c.trip) * fresh if s.stamina >= reserve + GrappleData.TRIP_COST else 0.0
@@ -764,7 +765,8 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 		return
 	_g_think = _ground_interval()
 	var t: Dictionary = style.top
-	var reserve := float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(params.ground_reserve)
+	var reserve := maxf(float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(params.ground_reserve),
+			float(params.ground_floor))
 	var adv: float = t[gs]
 	# A hurt or tired opponent turns away: take the back and finish (finish_back).
 	var weak := os.rocked or os.ground_hurt > 0 or os.stamina < 0.3 * os.max_stamina
@@ -850,12 +852,15 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 		if not (hurt and _g_cover and _rng.randf() < 0.5):
 			var reserve := float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(b.reserve) \
 					* float(params.ground_reserve)
-			var fresh := _fresh(s, reserve)
+			# Escapes only respect the style reserve; the level's floor (kept for the choke
+			# defence) holds back the other bottom actions.
+			var fresh_esc := _fresh(s, reserve)
+			var fresh := _fresh(s, maxf(reserve, float(params.ground_floor)))
 			var can_act := s.stamina >= GrappleData.ACTION_COST + 2.0
-			var esc: float = float(b.escape) * fresh if can_act and GrappleData.ESCAPE_TO.has(gs) else 0.0
+			var esc: float = float(b.escape) * fresh_esc if can_act and GrappleData.ESCAPE_TO.has(gs) else 0.0
 			if gs == &"back" or gs == &"mount":
 				esc *= 1.0 + 2.0 * iq  # get out before the finish
-			var getup: float = float(b.getup) * fresh if can_act and gs == &"guard" else 0.0
+			var getup: float = float(b.getup) * fresh_esc if can_act and gs == &"guard" else 0.0
 			var sweep: float = float(b.sweep) * fresh if can_act and (gs == &"guard" or gs == &"half_guard") else 0.0
 			var up: float = float(b.up_punch) * fresh if gs == &"guard" and s.stamina >= GrappleData.STRIKE_COST + 4.0 else 0.0
 			# One pick among escape / get up / sweep / up-punch / idle.

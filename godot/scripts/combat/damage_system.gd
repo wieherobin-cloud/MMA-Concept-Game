@@ -21,6 +21,16 @@ extends RefCounted
 ##   Max stamina = 100 x (0.6 + 0.4 x body health / 100).
 ##   Body health reaching 0 knocks the fighter down (forwards). At 0, every further clean
 ##   body hit of >= REPEAT_DOWN_DAMAGE does it again.
+##   Body-shot stun (any body health, standing strikes only): a clean body hit that caused
+##   nothing above may stun ("wind knocked out"). Chance = STUN_CHANCE_KICK / _PUNCH
+##   x clamp(damage / STUN_REF_DAMAGE, 0.3, 1.6) x STUN_COUNTER_MUL on a counter
+##   / attribute_modifier(body_defense) x (1 + STUN_FATIGUE x missing stamina share), at most
+##   STUN_CHANCE_MAX. The roll is a hash of the fight state (deterministic: same fight, same
+##   rolls). Stunned for STUN_TIME_MIN..MAX s (by damage): cannot strike or block (the guard
+##   sinks), move x STUN_MOVE_MUL, the strike in progress is lost. The lowest LIVER_SHARE of
+##   the successful rolls on a liver shot (from the defender's right side, or a counter) are a
+##   liver shot instead: a body hurt (doubled over) if its cooldown allows. Not again within
+##   STUN_COOLDOWN s after the stun ends, nor while doubled over: no stun-lock.
 ## Legs
 ##   Movement x (0.7 + 0.3 x worse leg / 100); limp shows below 60. A leg reaching 0 health
 ##   gives way (knockdown, forwards); later clean hits on it knock down again, like the body.
@@ -56,6 +66,24 @@ const BODY_HURT_DAMAGE := 12.0
 const BODY_HURT_MOVE_MUL := 0.4
 const BODY_HURT_COOLDOWN := 2.5
 const REPEAT_DOWN_DAMAGE := 6.0
+
+const STUN_TIME_MIN := 0.4
+const STUN_TIME_MAX := 0.6
+const STUN_MOVE_MUL := 0.5
+const STUN_COOLDOWN := 3.0
+const STUN_CHANCE_KICK := 0.3
+const STUN_CHANCE_PUNCH := 0.08
+const STUN_COUNTER_MUL := 2.0
+const STUN_REF_DAMAGE := 12.0
+const STUN_FATIGUE := 0.6
+const STUN_CHANCE_MAX := 0.7
+## Below this damage a body hit never stuns.
+const STUN_MIN_DAMAGE := 3.0
+const LIVER_SHARE := 0.35
+## hit_side below this (from the defender's right): the liver side.
+const LIVER_SIDE := -0.2
+## Off: no body-shot stun (A/B balance runs).
+static var stun_enabled := true
 
 const LIMP_START := 60.0
 const LEG_MOVE_MIN := 0.7
@@ -105,9 +133,9 @@ static func is_down(s: FighterCombatState) -> bool:
 	return s.down_state != &""
 
 
-## Cannot strike or block (on the ground, doubled over, or the fight is over).
+## Cannot strike or block (on the ground, doubled over, stunned, or the fight is over).
 static func incapacitated(s: FighterCombatState) -> bool:
-	return s.down_state != &"" or s.body_hurt > 0.0
+	return s.down_state != &"" or s.body_hurt > 0.0 or s.stun > 0.0
 
 
 static func max_stamina(body_health: float) -> float:
@@ -130,6 +158,8 @@ static func move_factor(s: FighterCombatState, h: HealthZones) -> float:
 	var f := leg_move_factor(h)
 	if s.body_hurt > 0.0:
 		f *= BODY_HURT_MOVE_MUL
+	elif s.stun > 0.0:
+		f *= STUN_MOVE_MUL
 	elif is_rocked(s, h.head):
 		f *= ROCKED_MOVE_MUL
 	return f
@@ -151,6 +181,10 @@ static func step(s: FighterCombatState, dt: float, h: HealthZones) -> bool:
 		s.body_hurt = maxf(0.0, s.body_hurt - dt)
 	elif s.body_hurt_cooldown > 0.0:
 		s.body_hurt_cooldown = maxf(0.0, s.body_hurt_cooldown - dt)
+	if s.stun > 0.0:
+		s.stun = maxf(0.0, s.stun - dt)
+	elif s.stun_cooldown > 0.0:
+		s.stun_cooldown = maxf(0.0, s.stun_cooldown - dt)
 	if s.won:
 		s.celebrate_timer += dt
 	s.rocked = is_rocked(s, h.head)
@@ -190,11 +224,14 @@ static func _enter(s: FighterCombatState, state: StringName) -> void:
 
 ## Apply the consequences of a clean (unblocked) hit after health has been reduced.
 ## `leg` is 0 (left) / 1 (right) for leg hits, else -1. Returns the resulting event:
-## &"" (nothing new), &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".
+## &"" (nothing new), &"rocked", &"body_hurt", &"stunned", &"knockdown", &"ko" or &"tko".
 ## On a knockdown, s.fall_kind is set; the caller sets fall_side and stops the fighter.
 ## `grounded`: the defender lies on the ground in a grapple state (see the header).
+## `strike`: the standing strike id (StrikeData) that landed; &"" (grapple strikes, slams)
+## never rolls the body-shot stun.
 static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName, leg: int,
-		damage: float, counter: bool, body_before: float, grounded: bool = false) -> StringName:
+		damage: float, counter: bool, body_before: float, grounded: bool = false,
+		strike: StringName = &"") -> StringName:
 	if zone == &"head":
 		var was_rocked := is_rocked(s, h.head)
 		var gain := daze_gain(damage, counter)
@@ -238,6 +275,8 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			StrikeSystem.interrupt_strike(s)
 			s.queued = &""
 			return &"body_hurt"
+		if not grounded and strike != &"":
+			return roll_body_stun(s, h, strike, damage, counter)
 		return &""
 	# Legs.
 	if grounded:
@@ -252,6 +291,56 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 				s.leg_out_r = true
 			return _knock_down(s, &"front", DOWN_BODY, 1.0)
 	return &""
+
+
+## Chance (0..STUN_CHANCE_MAX) that a clean standing body hit stuns (see the header).
+static func stun_chance(s: FighterCombatState, strike: StringName, damage: float, counter: bool) -> float:
+	if damage < STUN_MIN_DAMAGE or not StrikeData.STRIKES.has(strike):
+		return 0.0
+	var kick: bool = StrikeData.STRIKES[strike].kind == &"kick"
+	var p := (STUN_CHANCE_KICK if kick else STUN_CHANCE_PUNCH) * clampf(damage / STUN_REF_DAMAGE, 0.3, 1.6)
+	if counter:
+		p *= STUN_COUNTER_MUL
+	p /= FighterAttributes.attribute_modifier(float(s.attributes.body_defense))
+	var missing := 1.0 - clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
+	p *= 1.0 + STUN_FATIGUE * missing
+	return minf(p, STUN_CHANCE_MAX)
+
+
+## Deterministic 0..1 roll from the fight state (no RNG object, no allocation).
+static func stun_roll(s: FighterCombatState, h: HealthZones, damage: float) -> float:
+	var x := int(damage * 1000.0) * 73856093
+	x ^= int(h.body * 1000.0) * 19349663
+	x ^= int(s.stamina * 1000.0) * 83492791
+	x ^= (s.stun_rolls + 1) * 2654435761
+	s.stun_rolls += 1
+	return float(hash(x) & 0xFFFF) / 65536.0
+
+
+## Body-shot stun or liver shot after a clean standing body hit that caused nothing else.
+## Returns &"stunned", &"body_hurt" (liver shot) or &"".
+static func roll_body_stun(s: FighterCombatState, h: HealthZones, strike: StringName, damage: float,
+		counter: bool) -> StringName:
+	if not stun_enabled or s.down_state != &"" or s.stun > 0.0 or s.stun_cooldown > 0.0 or s.body_hurt > 0.0:
+		return &""
+	var p := stun_chance(s, strike, damage, counter)
+	if p <= 0.0:
+		return &""
+	var r := stun_roll(s, h, damage)
+	if r >= p:
+		return &""
+	StrikeSystem.interrupt_strike(s)
+	s.queued = &""
+	s.stun_cooldown = STUN_COOLDOWN
+	var liver_side := s.last_hit_side < LIVER_SIDE or counter
+	if liver_side and r < p * LIVER_SHARE and s.body_hurt_cooldown <= 0.0:
+		s.last_hit_liver = true
+		s.body_hurt = BODY_HURT_TIME
+		s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+		return &"body_hurt"
+	s.stun_len = lerpf(STUN_TIME_MIN, STUN_TIME_MAX, clampf((damage - 6.0) / 8.0, 0.0, 1.0))
+	s.stun = s.stun_len
+	return &"stunned"
 
 
 ## `c` is the chin before this knockdown (used to leave the fighter rocked).
@@ -285,6 +374,7 @@ static func _knock_out(s: FighterCombatState, kind: StringName, method: StringNa
 		# Already on the ground (grapple state): no fall, down_state stays &"".
 		s.fall_kind = kind
 		s.body_hurt = 0.0
+		s.stun = 0.0
 		StrikeSystem.interrupt_strike(s)
 		s.queued = &""
 		s.hitstun = 0.0
@@ -300,6 +390,7 @@ static func _knock_out(s: FighterCombatState, kind: StringName, method: StringNa
 static func _fall(s: FighterCombatState, kind: StringName) -> void:
 	s.fall_kind = kind
 	s.body_hurt = 0.0
+	s.stun = 0.0
 	_enter(s, &"falling")
 	StrikeSystem.interrupt_strike(s)
 	s.queued = &""

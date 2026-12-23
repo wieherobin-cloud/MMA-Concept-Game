@@ -57,6 +57,13 @@ var prev_last_hit_age: float = 0.0
 var last_hit_strength: float = 0.0
 var last_hit_side: float = 0.0
 var last_hit_blocked: bool = false
+## Strike id of that hit, whether it was a counter and the leg it hit (0 lead / 1 rear, -1 not
+## a leg hit); set by CombatSystem with the fields above (strike-specific hit reactions).
+var last_hit_strike: StringName = &""
+var last_hit_counter: bool = false
+var last_hit_leg: int = -1
+## That clean body hit was a liver shot (DamageSystem body-shot stun, liver tier).
+var last_hit_liver: bool = false
 
 # --- Phase 3 damage state (DamageSystem) ---------------------------------------
 ## Short-term head trauma; see DamageSystem.
@@ -67,6 +74,14 @@ var daze_delay: float = 0.0
 var body_hurt: float = 0.0
 ## Seconds after a body hurt during which it cannot happen again.
 var body_hurt_cooldown: float = 0.0
+## Seconds left of a body-shot stun (DamageSystem.on_clean_hit): cannot strike or block, slowed.
+var stun: float = 0.0
+## Length of the current / last stun (s), for the animation.
+var stun_len: float = 0.0
+## Seconds after a stun ends during which it cannot happen again (no stun-lock).
+var stun_cooldown: float = 0.0
+## Stun rolls made so far (part of the deterministic roll hash).
+var stun_rolls: int = 0
 var knockdowns: int = 0
 ## &"" standing, &"falling", &"down", &"getting_up".
 var down_state: StringName = &""
@@ -106,6 +121,7 @@ var g_action_time: float = 0.0
 var prev_g_action_time: float = 0.0
 var g_action_len: float = 0.0
 var g_action_ok: bool = false
+var g_landing: StringName = &""
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
 var g_tapped: bool = false
@@ -140,6 +156,14 @@ func reset() -> void:
 	last_hit_strength = 0.0
 	last_hit_side = 0.0
 	last_hit_blocked = false
+	last_hit_strike = &""
+	last_hit_counter = false
+	last_hit_leg = -1
+	last_hit_liver = false
+	stun = 0.0
+	stun_len = 0.0
+	stun_cooldown = 0.0
+	stun_rolls = 0
 	daze = 0.0
 	daze_delay = 0.0
 	body_hurt = 0.0
@@ -172,6 +196,7 @@ func reset() -> void:
 	prev_g_action_time = 0.0
 	g_action_len = 0.0
 	g_action_ok = false
+	g_landing = &""
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
@@ -184,7 +209,16 @@ func block_weight() -> float:
 
 ## Performing a strike, in hit/blockstun, hurt or on the ground.
 func busy() -> bool:
-	return strike != &"" or hitstun > 0.0 or blockstun > 0.0 or body_hurt > 0.0 or down_state != &""
+	return strike != &"" or hitstun > 0.0 or blockstun > 0.0 or body_hurt > 0.0 or stun > 0.0 \
+			or down_state != &""
+
+
+## Detail of the hit just recorded in last_hit_* (CombatSystem; standing strikes only).
+func set_hit_detail(strike_id: StringName, counter: bool, leg: int) -> void:
+	last_hit_strike = strike_id
+	last_hit_counter = counter
+	last_hit_leg = leg
+	last_hit_liver = false
 
 
 func in_hitstun() -> bool:
@@ -206,11 +240,22 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 		out.hit_strength = last_hit_strength
 		out.hit_side = last_hit_side
 		out.hit_blocked = last_hit_blocked
+		out.hit_strike = last_hit_strike
+		out.hit_counter = last_hit_counter
+		out.hit_leg = last_hit_leg
+		out.hit_liver = last_hit_liver
 	else:
 		out.hit_zone = &""
 		out.hit_strength = 0.0
 		out.hit_side = 0.0
 		out.hit_blocked = false
+		out.hit_strike = &""
+		out.hit_counter = false
+		out.hit_leg = -1
+		out.hit_liver = false
+	out.hitstun = hitstun
+	out.stun = clampf(stun / 0.12, 0.0, 1.0)
+	out.stun_time = stun_len - stun if stun > 0.0 else 0.0
 	out.rocked = rocked_anim
 	out.body_hurt = clampf(body_hurt / 0.3, 0.0, 1.0)
 	out.limp = limp_anim
@@ -230,6 +275,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 			if g_action != &"" else 0.0
 	out.grapple_action_len = g_action_len
 	out.grapple_action_ok = g_action_ok
+	out.grapple_landing = g_landing
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0

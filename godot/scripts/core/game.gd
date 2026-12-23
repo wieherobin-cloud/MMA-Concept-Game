@@ -61,6 +61,12 @@ var pad1 := PadInput.new(0)
 ## Phase 7: synthesized fight sounds and crowd.
 var audio: FightAudio
 var _audio_pos := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+var whiffs := WhiffTracker.new()  ## strike swoosh at the active phase, near-miss "ooh"
+## Render-side body collision of both fighters (scripts/animation/body_collision.gd);
+## `-- --no-body-collision` turns it off (before / after comparisons).
+var body_collision := BodyCollision.new()
+## Debug: simulation hurt volumes as capsules (F4, or start with --hitboxes).
+var hitbox_view := HurtVolumeView.new()
 var pad2 := PadInput.new(1)
 
 var _render_time := 0.0
@@ -117,6 +123,9 @@ func _ready() -> void:
 	GameSettings.quality_changed.connect(_on_quality_changed)
 	_on_quality_changed(GameSettings.quality)
 
+	add_child(hitbox_view)
+	body_collision.enabled = not "--no-body-collision" in OS.get_cmdline_user_args()
+	body_collision.measure_after = false
 	if "--demo" in OS.get_cmdline_user_args() or "--benchmark" in OS.get_cmdline_user_args():
 		set_demo(true)
 	set_fighters(&"striker", &"wrestler")
@@ -187,6 +196,7 @@ func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
 	blue.setup(FighterAttributes.ARCHETYPES[blue_id], &"blue")
 	add_child(red)
 	add_child(blue)
+	hitbox_view.fighters = [red, blue]
 	hud.set_fighters(red.def, blue.def)
 	hud.set_fight_setup(red_id, blue_id, ai_level)
 	reset_fight()
@@ -225,6 +235,7 @@ func reset_fight() -> void:
 	if audio:
 		audio.reset()
 		audio.bell(1)
+	whiffs.reset()
 	red.reset_combat()
 	blue.reset_combat()
 	combat.reset(red, blue, _fight_seed)
@@ -330,6 +341,9 @@ func _physics_process(dt: float) -> void:
 		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and GrappleData.STRIKES.has(e.strike):
 			stats.corner(e.attacker).thrown += 1
 		_on_combat_event(e)
+	# After the events: a strike that connected this step gets no swoosh.
+	whiffs.step(0, red, blue, audio)
+	whiffs.step(1, blue, red, audio)
 
 
 ## The pad adds to the keyboard: stick movement wins when it is pushed, buttons are OR-ed.
@@ -508,6 +522,7 @@ func _process(delta: float) -> void:
 	_render_time += delta
 	red.render_update(alpha, delta)
 	blue.render_update(alpha, delta)
+	body_collision.resolve(red.visual, blue.visual, delta)
 	var g := combat.grapple
 	if g.state != &"" and g.top >= 0:
 		var gtop := red if g.top == 0 else blue

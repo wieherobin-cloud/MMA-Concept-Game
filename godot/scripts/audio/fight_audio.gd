@@ -49,6 +49,10 @@ var _ooh_cooldown := 0.0
 var _task := -1
 var _ready_done := false
 var _pending_bell := 0
+var _swing_voice := PackedInt32Array([-1, -1])
+var _swing_tick := PackedInt64Array([0, 0])
+## Swooshes stopped because their strike connected (tests, debugging).
+var swings_cut := 0
 
 
 ## Builds the sounds, buses and players. async = true synthesizes on a
@@ -124,6 +128,8 @@ func reset(rng_seed := -1) -> void:
 	if _bell != null:
 		_bell.stop()
 	_started.fill(0)
+	_swing_voice.fill(-1)
+	swings_cut = 0
 	_tick = 0
 	play_count = 0
 	last_sound = &""
@@ -158,6 +164,34 @@ func whoosh(pos: Vector3, kick := false, near_miss := false) -> void:
 	if near_miss and _ooh_cooldown <= 0.0:
 		crowd_shot(&"crowd_ooh", -4.0)
 		_ooh_cooldown = 5.0
+
+
+## Strike swoosh as the active phase starts (WhiffTracker). attacker 0 / 1, pos = the
+## striking limb. A later hit / blocked event of that attacker stops it again.
+func swing(attacker: int, pos: Vector3, kick: bool) -> void:
+	var idx := play_at(&"whoosh_kick" if kick else &"whoosh_punch", pos, 0.0, 0.08)
+	if attacker >= 0 and attacker < 2:
+		_swing_voice[attacker] = idx
+		_swing_tick[attacker] = _tick
+
+
+## The strike just missed by a hair: the crowd "ooh" (5 s cooldown).
+func near_miss() -> void:
+	if _ooh_cooldown <= 0.0:
+		crowd_shot(&"crowd_ooh", -4.0)
+		_ooh_cooldown = 5.0
+
+
+## Stops the attacker's swoosh (if that voice was not reused since), so it never plays
+## over the impact.
+func _cut_swing(attacker: int) -> void:
+	if attacker < 0 or attacker >= 2:
+		return
+	var idx := _swing_voice[attacker]
+	if idx >= 0 and _started[idx] == _swing_tick[attacker]:
+		_pool[idx].stop()
+		swings_cut += 1
+	_swing_voice[attacker] = -1
 
 
 ## The sound an event starts with (&"" = none). Pure mapping, used by on_combat_event.
@@ -210,6 +244,8 @@ func on_combat_event(e: CombatEvent, positions: PackedVector3Array = PackedVecto
 	var sound := primary_sound(e)
 	if sound == &"":
 		return
+	if e.type == &"hit" or e.type == &"blocked":
+		_cut_swing(e.attacker)  # the impact replaces the swoosh
 	var dfd_pos := _fighter_pos(1 - e.attacker, positions, e.position)
 	var mid := _mid(positions, e.position)
 	var strength := clampf(e.damage / 15.0, 0.0, 1.0)
@@ -284,9 +320,10 @@ func crowd_shot(sound: StringName, gain_db: float) -> void:
 
 
 ## Plays `sound` at a world position on the 3D pool with random pitch (+-pitch_var) and level.
-func play_at(sound: StringName, pos: Vector3, gain_db := 0.0, pitch_var := 0.05) -> void:
+## Returns the pool voice used (-1 = not ready).
+func play_at(sound: StringName, pos: Vector3, gain_db := 0.0, pitch_var := 0.05) -> int:
 	if _pool.is_empty():
-		return
+		return -1
 	var idx := _free_voice()
 	var p := _pool[idx]
 	p.stop()
@@ -299,6 +336,7 @@ func play_at(sound: StringName, pos: Vector3, gain_db := 0.0, pitch_var := 0.05)
 	_count(sound)
 	if is_inside_tree():
 		p.play()
+	return idx
 
 
 func pool_size() -> int:

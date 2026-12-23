@@ -13,7 +13,7 @@ extends Node3D
 const STATES5: Array[StringName] = [
 	&"reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive",
 	&"clinch", &"clinch_knee", &"clinch_punch", &"clinch_break", &"clinch_trip",
-	&"td_30", &"td_60", &"td_100", &"dive_td",
+	&"td_15", &"td_30", &"td_45", &"td_60", &"td_75", &"td_100", &"dive_td", &"sprawl_late", &"trip_td_40",
 	&"guard", &"guard_punch", &"guard_up_punch", &"guard_sweep", &"guard_getup",
 	&"half_guard", &"half_elbow", &"side_control", &"side_body", &"side_escape",
 	&"mount", &"mount_punch", &"mount_cover", &"mount_hit", &"mount_advance",
@@ -42,6 +42,12 @@ var _close := false
 var _side := false
 var _demo_time := 0.0
 var _phase5 := false
+## Strike reviews: `--view=front|top|rear|right` films one fighter alone (`--arch=<id>`,
+## default striker) from that side; `--at=<f>` poses strikes at f x startup (1 = contact),
+## f > 1 = into the recovery (t = startup + active + (f - 1) x recovery).
+var _view := ""
+var _at := -1.0
+var _solo := 1
 
 
 func _ready() -> void:
@@ -54,6 +60,13 @@ func _ready() -> void:
 	_close = args.has("--close")
 	_side = args.has("--side")
 	_phase5 = args.has("--phase5")
+	for arg in args:
+		if arg.begins_with("--view="):
+			_view = arg.substr(7)
+		elif arg.begins_with("--at="):
+			_at = float(arg.substr(5))
+		elif arg.begins_with("--arch="):
+			_solo = maxi(0, ["wrestler", "striker", "bjj"].find(arg.substr(7)))
 	_build_stage()
 	var ids: Array[StringName] = [&"wrestler", &"striker", &"bjj"]
 	if _phase5:
@@ -64,7 +77,10 @@ func _ready() -> void:
 		v.setup(FighterAttributes.ARCHETYPES[ids[i]])
 		v.position = Vector3((i - 1) * 1.25, 0.0, 0.0)
 		fighters.append(v)
-		if (_side or _close) and i != 1 and not _phase5:
+		if _view != "":
+			v.position = Vector3.ZERO
+			v.visible = i == _solo
+		elif (_side or _close) and i != 1 and not _phase5:
 			v.visible = false
 		anims.append(CombatAnimState.new())
 	if _screenshot:
@@ -120,6 +136,22 @@ func _build_stage() -> void:
 
 func _set_camera() -> void:
 	var p3 := OS.get_cmdline_user_args().has("--phase3")
+	match _view:
+		"front":  # From the opponent's side, a little to the fighter's right.
+			camera.look_at_from_position(Vector3(-1.0, 1.4, 3.2), Vector3(0.0, 1.0, 0.45))
+			return
+		"top":
+			camera.look_at_from_position(Vector3(0.0, 4.6, 0.45), Vector3(0.0, 0.8, 0.45), Vector3(0, 0, 1))
+			return
+		"rear":
+			camera.look_at_from_position(Vector3(1.5, 1.5, -2.5), Vector3(0.0, 1.0, 0.4))
+			return
+		"right":
+			camera.look_at_from_position(Vector3(-3.6, 1.05, 0.5), Vector3(0.0, 0.9, 0.5))
+			return
+		"left":
+			camera.look_at_from_position(Vector3(3.6, 1.05, 0.5), Vector3(0.0, 0.9, 0.5))
+			return
 	if _phase5 and _close:
 		camera.fov = 40.0
 		camera.look_at_from_position(Vector3(2.3, 1.55, 2.6), Vector3(0.0, 0.45, 0.1))
@@ -193,6 +225,9 @@ func _pose_state(state: StringName) -> void:
 			a.strike_time_scale = 1.0
 			var t := 0.0
 			var t_end := float(def.startup) + float(def.active) * 0.5
+			if _at >= 0.0:
+				t_end = float(def.startup) * _at if _at <= 1.0 else \
+						float(def.startup) + float(def.active) + (_at - 1.0) * float(def.recovery)
 			while t < t_end - 1e-6:
 				var dt := minf(1.0 / 120.0, t_end - t)
 				t += dt
@@ -224,12 +259,22 @@ func _run_screenshots() -> void:
 	var list := STATES3 if OS.get_cmdline_user_args().has("--phase3") else STATES
 	if _phase5:
 		list = STATES5
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--list="):
+			var l2: Array[StringName] = []
+			list = l2
+			for nm in arg.substr(7).split(","):
+				list.append(StringName(nm))
 	var cols := 4 if list.size() <= 16 else 5
 	var cw := 1920 / cols
 	var chh := cw * 9 / 16
 	var sheet := Image.create(1920, chh * ceili(list.size() / float(cols)), false, Image.FORMAT_RGB8)
 	var idx := 0
 	var suffix := "_side" if _side else ("_close" if _close else "")
+	if _view != "":
+		suffix = "_%s_%s" % [["wrestler", "striker", "bjj"][_solo], _view]
+	if _at >= 0.0:
+		suffix += "_at%d" % roundi(_at * 100.0)
 	var only := PackedStringArray()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
@@ -310,6 +355,18 @@ func _scenario(n: String) -> Dictionary:
 			ba = &"", b0 = 0.0, bl = 0.5, sep = 1.0, block_b = 0.0, hit_b = false, choke = 0.0,
 			tapped = false, ko_b = false, lay = &"", down_b = false }
 	var clinch := { st = &"clinch", ra = &"control", rb = &"held", prev = &"" }
+	# Technique frame: tq-<state>-<action>-<percent>-<duration>-<actor 0 top / 1 bottom>.
+	if n.begins_with("tq-"):
+		var q := n.split("-")
+		d.merge({ st = StringName(q[1]), ra = &"top", rb = &"bottom", prev = &"takedown" }, true)
+		var dur := float(q[4])
+		var key := "aa" if q[5] == "0" else "ba"
+		d[key] = StringName(q[2])
+		d[key.substr(0, 1) + "0"] = 0.5
+		d[key.substr(0, 1) + "l"] = dur
+		d.T = 0.5 + float(q[3]) / 100.0 * dur + 0.001
+		d.lay = d.st
+		return d
 	match n:
 		"reach": d.merge({ aa = &"clinch_reach", al = 0.25, T = 0.2 }, true)
 		"whiff": d.merge({ aa = &"whiff", al = 0.4, T = 0.15 }, true)
@@ -322,7 +379,9 @@ func _scenario(n: String) -> Dictionary:
 		"clinch_punch": d.merge(clinch, true); d.merge({ aa = &"short_punch", a0 = 0.6, al = 0.4, T = 0.75 }, true)
 		"clinch_break": d.merge(clinch, true); d.merge({ ba = &"break", b0 = 0.6, bl = 0.3, T = 0.78 }, true)
 		"clinch_trip": d.merge(clinch, true); d.merge({ aa = &"trip", a0 = 0.6, al = 0.35, T = 0.9 }, true)
-		"td_30", "td_60", "td_100":
+		"sprawl_late": d.merge({ aa = &"stuffed", al = 0.7, T = 0.3, sep = 0.7, ba = &"sprawl", bl = 0.6, b0 = 0.0 }, true)
+		"trip_td_40": d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", prev = &"clinch", T = 0.36 }, true)
+		"td_15", "td_30", "td_45", "td_60", "td_75", "td_100":
 			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", T = float(n.substr(3)) / 100.0 * 0.9 }, true)
 		"dive_td": d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", aa = &"dive", al = 0.5, T = 0.3, down_b = true }, true)
 		"standup_40", "standup_80":
