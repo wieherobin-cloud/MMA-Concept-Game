@@ -180,7 +180,9 @@ func _new_hit(cs: CombatAnimState) -> void:
 	_leg = cs.hit_leg if standing else -1
 	_hs0 = clampf(cs.hitstun, 0.12, 0.5) if cs.hitstun > 0.0 else 0.25
 	_limp = clampf(cs.limp, 0.0, 1.0)
-	_var = (_count + int(_str * 7.0) + (1 if _side < 0.0 else 0)) % 3
+	# Variant from simulation values only (hit_seq: clean hits taken), so the hurt volumes
+	# can be baked per variant.
+	_var = posmod(cs.hit_seq + int(_str * 7.0) + (1 if _side < 0.0 else 0), 3)
 	_count += 1
 
 

@@ -755,7 +755,10 @@ func test_submission_skill_sinks_faster_and_holds_the_back() -> void:
 	# Escaping the back of a choke specialist is harder than the plain hold.
 	var plain := GrappleData.ESCAPE_BASE - float(GrappleData.POSITION_HOLD[&"back"])
 	assert_close(GrappleSystem.escape_chance(bjj, bjj, &"back"),
-			plain - GrappleData.BACK_HOLD_SUB_MUL * 0.96, 4)
+			maxf(plain - GrappleData.BACK_HOLD_SUB_MUL * 0.96, GrappleData.ESCAPE_MIN), 4)
+	var str: Dictionary = FighterAttributes.ARCHETYPES[&"striker"].attributes
+	assert_close(GrappleSystem.escape_chance(str, wre, &"back"), GrappleData.ESCAPE_MIN, 4,
+			"never hopeless under a strong top")
 
 
 func test_clinch_reach_keeps_half_a_guard() -> void:

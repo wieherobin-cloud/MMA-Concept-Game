@@ -85,6 +85,12 @@ var _g_role: StringName = &""
 var _g_action: StringName = &""
 var _g_last := FighterPose.new()
 var _g_last_root := Transform3D.IDENTITY
+## Fighter node (body units) at the last grapple frame, and the dead blend's start root in
+## the world: when GrappleSystem moves the node at a state change (takedown landing in side
+## control: 0.12 m and 14 deg in one frame) the blend starts from where the body really was.
+var _g_last_node := Transform3D.IDENTITY
+var _g_fix_world := Transform3D.IDENTITY
+var _g_node := Transform3D.IDENTITY
 var _g_fix := FighterPose.new()
 var _g_fix_root := Transform3D.IDENTITY
 var _g_fix_t := 1.0
@@ -135,9 +141,11 @@ var _noise := FastNoiseLite.new()
 var clip_ko_enabled := true
 var clip_layer_enabled := false
 ## UAL2 (docs/ual2_clips.md). `clip_getup_enabled`: LayToIdle as the get-up from the back
-## (not after a KO). `clip_stagger_enabled`: Idle_Shield_Break on heavy unblocked head hits
-## (strength >= STAGGER_MIN) and on the rocked onset (torso and neck only).
-var clip_getup_enabled := true
+## (not after a KO); off by default, the hand-made get-up (DownPoses) measures better (max
+## step 0.071 vs 0.104 m/frame, ends exactly on the stance). `clip_stagger_enabled`:
+## Idle_Shield_Break on heavy unblocked head hits (strength >= STAGGER_MIN) and on the rocked
+## onset (torso and neck only).
+var clip_getup_enabled := false
 var clip_stagger_enabled := false
 ## Kicking foot at contact (see _build_strike): extra pitch (pointed) and twist about the shin.
 ## Measured at contact (striker): shin-foot angle 26 -> 40 deg (anatomical pointed foot), body
@@ -260,6 +268,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	_loco_vel = vel
 	if anim != null:
 		_yaw_now = anim.self_yaw
+		_g_node = Transform3D(Basis(Vector3.UP, anim.self_yaw), anim.self_pos / _height)
 	var speed := vel.length()
 	var k_move := 1.0 - exp(-10.0 * dt)
 	_gait_w += (clampf(speed / 0.25, 0.0, 1.0) - _gait_w) * k_move
@@ -419,6 +428,7 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	_apply_fix(dt, p)
 	_g_last.assign(p)
 	_g_last_root = root_xf
+	_g_last_node = _g_node
 
 
 ## Starts a dead blend from the last rendered grapple pose to the new pose `p`.
@@ -428,6 +438,7 @@ func _start_fix(p: FighterPose) -> void:
 		return
 	_g_fix.diff(_g_last, p)
 	_g_fix_root = _g_last_root
+	_g_fix_world = _g_last_node * _g_last_root
 	_g_fix_t = 0.0
 
 
@@ -436,6 +447,8 @@ func _apply_fix(dt: float, p: FighterPose) -> void:
 		return
 	var w := _smooth(_g_fix_t / GRAPPLE_FIX_TIME)
 	p.add_scaled(_g_fix, 1.0 - w)
+	# Start root re-expressed relative to the node as it is now.
+	_g_fix_root = _g_node.affine_inverse() * _g_fix_world
 	root_xf = GrapplePoses.blend_xf(_g_fix_root, root_xf, w)
 	_g_fix_t += dt
 
@@ -981,6 +994,13 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 			out.v[i] = (a_l.v[i] - s) * wl.x + (b.v[i] - s) * wl.y
 		else:
 			out.v[i] = (a_t.v[i] - s) * wt.x + (b.v[i] - s) * wt.y
+	if not is_kick and time >= t_s + t_a and wt.y > wl.y:
+		# Punch recovery: the torso lags (follow-through) and the shoulder is still rolled
+		# forward, so a hand already back in guard would sit on the shoulder (folded arm, the
+		# elbow flipped across the chest in one frame). The arm returns no faster than the torso.
+		for i: int in [FighterPose.HAND_L + keys.side, FighterPose.ELBOW_L + keys.side, FighterPose.WRIST_L + keys.side]:
+			var s: Vector3 = st.v[i]
+			out.v[i] = (a_t.v[i] - s) * wt.x + (b.v[i] - s) * wt.y
 	var ch := (FighterPose.FOOT_L if is_kick else FighterPose.HAND_L) + keys.side
 	if wl.z > 0.0:
 		out.v[ch] += keys.arc * wl.z
@@ -1137,6 +1157,7 @@ func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 	d.set_zero()
 	# HitReactions runs every frame (it owns the reaction blends and the sustained states).
 	d.add_scaled(hit_reactions.evaluate(dt, cs, 1.0 - 0.7 * _strike_env), 1.0)
+	_leg_reset(d, cs)
 	if cs != null and cs.hit_zone != &"" and cs.hit_age >= 0.0:
 		if cs.hit_age + 1e-4 < _hit_last_age:
 			if cs.hit_zone == &"head" and not cs.hit_blocked and cs.hit_strength >= STAGGER_MIN:
@@ -1157,6 +1178,28 @@ func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 	_stagger(dt, d, cs)
 	_hit_prev.assign(d)
 	p.add_scaled(d, 1.0)
+
+
+## Leg kick, after the HitReactions impact (knee driven in / out, sweep): the kicked foot is
+## set back with a small reset step, and a badly hurt leg is held up while the fighter hops
+## on the good one (the part of DownPoses.leg_hit HitReactions does not have; its knee buckle
+## and hips are left out, HitReactions owns those). Vertical only: nothing slides.
+func _leg_reset(d: FighterPose, cs: CombatAnimState) -> void:
+	if cs == null or cs.hit_zone != &"legs" or cs.hit_blocked or cs.hit_age < 0.0 \
+			or cs.hit_age >= DownPoses.LEG_HIT_END or cs.grapple != &"" or cs.down_state != &"":
+		return
+	var age := cs.hit_age
+	var hurt := clampf(_limp_s.x, 0.0, 1.0)
+	var k := cs.hit_leg if cs.hit_leg >= 0 else (0 if cs.hit_side >= -0.1 else 1)
+	# Reset step 0.42..0.62 s.
+	var r := clampf((age - 0.42) / 0.2, 0.0, 1.0)
+	d.v[FighterPose.FOOT_L + k] += Vector3(0.0, sin(PI * r) * 0.035 * clampf(cs.hit_strength + hurt, 0.3, 1.0), 0.0)
+	if hurt > 0.3:
+		# Hop on the good leg (0.3..0.5 s) while the hurt one stays light.
+		var h := clampf((age - 0.3) / 0.2, 0.0, 1.0)
+		var hop := sin(PI * h) * 0.03 * (hurt - 0.3) / 0.7
+		d.v[FighterPose.FOOT_L + 1 - k] += Vector3(0.0, hop, 0.0)
+		d.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, hop * 0.8, 0.0)
 
 
 ## Heavy-hit stagger (UAL2 Idle_Shield_Break, see clip_stagger_enabled).

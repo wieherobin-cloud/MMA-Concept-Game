@@ -5,6 +5,12 @@ extends RefCounted
 
 const DT := 1.0 / 60.0
 const START_SEPARATION := 3.0
+## Points decisions: each second on top in a ground position is worth this many score points
+## (score = 2 x (head + body) + legs), weighted by CONTROL_WEIGHT of the position.
+const CONTROL_POINTS := 0.5
+const CONTROL_WEIGHT := {
+	&"guard": 0.5, &"half_guard": 0.75, &"side_control": 1.0, &"mount": 1.0, &"back": 1.0,
+}
 
 
 ## Minimal combatant (see ARCHITECTURE.md).
@@ -51,6 +57,8 @@ var submissions := PackedInt32Array([0, 0])
 ## Seconds spent in any grapple state / on the ground.
 var grapple_time := 0.0
 var ground_time := 0.0
+## Weighted seconds on top per fighter (see CONTROL_WEIGHT).
+var control := PackedFloat32Array([0.0, 0.0])
 
 
 func _init(id_a: StringName, level_a: int, id_b: StringName, level_b: int, seed: int) -> void:
@@ -105,6 +113,9 @@ func step() -> void:
 		grapple_time += DT
 		if combat.grapple.on_ground():
 			ground_time += DT
+			var g := combat.grapple
+			if g.top >= 0:
+				control[g.top] += DT * float(CONTROL_WEIGHT.get(g.state, 0.0))
 
 
 ## Run until KO/TKO/submission or `max_seconds`. Returns the winner (0 / 1), or -1 for no finish.
@@ -115,10 +126,10 @@ func run(max_seconds: float) -> int:
 
 
 ## Winner on points when there was no finish: more total health left (head and body count
-## double). -1 on an exact draw.
+## double), plus CONTROL_POINTS per weighted second on top. -1 on an exact draw.
 func points_winner() -> int:
-	var pa := _score(a.health)
-	var pb := _score(b.health)
+	var pa := _score(a.health) + CONTROL_POINTS * control[0]
+	var pb := _score(b.health) + CONTROL_POINTS * control[1]
 	if absf(pa - pb) < 1e-3:
 		return -1
 	return 0 if pa > pb else 1

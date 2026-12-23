@@ -61,6 +61,9 @@ var last_hit_blocked: bool = false
 ## a leg hit); set by CombatSystem with the fields above (strike-specific hit reactions).
 var last_hit_strike: StringName = &""
 var last_hit_counter: bool = false
+## Clean hits taken so far (CombatSystem / GrappleSystem): picks the hit-reaction variant
+## (HitReactions), so the simulation (hurt volumes) knows which one is showing.
+var last_hit_seq: int = 0
 var last_hit_leg: int = -1
 ## That clean body hit was a liver shot (DamageSystem body-shot stun, liver tier).
 var last_hit_liver: bool = false
@@ -159,6 +162,7 @@ func reset() -> void:
 	last_hit_strike = &""
 	last_hit_counter = false
 	last_hit_leg = -1
+	last_hit_seq = 0
 	last_hit_liver = false
 	stun = 0.0
 	stun_len = 0.0
@@ -242,6 +246,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 		out.hit_blocked = last_hit_blocked
 		out.hit_strike = last_hit_strike
 		out.hit_counter = last_hit_counter
+		out.hit_seq = last_hit_seq
 		out.hit_leg = last_hit_leg
 		out.hit_liver = last_hit_liver
 	else:
@@ -251,6 +256,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 		out.hit_blocked = false
 		out.hit_strike = &""
 		out.hit_counter = false
+		out.hit_seq = last_hit_seq
 		out.hit_leg = -1
 		out.hit_liver = false
 	out.hitstun = hitstun

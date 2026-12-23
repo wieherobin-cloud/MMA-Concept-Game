@@ -109,8 +109,8 @@ func test_falls_and_getups() -> void:
 				var r := _run_fall(v, c, side, stance)
 				var name := "%s %s side %.1f" % [arch, c[0], side]
 				if arch == &"striker":
-					lines.append("  %-26s fall speed %.3f m/frame, get-up speed %.3f, velocity jump %.4f (%s), lowest bone %.3f m, lying float %.3f m, planted slide %.4f m%s" % [
-							name, r.fall_v, r.up_v, r.jerk, r.jerk_at, r.low, r.float, r.slide,
+					lines.append("  %-26s fall speed %.3f m/frame, get-up speed %.3f, velocity jump %.4f (%s), lowest bone %.3f m, lying float %.3f m, trunk %.3f m, planted slide %.4f m%s" % [
+							name, r.fall_v, r.up_v, r.jerk, r.jerk_at, r.low, r.float, r.torso, r.slide,
 							"" if c[2] else ", get-up end %.4f m" % r.end])
 				# Peak joint speeds: falls are gravity driven, the get-up has to fit GETUP_TIME (1.1 s
 				# from lying to the stance is quicker than a real get-up, so stepping feet reach ~6 m/s).
@@ -121,6 +121,9 @@ func test_falls_and_getups() -> void:
 				assert_lt(r.up_j, 0.05, "%s: smooth get-up (velocity jump %.4f)" % [name, r.up_j])
 				assert_gt(r.low, -0.02, "%s: above the mat (%.3f)" % [name, r.low])
 				assert_lt(r.float, 0.012, "%s: lying on the mat, not floating (%.3f)" % [name, r.float])
+				if c[0] != "leg":
+					# The trunk rests on the mat (not propped up by an elbow or a knee).
+					assert_lt(r.torso, 0.035, "%s: trunk on the mat (%.3f m above)" % [name, r.torso])
 				assert_lt(r.slide, 0.01, "%s: planted feet do not slide (%.4f)" % [name, r.slide])
 				if not c[2]:
 					assert_lt(r.end, 0.02, "%s: get-up ends in the stance (%.4f)" % [name, r.end])
@@ -137,7 +140,7 @@ func _run_fall(v: FighterVisual, c: Array, side: float, stance: PackedVector3Arr
 	var vel := PackedVector3Array()
 	vel.resize(prev.size())
 	var res := {"fall_v": 0.0, "up_v": 0.0, "jerk": 0.0, "jerk_at": "", "up_j": 0.0, "low": INF, "float": 0.0,
-			"slide": 0.0, "end": 0.0}
+			"slide": 0.0, "end": 0.0, "torso": 0.0}
 	var feet0 := TC.joints(v)
 	var t := 0.0
 	var down_for := 2.4
@@ -189,6 +192,9 @@ func _run_fall(v: FighterVisual, c: Array, side: float, stance: PackedVector3Arr
 		# Lying (after the landing settle, before the get-up): the lowest joint touches.
 		if a.down_state == &"down" and t > fl + 0.45:
 			res.float = maxf(res.float, v.animator.floor_clearance)
+			var xf := v.model.transform
+			var tc := minf((xf * v.rig.pelvis_pos).y - DownPoses.R_PELVIS, (xf * v.rig.chest_xf.origin).y - DownPoses.R_PELVIS)
+			res.torso = maxf(res.torso, tc)
 		# Planted feet during the first 0.12 s of the fall (knees give, feet stay).
 		if a.down_state == &"falling" and t < 0.12:
 			for i: int in [8, 9]:
@@ -279,4 +285,91 @@ func test_leg_kick_reaction() -> void:
 			peaks.append(-dip)
 	assert_gt(peaks[3], peaks[0] * 1.2, "a hurt leg reacts heavier")
 	assert_gt(absf(peaks[2] - peaks[0]), 0.01, "variants differ")
+	print("\n".join(lines))
+
+
+## Back KO fencing response: the forearm is still raised ~1 s after the landing and lies on
+## the mat ~2 s after it, without a pop on the way down.
+func test_fencing_arm_drops_onto_the_mat() -> void:
+	var v := _make(&"striker")
+	var a := CombatAnimState.new()
+	for k in 10:
+		v.update_visual(DT, 0.0, 0.0, a)
+	_setup_fall(a, CASES[1], 0.3)
+	var t := 0.0
+	var fl := 0.0
+	var at_1s := 0.0
+	var at_25s := 0.0
+	var prev := TC.joints(v)
+	var step := 0.0
+	while t < 5.0:
+		a.down_state = &"falling" if t < DamageSystem.FALL_TIME else &"down"
+		a.down_time = t if t < DamageSystem.FALL_TIME else t - DamageSystem.FALL_TIME
+		v.update_visual(DT, 0.0, 0.0, a)
+		if fl == 0.0:
+			fl = v.animator.downs.fall_length()
+		var fist := (v.model.transform * v.rig.fist_pos[0]).y
+		var since := t - fl
+		if absf(since - 1.0) < DT * 0.5:
+			at_1s = fist
+		if absf(since - 2.5) < DT * 0.5:
+			at_25s = fist
+		var j := TC.joints(v)
+		if since > 0.5:
+			step = maxf(step, TC.max_dist(prev, j))
+		prev = j
+		t += DT
+	print("  fencing arm: fist %.3f m above the mat 1 s after landing, %.3f m at 2.5 s, max step after landing %.4f m/frame" % [at_1s, at_25s, step])
+	assert_gt(at_1s, 0.25, "arm still raised 1 s after the landing")
+	assert_lt(at_25s, DownPoses.POST_Y + 0.03, "arm on the mat 2.5 s after the landing")
+	assert_lt(step, 0.05, "the arm drop does not pop")
+	v.free()
+
+
+## Body knockdown: the hands and legs stay out of the own body (BodyCollision capsules) in
+## the fall, while lying and in the get-up, built into the keys.
+func test_body_knockdown_self_overlap() -> void:
+	var bc := BodyCollision.new()
+	var lines := PackedStringArray()
+	for side: float in [-0.6, 0.4]:
+		var v := _make(&"striker")
+		var o := _make(&"bjj")
+		o.position = Vector3(30.0, 0.0, 0.0)
+		var a := CombatAnimState.new()
+		for k in 10:
+			v.update_visual(DT, 0.0, 0.0, a)
+		_setup_fall(a, CASES[2], side)
+		var t := 0.0
+		var worst := 0.0
+		var worst_at := ""
+		while t < 4.2:
+			if t < 0.6:
+				a.down_state = &"falling"
+				a.down_time = t
+			elif t < 3.0:
+				a.down_state = &"down"
+				a.down_time = t - 0.6
+			elif t < 4.1:
+				a.down_state = &"getting_up"
+				a.down_time = t - 3.0
+			else:
+				a.down_state = &""
+				a.down_time = 0.0
+			a.limp = 0.0
+			if a.hit_age < 0.9:
+				a.hit_age += DT
+			else:
+				a.hit_zone = &""
+			v.update_visual(DT, 0.0, 0.0, a)
+			o.update_visual(DT, 0.0, 0.0, CombatAnimState.new())
+			bc.measure(v, o)
+			if bc.worst_self[0] > worst:
+				worst = bc.worst_self[0]
+				worst_at = "%s %.2f s %s" % [a.down_state, a.down_time,
+						BodyCollision.pair_name(bc.worst_self_pair[0], bc.worst_self_pair[1])]
+			t += DT
+		lines.append("  body knockdown side %.1f: worst self overlap %.3f m (%s)" % [side, worst, worst_at])
+		assert_lt(worst, 0.045, "body knockdown side %.1f: self overlap %.3f m (%s)" % [side, worst, worst_at])
+		v.free()
+		o.free()
 	print("\n".join(lines))

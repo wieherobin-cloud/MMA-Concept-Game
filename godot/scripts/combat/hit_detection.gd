@@ -62,6 +62,12 @@ const GLOVE_R := 0.065
 const AIM_MAX := 0.2
 ## Largest sideways aim shift (m, x height).
 const AIM_SIDE_MAX := 0.15
+## Punching arm of hooks / uppercuts (arm_root, _inner_arm): shoulder in the attacker frame
+## (x towards the punching side), forearm radius (m, x height).
+const SHOULDER_X := 0.17
+const SHOULDER_Y := 1.42
+const SHOULDER_Z := 0.08
+const ARM_R := 0.05
 
 ## Hurt part ids returned by test_strike().
 const PART_NONE := 0
@@ -168,9 +174,10 @@ static func closest_segment_segment(out: ClosestPair, p0: Vector3, p1: Vector3, 
 ## are laid out for the legacy head / torso heights, and like the animation (which aims the
 ## glove at the target) a punch at a crouched head goes lower; with `aim_from` (attacker root)
 ## also sideways towards a head / torso that leans off the line (AIM_SIDE_MAX). Reach is not
-## adjusted: a body that leans in is really closer.
+## adjusted: a body that leans in is really closer. `arm_from` (arm_root: hooks, uppercut) also
+## tests the punching arm, shoulder -> glove (_inner_arm), for a target inside the arc.
 func test_strike(vol: HurtVolumes, target: StringName, p0: Vector3, p1: Vector3, r: float,
-		guard_arms := false, aim_from := Vector3.INF) -> int:
+		guard_arms := false, aim_from := Vector3.INF, arm_from := Vector3.INF) -> int:
 	var q := vol.p
 	var k := vol.scale
 	var old := vol.legacy_shape
@@ -202,11 +209,15 @@ func test_strike(vol: HurtVolumes, target: StringName, p0: Vector3, p1: Vector3,
 			return PART_HEAD
 		if guard_arms and not old and _arms(vol, p0, p1, r) >= 0.0:
 			return PART_HEAD
+		if not old and arm_from.is_finite() and _inner_arm(vol, arm_from, p0, p1, guard_arms, true):
+			return PART_HEAD
 	if _deepest2(p0, p1, r, q[HurtProxy.P_CHEST_L], q[HurtProxy.P_CHEST_R], TORSO_RADIUS if old else CHEST_R * k,
 			q[HurtProxy.P_ABD_A], q[HurtProxy.P_ABD_B], TORSO_RADIUS if old else ABDOMEN_R * k) >= 0.0:
 		_write_impact(_last_r)
 		return PART_TORSO
 	if target == &"body" and guard_arms and not old and _arms(vol, p0, p1, r) >= 0.0:
+		return PART_TORSO
+	if target == &"body" and not old and arm_from.is_finite() and _inner_arm(vol, arm_from, p0, p1, guard_arms, false):
 		return PART_TORSO
 	return PART_NONE
 
@@ -339,3 +350,38 @@ static func _sd(p: Vector3, a: Vector3, b: Vector3) -> float:
 	var ab := b - a
 	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
 	return p.distance_to(a + ab * t)
+
+
+## Shoulder of the punching arm of a curved punch (hooks, uppercut), world; INF for straight
+## punches and kicks. With it test_strike also tests the arm (shoulder -> glove), so a head
+## that sits inside a hook's arc at very close range is caught by the forearm / inner elbow
+## the way the real arm wraps round it, instead of the glove path passing outside it.
+static func arm_root(def: Dictionary, m: FighterMovement, height_scale: float) -> Vector3:
+	if def.kind != &"punch" or (def.path != &"hook" and def.path != &"uppercut"):
+		return Vector3.INF
+	var lx := SHOULDER_X if def.limb == &"hand_l" else -SHOULDER_X
+	return local_to_world(m.x, m.z, m.yaw, lx, SHOULDER_Y, SHOULDER_Z, height_scale)
+
+
+## Arm (shoulder `s` -> glove at p0 / mid / p1, radius ARM_R) against the target zone. With
+## `guard_arms` the defender's gloves / forearms are tested first (the block rules decide).
+## Writes `impact`. True on contact.
+func _inner_arm(vol: HurtVolumes, s: Vector3, p0: Vector3, p1: Vector3, guard_arms: bool, head: bool) -> bool:
+	var q := vol.p
+	var k := vol.scale
+	var ar := ARM_R * k
+	for i in 3:
+		var g := p0.lerp(p1, i * 0.5)
+		if guard_arms and _arms(vol, s, g, ar) >= 0.0:
+			return true
+		var d: float
+		if head:
+			d = _deepest2(s, g, ar, q[HurtProxy.P_HEAD_A], q[HurtProxy.P_HEAD_B], HEAD_R * k,
+					q[HurtProxy.P_NECK_A], q[HurtProxy.P_NECK_B], NECK_R * k)
+		else:
+			d = _deepest2(s, g, ar, q[HurtProxy.P_CHEST_L], q[HurtProxy.P_CHEST_R], CHEST_R * k,
+					q[HurtProxy.P_ABD_A], q[HurtProxy.P_ABD_B], ABDOMEN_R * k)
+		if d >= 0.0:
+			_write_impact(_last_r)
+			return true
+	return false

@@ -294,8 +294,9 @@ static func escape_chance(me: Dictionary, opp: Dictionary, st: StringName) -> fl
 	var hold: float = GrappleData.POSITION_HOLD.get(st, 0.0)
 	if st == &"back":
 		hold += GrappleData.BACK_HOLD_SUB_MUL * att(opp, &"submission_attack")
-	return GrappleData.ESCAPE_BASE \
-			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ESCAPE_MUL - hold
+	return maxf(GrappleData.ESCAPE_BASE \
+			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ESCAPE_MUL - hold,
+			GrappleData.ESCAPE_MIN)
 
 
 static func sweep_chance(me: Dictionary, opp: Dictionary, in_guard: bool) -> float:
@@ -790,6 +791,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	ds.last_hit_strength = strength
 	ds.last_hit_side = clampf(lateral / CombatSystem.SIDE_REF, -1.0, 1.0)
 	ds.last_hit_blocked = blocked
+	if not blocked:
+		ds.last_hit_seq += 1
 
 	var e := _emit(&"blocked" if blocked else &"hit", i, d.id)
 	e.zone = zone

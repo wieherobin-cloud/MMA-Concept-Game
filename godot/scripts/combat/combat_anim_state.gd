@@ -32,6 +32,8 @@ var hit_strike: StringName = &""
 var hit_counter: bool = false
 var hit_leg: int = -1
 var hit_liver: bool = false
+## Clean hits taken so far (FighterCombatState.last_hit_seq): the hit-reaction variant.
+var hit_seq: int = 0
 ## Seconds of hitstun left (not interpolated).
 var hitstun: float = 0.0
 ## 0..1 body-shot stun (DamageSystem: cannot strike or block, slowed) and seconds since it

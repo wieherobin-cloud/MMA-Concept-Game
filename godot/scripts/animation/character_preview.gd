@@ -13,7 +13,7 @@ extends Node3D
 const STATES5: Array[StringName] = [
 	&"reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive",
 	&"clinch", &"clinch_knee", &"clinch_punch", &"clinch_break", &"clinch_trip",
-	&"td_15", &"td_30", &"td_45", &"td_60", &"td_75", &"td_100", &"dive_td", &"sprawl_late", &"trip_td_40",
+	&"td_15", &"td_30", &"td_45", &"td_60", &"td_75", &"td_100", &"dive_td", &"sprawl_late", &"trip_td_40", &"tdh_75", &"tdh_100", &"sprawl_flat",
 	&"guard", &"guard_punch", &"guard_up_punch", &"guard_sweep", &"guard_getup",
 	&"half_guard", &"half_elbow", &"side_control", &"side_body", &"side_escape",
 	&"mount", &"mount_punch", &"mount_cover", &"mount_hit", &"mount_advance",
@@ -372,6 +372,7 @@ func _scenario(n: String) -> Dictionary:
 		"whiff": d.merge({ aa = &"whiff", al = 0.4, T = 0.15 }, true)
 		"shoot": d.merge({ aa = &"shoot", al = 0.4, T = 0.35, sep = 0.75 }, true)
 		"sprawl": d.merge({ aa = &"shoot", al = 0.4, T = 0.35, sep = 0.75, ba = &"sprawl", bl = 0.6, b0 = 0.1 }, true)
+		"sprawl_flat": d.merge({ aa = &"shoot", al = 0.4, T = 0.62, sep = 0.75, ba = &"sprawl", bl = 0.6, b0 = 0.25 }, true)
 		"stuffed": d.merge({ aa = &"stuffed", al = 0.7, T = 0.3, sep = 0.7 }, true)
 		"dive": d.merge({ aa = &"dive", al = 0.5, T = 0.3, sep = 1.4, down_b = true }, true)
 		"clinch": d.merge(clinch, true)
@@ -383,6 +384,9 @@ func _scenario(n: String) -> Dictionary:
 		"trip_td_40": d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", prev = &"clinch", T = 0.36 }, true)
 		"td_15", "td_30", "td_45", "td_60", "td_75", "td_100":
 			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", T = float(n.substr(3)) / 100.0 * 0.9 }, true)
+		"tdh_75", "tdh_100":
+			d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", land = &"half_guard",
+					T = float(n.substr(4)) / 100.0 * 0.9 }, true)
 		"dive_td": d.merge({ st = &"takedown", ra = &"top", rb = &"bottom", aa = &"dive", al = 0.5, T = 0.3, down_b = true }, true)
 		"standup_40", "standup_80":
 			d.merge({ st = &"standup", ra = &"top", rb = &"bottom", prev = &"guard", lay = &"guard",
@@ -528,4 +532,18 @@ func _pose5(n: StringName) -> void:
 				a.hit_strength = 1.0
 				a.hit_side = -0.3
 				a.hit_age = t - 0.78
-			fighters[i].update_visual(step, 0.0, 0.0, a)
+			a.grapple_landing = StringName(d.get("land", &"")) if d.st == &"takedown" else &""
+		# Partner fields as Fighter._fill_opponent fills them (after both fighters' own).
+		for i in 2:
+			var a := anims[i]
+			var o := anims[1 - i]
+			a.opp_valid = true
+			a.opp_height = fighters[1 - i].height_scale
+			a.opp_pos = fighters[i].transform.affine_inverse() * fighters[1 - i].position
+			a.opp_yaw = wrapf(fighters[1 - i].rotation.y - fighters[i].rotation.y, -PI, PI)
+			a.opp_grapple_action = o.grapple_action
+			a.opp_grapple_action_time = o.grapple_action_time
+			a.opp_grapple_action_len = o.grapple_action_len
+			a.opp_grapple_action_ok = o.grapple_action_ok
+		for i in 2:
+			fighters[i].update_visual(step, 0.0, 0.0, anims[i])

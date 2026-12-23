@@ -147,12 +147,31 @@ func _reach_assist(p: FighterPose, target: Vector3, side: int, kick: bool, ratio
 	return total
 
 
-## Keeps a guard hand at the chin for the given pose.
+## Keeps a guard hand at the chin for the given pose. The offset turns with the chest (its
+## yaw relative to the stance): when the torso turns into a cross or a hook the guard stays
+## in front of the face instead of the chest turning into the forearm.
 func _guard_hand(p: FighterPose, side: int, fwd := 0.16) -> void:
 	var head := rig.fk_head(p)
 	var x := 0.08 if side == 0 else -0.08
-	_put(p, FighterPose.HAND_L + side, head + Vector3(x, -0.15, fwd))
-	_put(p, FighterPose.ELBOW_L + side, Vector3(0.25 if side == 0 else -0.25, -1.0, -0.1))
+	var turn := Basis(Vector3.UP, GUARD_TURN * (_chest_yaw(p) - _chest_yaw(stance)))
+	_put(p, FighterPose.HAND_L + side, head + turn * Vector3(x, -0.15, fwd + GUARD_FWD))
+	_put(p, FighterPose.ELBOW_L + side, turn * Vector3(GUARD_POLE.x if side == 0 else -GUARD_POLE.x, GUARD_POLE.y, GUARD_POLE.z))
+
+
+## Guard hand during strikes: 11 cm further out than the chin spot and the elbow pole
+## forward of the ribs (in the turned chest frame), so the forearm stays in front of the
+## chest (raw self-penetration fore/chest, striker: cross 0.11 -> 0.03, rear hook 0.135 ->
+## 0.053, uppercut 0.135 -> 0.037 m).
+const GUARD_FWD := 0.0
+const GUARD_POLE := Vector3(0.7, -0.8, 0.9)
+## Share of the chest turn the guard follows (the head turns less than the chest).
+const GUARD_TURN := 0.85
+
+
+func _chest_yaw(p: FighterPose) -> float:
+	var ch := rig.fk_chest(_val(p, FighterPose.HIP_POS), _val(p, FighterPose.HIP_ROT), _val(p, FighterPose.SPINE_ROT))
+	var f := ch.basis * Vector3(0.0, 0.0, 1.0)
+	return atan2(f.x, f.z)
 
 
 # -----------------------------------------------------------------------------
@@ -377,7 +396,7 @@ func _build_kick(id: StringName, k: StrikeKeys) -> void:
 	_put(w, FighterPose.KNEE_L, Vector3(sin(wy), 0.0, cos(wy)).lerp(Vector3(0, 0, 1), 0.4))
 	var hip_r := rig.fk_hip(w, 1)
 	_put(w, FighterPose.FOOT_R, hip_r + Vector3(0.0 + 0.1 * hi, -0.62 + 0.3 * hi, -0.05))
-	_put(w, FighterPose.KNEE_R, Vector3(0.35 + 0.6 * hi, 0.25, 1.0))
+	_put(w, FighterPose.KNEE_R, Vector3(0.1 + 0.3 * hi, 0.25, 1.0))
 	_put(w, FighterPose.FOOT_R_ROT, Vector3(0.6, -0.2, 0.0))
 	_put(w, FighterPose.TOES, Vector3(-0.2, -0.3, 0.0))
 	_put(w, FighterPose.MISC, Vector3(0.9, 0.0, 0.7))
@@ -387,7 +406,7 @@ func _build_kick(id: StringName, k: StrikeKeys) -> void:
 
 	k.retract = FighterPose.new()
 	k.retract.lerp_poses(stance, w, 0.75)
-	k.arc = Vector3(0.12, 0.05 + 0.05 * hi, 0.0)
+	k.arc = Vector3(0.12, 0.05 + 0.05 * hi, 0.35 * hi)
 
 
 # -----------------------------------------------------------------------------

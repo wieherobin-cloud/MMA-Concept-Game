@@ -309,3 +309,26 @@ godot --headless --path . --script res://scripts/audio/render_audio.gd    # soun
 
 Run modes of the main scene (user args after `--`): `--nomenu` (straight into a fight),
 `--demo` (AI vs AI), `--smoke`, `--benchmark`. Only the plain start creates the menu.
+
+### Hit volumes (hurt pose bank)
+
+The damage volumes (`HurtVolumes`, tested by `HitDetection.test_strike`) follow the rendered
+body through `HurtProxy`, which looks key poses up in `scripts/combat/data/hurt_poses.res`
+from simulation state only (rendering never feeds back into the sim). That file is generated
+from the real animator and skeleton. **Re-bake it after any change to the animation**
+(FighterAnimator, PoseLibrary, GrapplePoses, DownPoses, HitReactions, character models):
+
+```bash
+godot --headless --path . --script res://tools/hitbox/hurt_bake.gd          # ~70-90 s, deterministic
+godot --headless --path . --script res://tests/test_runner.gd -- --filter=test_hurt_volumes
+```
+
+- After a change of the bank layout (`HurtProxy.T_*` / `TRACKS`) bake **twice**: the first
+  run warns "hurt pose bank missing or stale" because its reaction scenarios still run on
+  the old bank. The bake prints holes ("not baked") separately; there should be none.
+- `test_hurt_volumes` fails with "re-bake with tools/hitbox/hurt_bake.gd?" when the bank no
+  longer matches the render (p95 limits per state, cm).
+- Diagnostics: `tools/hitbox/hurt_measure.gd -- --noidle [--seqs=stand,strikes,damage,grapple,clinch]`
+  (error table per state), `hurt_ab.gd -- fights=12` (legacy vs body volumes A/B),
+  `hurt_close_range.gd` (punch outcomes at 0.6-1.0 m), `hitbox_shots.gd` (screenshots,
+  GUI exe). In game: F4 or `--hitboxes` shows the volumes.

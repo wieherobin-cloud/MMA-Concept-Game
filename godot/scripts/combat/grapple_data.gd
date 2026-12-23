@@ -14,8 +14,8 @@ const CLINCH_REACH_TIME := 0.25
 const CLINCH_BASE := 0.6
 const CLINCH_MUL := 0.6
 const WHIFF_TIME := 0.4
-## Guard weight cap while reaching for the clinch (the guard stays half up).
-const CLINCH_REACH_GUARD := 0.5
+## Guard weight cap while reaching for the clinch (the guard mostly stays up).
+const CLINCH_REACH_GUARD := 0.8
 const CLINCH_COST := 4.0
 ## Clinch break: chance 0.55 + (att(wrestling) - opp) x 0.8, held fighter -0.1.
 const BREAK_TIME := 0.3
@@ -102,6 +102,9 @@ const POSITION_HOLD := {
 ## Escaping the back also gets harder with the top's choke threat:
 ## hold += BACK_HOLD_SUB_MUL x att(top submission_attack).
 const BACK_HOLD_SUB_MUL := 0.15
+## Escapes never drop below this, so a weaker fighter under a strong top still
+## gets out now and then instead of being held until the finish.
+const ESCAPE_MIN := 0.1
 ## sweep: 0.25 + (att(ground_control) - opp) x 0.6 + 0.1 from guard.
 const SWEEP_BASE := 0.25
 const SWEEP_MUL := 0.45

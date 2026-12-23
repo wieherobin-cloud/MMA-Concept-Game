@@ -21,6 +21,8 @@ const STRIKE_SAMPLES := 8  # per phase
 const HIT_RATE := 40.0
 const HIT_STRENGTH := 0.5
 const REC_RATE := 30.0
+## Body-shot stun length used for the stun track (DamageSystem: 0.4..0.6 s by damage).
+const STUN_LEN := HurtProxy.STUN_BAKE_LEN
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
 
 var ref := HurtBodyRef.new()
@@ -42,13 +44,19 @@ func _init() -> void:
 	bank.info = "baked %s from the rendered skeleton (tools/hitbox/hurt_bake.gd)" % Time.get_datetime_string_from_system()
 	var err := ResourceSaver.save(bank, OUT, ResourceSaver.FLAG_COMPRESS)
 	var missing := PackedStringArray()
+	var na := 0
 	for t in bank.count.size():
 		if bank.count[t] == 0:
+			var lt := t % HurtProxy.TRACKS
+			if lt >= HurtProxy.T_HITS and lt < HurtProxy.T_HITS + StrikeData.STRIKE_IDS.size() * 4:
+				na += 1  # strike x zone the simulation never produces (generic zone reaction used)
+				continue
 			missing.append("%s:%d" % [HurtProxy.ARCH_IDS[t / HurtProxy.TRACKS], t % HurtProxy.TRACKS])
 	print("hurt_bake: %d poses, %d tracks, saved %s (err %d) in %.1f s" % [bank.pts.size() / (HurtProxy.COUNT * 3),
 		bank.count.size(), OUT, err, (Time.get_ticks_msec() - t0) / 1000.0])
 	if not missing.is_empty():
-		print("hurt_bake: not baked (fall back to stance): ", ", ".join(missing))
+		print("hurt_bake: HOLES, not baked (fall back to stance): ", ", ".join(missing))
+	print("hurt_bake: %d strike x zone reaction slots not produced by the simulation (generic zone tracks)" % na)
 	quit()
 
 
@@ -225,6 +233,26 @@ func _bake_direct(ai: int) -> void:
 				_put(tr, _hit_track2(v, a, hd, guard if hd.blocked else stance), HIT_RATE)
 				a.block = 0.0
 				_run(v, a, 1.0)
+	# Body hurt with its hit (HitReactions crossfades the hit into the doubled-over posture),
+	# full poses over time since the hit: liver, hurt side right, hurt side left.
+	var bk := _sim_hit(&"body_kick", false, id, false)
+	if not bk.is_empty():
+		var nb := int(HurtProxy.BODY_HURT_TRACK * REC_RATE) + 1
+		for bv in 3:
+			var hd2 := bk.duplicate()
+			hd2.zone = &"body"
+			hd2.side = -0.6 if bv < 2 else 0.6
+			_put(base + HurtProxy.T_BH_VAR + bv, _episode_mean(v, a, hd2, nb, REC_RATE, 1 if bv == 0 else 2), REC_RATE)
+		# Body-shot stun: stunned minus plain, same body hit.
+		var hd3 := bk.duplicate()
+		hd3.zone = &"body"
+		var ns := int(HurtProxy.STUN_TRACK * HIT_RATE) + 1
+		var with_st := _episode_mean(v, a, hd3, ns, HIT_RATE, 3)
+		var plain := _episode_mean(v, a, hd3, ns, HIT_RATE, 0)
+		var dl: Array = []
+		for k in ns:
+			dl.append(_sub(with_st[k], plain[k]))
+		_put(base + HurtProxy.T_STUN, dl, HIT_RATE)
 	v.free()
 
 
@@ -255,43 +283,87 @@ func _sim_hit(sid: StringName, body: bool, did: StringName, block: bool) -> Dict
 	return {}
 
 
-## Strike-specific hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT2_END.
+## Strike-specific hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT2_END,
+## mean of HitReactions' three render-side variants.
 func _hit_track2(v: FighterVisual, a: CombatAnimState, hd: Dictionary, rest: PackedVector3Array) -> Array:
 	var st: float = maxf(0.05, hd.strength)
-	var out: Array = []
-	a.hit_zone = hd.zone
-	a.hit_strength = st
-	a.hit_side = hd.side
-	a.hit_blocked = hd.blocked
-	a.hit_strike = hd.strike
-	a.hit_counter = false
-	a.hit_leg = hd.leg
-	a.hit_liver = false
-	var hs0: float = hd.hitstun
-	var age := 0.0
-	a.hit_age = 0.0
-	a.hitstun = hs0
 	var n := int(HurtProxy.HIT2_END * HIT_RATE) + 1
-	for k in n:
-		var at := k / HIT_RATE
-		while age < at - 1e-9:
-			var d := minf(SUB, at - age)
-			age += d
-			a.hit_age = age
-			a.hitstun = maxf(0.0, hs0 - age)
-			v.update_visual(d, 0.0, 0.0, a)
-		if k == 0:
-			v.update_visual(1e-4, 0.0, 0.0, a)
-		out.append(_sub(_body(v), rest, 1.0 / st))
-	a.hit_zone = &""
-	a.hit_age = 0.0
-	a.hit_strength = 0.0
-	a.hit_blocked = false
-	a.hit_strike = &""
-	a.hit_leg = -1
-	a.hitstun = 0.0
-	_run(v, a, 1.2)
+	var mean := _episode_mean(v, a, hd, n, HIT_RATE, 0)
+	var out: Array = []
+	for pose: PackedVector3Array in mean:
+		out.append(_sub(pose, rest, 1.0 / st))
 	return out
+
+
+## Mean over HitReactions' three variants of `n` poses (at `rate`) of a hit episode with the
+## hit detail `hd`. `extra`: 0 plain hit, 1 + liver body hurt, 2 body hurt, 3 body-shot stun.
+## Simulation-side fields follow the simulation: hit memory HIT_MEMORY, hitstun counting down,
+## body_hurt = clamp(remaining / 0.3), stun = clamp(remaining / 0.12), stun_time = elapsed.
+func _episode_mean(v: FighterVisual, a: CombatAnimState, hd: Dictionary, n: int, rate: float,
+		extra: int) -> Array:
+	var mean: Array = []
+	for k in n:
+		var z := PackedVector3Array()
+		z.resize(HurtProxy.COUNT)
+		mean.append(z)
+	var hr: Variant = v.animator.get("hit_reactions")
+	for variant in 3:
+		if hr != null and "_count" in hr:
+			hr.set("_count", variant)
+		a.hit_zone = hd.zone
+		a.hit_strength = maxf(0.05, float(hd.strength))
+		a.hit_side = hd.side
+		a.hit_blocked = hd.blocked
+		a.hit_strike = hd.strike
+		a.hit_counter = false
+		a.hit_leg = hd.leg
+		a.hit_liver = extra == 1
+		var hs0: float = hd.hitstun
+		var age := 0.0
+		a.hit_age = 0.0
+		a.hitstun = hs0
+		_episode_fields(a, extra, 0.0, hs0)
+		for k in n:
+			var at := k / rate
+			while age < at - 1e-9:
+				var d := minf(SUB, at - age)
+				age += d
+				_episode_fields(a, extra, age, hs0)
+				v.update_visual(d, 0.0, 0.0, a)
+			if k == 0:
+				v.update_visual(1e-4, 0.0, 0.0, a)
+			var p := _body(v)
+			var m: PackedVector3Array = mean[k]
+			for i in HurtProxy.COUNT:
+				m[i] += p[i] / 3.0
+			mean[k] = m
+		_episode_fields(a, -1, 0.0, 0.0)
+		_run(v, a, 1.5)
+	return mean
+
+
+static func _episode_fields(a: CombatAnimState, extra: int, age: float, hs0: float) -> void:
+	if extra < 0:
+		a.hit_zone = &""
+		a.hit_age = 0.0
+		a.hit_strength = 0.0
+		a.hit_blocked = false
+		a.hit_strike = &""
+		a.hit_leg = -1
+		a.hit_liver = false
+		a.hitstun = 0.0
+		a.body_hurt = 0.0
+		a.stun = 0.0
+		a.stun_time = 0.0
+		return
+	a.hit_age = age
+	if age >= FighterCombatState.HIT_MEMORY:
+		a.hit_zone = &""
+	a.hitstun = maxf(0.0, hs0 - age)
+	a.body_hurt = clampf(maxf(0.0, DamageSystem.BODY_HURT_TIME - age) / 0.3, 0.0, 1.0) if extra == 1 or extra == 2 else 0.0
+	var stun_rem := maxf(0.0, STUN_LEN - age) if extra == 3 else 0.0
+	a.stun = clampf(stun_rem / 0.12, 0.0, 1.0)
+	a.stun_time = STUN_LEN - stun_rem if stun_rem > 0.0 else 0.0
 
 
 ## Strike time (strike_time_scale 1) at phase-normalised time u (0..3).
@@ -351,10 +423,18 @@ func _record(sc: HurtScenarios, settled_only := false) -> void:
 		var s := f.combat
 		var sel := HurtProxy.select_track(s, o.combat)
 		var tr := int(sel.x)
+		if tr >= HurtProxy.T_ACTION and tr < HurtProxy.T_ACTION + HurtProxy.FREE_ACTIONS.size():
+			# Shooter flattened by a sprawl: the static flattened key (T_FLAT) near the
+			# peak of the reaction, never into the shoot / stuffed tracks.
+			var fw := HurtProxy.flatten_w(s, o.combat)
+			if fw > 0.0:
+				if fw < 0.97:
+					continue
+				tr = HurtProxy.T_FLAT
 		if tr < 0:
 			continue
 		var static_track := (tr >= HurtProxy.T_HOLD and tr < HurtProxy.T_TAKEDOWN) \
-				or (tr >= HurtProxy.T_LIE and tr < HurtProxy.T_GETUP)
+				or (tr >= HurtProxy.T_LIE and tr < HurtProxy.T_GETUP) or tr == HurtProxy.T_FLAT
 		var idx := 0
 		if static_track:
 			if tr < HurtProxy.T_TAKEDOWN and tr >= HurtProxy.T_HOLD:
@@ -520,4 +600,26 @@ func _assemble() -> HurtPoseBank:
 				flat.append(snappedf(pose[i].z, 0.0001))
 		poses += list.size()
 	bank.pts = flat
+	# States the scenarios never reach share the data of the nearest baked track (no stance
+	# fallback holes): the front fall / lie / get-up have no middle side bin (front falls use
+	# bins 0 / 2), a KO never gets up (the back get-up), the dive is a shoot onto the mat.
+	for ai in HurtProxy.ARCH_IDS.size():
+		var base := ai * HurtProxy.TRACKS
+		for pr: Vector2i in ALIASES:
+			var t := base + pr.x
+			var src := base + pr.y
+			if bank.count[t] == 0 and bank.count[src] > 0:
+				bank.offset[t] = bank.offset[src]
+				bank.count[t] = bank.count[src]
+				bank.rate[t] = bank.rate[src]
 	return bank
+
+
+## Track -> source track for states without their own recording (see _assemble).
+const ALIASES: Array[Vector2i] = [
+	Vector2i(HurtProxy.T_FALL + 7, HurtProxy.T_FALL + 6), Vector2i(HurtProxy.T_LIE + 7, HurtProxy.T_LIE + 6),
+	Vector2i(HurtProxy.T_GETUP + 7, HurtProxy.T_GETUP + 6),
+	Vector2i(HurtProxy.T_GETUP + 3, HurtProxy.T_GETUP + 0), Vector2i(HurtProxy.T_GETUP + 4, HurtProxy.T_GETUP + 1),
+	Vector2i(HurtProxy.T_GETUP + 5, HurtProxy.T_GETUP + 2),
+	Vector2i(HurtProxy.T_ACTION + 5, HurtProxy.T_ACTION + 2),
+]

@@ -70,7 +70,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Reach: `CLINCH_REACH_TIME` 0.25 s, then roll chance `0.6 + (att(wrestling) - opp.att(wrestling)) * 0.6`.
 - Success: clinch, with the attacker as `control`.
 - Failure: action `&"whiff"` for 0.4 s, no new actions during it.
-- The guard stays half up during the reach (guard weight capped at `CLINCH_REACH_GUARD` 0.5).
+- The guard mostly stays up during the reach (guard weight capped at `CLINCH_REACH_GUARD` 0.8, so a reach does not open the head).
 - Cost: 4 stamina.
 
 **Clinch break** (`&"clinch"` in the clinch, either fighter):
@@ -108,7 +108,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 | action | who | time | chance |
 | --- | --- | --- | --- |
 | `&"advance"` | top | `ADVANCE_TIME` 0.7 s | `0.45 + (att(ground_control) - opp.att(ground_control)) * 0.8 + 0.15 if bottom covers up - 0.1 if bottom is in guard (closed guard is hard to pass)`; mount → back (taking the back) also `+ (att(submission_attack) - 0.5) * 1.0` |
-| `&"escape"` | bottom | `ESCAPE_TIME` 0.8 s | `0.35 + (att(ground_control) - opp.att(ground_control)) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.2 + 0.15 × top's att(submission_attack) |
+| `&"escape"` | bottom | `ESCAPE_TIME` 0.8 s | `0.35 + (att(ground_control) - opp.att(ground_control)) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.2 + 0.15 × top's att(submission_attack); never below `ESCAPE_MIN` 0.1, so a weaker fighter under a strong top still gets out now and then |
 | `&"sweep"` | bottom, guard or half guard | `SWEEP_TIME` 0.7 s | `0.25 + (att(ground_control) - opp.att(ground_control)) * 0.45 + (0.1 if guard)`; not within `SWEEP_COOLDOWN` 2 s after a successful sweep (either fighter) |
 | `&"getup"` | bottom, guard only | `GETUP_TIME` 1.0 s | `0.5 + (att(takedown_defense) - opp.att(ground_control)) * 0.6 - (opp.att(submission_attack) - 0.5) * 0.3` (getting up under a submission specialist risks the back) |
 | `&"standup"` | top | 0.5 s | always (disengage) |

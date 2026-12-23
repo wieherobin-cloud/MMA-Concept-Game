@@ -10,7 +10,9 @@ extends Node3D
 ##
 ## Sequences (SEQS): footwork, combo, kicks, hits, knockdown, ko (ends in a KO), grapple, legs (leg
 ## kicks fresh, hurt and with dead legs ending in a leg knockdown), bodydown (body knockdown with
-## get-up, then a body-shot TKO falling forward). Each writes
+## get-up, then a body-shot TKO falling forward), facedown (body-shot TKO: forward KO face down),
+## sidecurl (body knockdown, curled on the side, get-up). `-- --cam=side`: low camera from the
+## other side (fall reviews). Each writes
 ## build/loops/<tag>_<seq>_fNN.png (up to FRAMES key frames: strike contacts, hits, grapple
 ## changes and a regular interval; the same moments before and after) and a contact sheet
 ## <tag>_<seq>_sheet.png, then quits (Movie Maker finishes the .avi on quit).
@@ -25,9 +27,11 @@ extends Node3D
 ## same moments.
 
 const SEQS: Array[StringName] = [&"footwork", &"combo", &"kicks", &"hits", &"knockdown", &"ko", &"grapple",
-		&"legs", &"bodydown", &"react_head", &"react_body", &"react_misc"]
+		&"legs", &"bodydown", &"react_head", &"react_body", &"react_misc",
+		&"facedown", &"sidecurl"]
 const LENGTH := { &"footwork": 9.0, &"combo": 8.0, &"kicks": 8.0, &"hits": 9.0, &"knockdown": 9.0, &"ko": 6.5,
-		&"grapple": 26.0, &"legs": 9.5, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6 }
+		&"grapple": 26.0, &"legs": 9.5, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6,
+		&"facedown": 5.5, &"sidecurl": 7.5 }
 const FRAMES := 24
 const OUT_DIR := "res://build/loops"
 
@@ -54,6 +58,7 @@ var _cam_pos := Vector3.ZERO
 var _cam_look := Vector3.ZERO
 var _cam_init := false
 var _flags := {}
+var _side_cam := OS.get_cmdline_user_args().has("--cam=side")
 # Compare: left / right tags (`--a=`, `--b=`).
 var _tag_a := "before"
 var _tag_b := "after"
@@ -148,7 +153,7 @@ func _start_dist() -> float:
 			return 1.05
 		&"knockdown", &"ko":
 			return 1.05
-		&"legs", &"bodydown":
+		&"legs", &"bodydown", &"facedown", &"sidecurl":
 			return 1.15
 		&"react_head", &"react_body", &"react_misc":
 			return 1.05
@@ -205,7 +210,8 @@ func _schedule_shots() -> void:
 		if fv.combat.down_state == &"getting_up" or fv.combat.down_state == &"falling":
 			tick = 0.12  # falls and get-ups: dense frames
 			_next_tick = minf(_next_tick, t + tick)
-	if (seq == &"legs" and t > 4.4) or (seq == &"bodydown" and t > 0.8):
+	if (seq == &"legs" and t > 4.4) or (seq == &"bodydown" and t > 0.8) \
+			or ((seq == &"facedown" or seq == &"sidecurl") and t > 0.8 and tick > 0.2):
 		tick = 0.3  # falls and get-ups
 	if t >= _next_tick:
 		_next_tick += tick
@@ -283,6 +289,11 @@ func _update_camera(delta: float) -> void:
 	var dist := 3.7 + maxf(0.0, (a - b).length() - 1.2) * 0.8
 	var look := mid + Vector3(0, 0.55 if ground else 1.05, 0)
 	var pos := mid + side * dist + Vector3(0, 1.9 if ground else 1.55, 0) - line * 0.6
+	if _side_cam:
+		# `-- --cam=side` (fall reviews): low, from the opposite side of the broadcast camera, so
+		# heights, contacts with the mat and the fold of the trunk read in profile.
+		look = mid + Vector3(0, 0.45, 0)
+		pos = mid - side * dist + Vector3(0, 0.6, 0) + line * 0.4
 	if not _cam_init:
 		_cam_init = true
 		_cam_pos = pos
@@ -423,6 +434,17 @@ func _script(r: Fighter, b: Fighter) -> void:
 				b.combat.knockdowns = 2
 				b.health.body = 0.0
 			if _at(5.3): _strike(r, &"body_kick")
+		&"facedown":
+			# Body-shot TKO on the third knockdown: the forward KO, face down, no arm bracing.
+			if _at(0.4):
+				b.combat.knockdowns = 2
+				b.health.body = 0.0
+			if _at(0.7): _strike(r, &"body_kick")
+		&"sidecurl":
+			# Body knockdown: folds, posts, curls up on the side, lies, gets up.
+			if _at(0.5):
+				b.health.body = 2.0
+			if _at(0.7): _strike(r, &"body_kick")
 		&"react_head", &"react_body", &"react_misc":
 			_react_script(r, b)
 

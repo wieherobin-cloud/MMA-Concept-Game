@@ -207,18 +207,22 @@ func build(library: PoseLibrary, down_poses: DownPoses) -> void:
 	for st: StringName in GROUND_STATES:
 		_collect(st, &"bottom")
 	_build_tops()
+	_declip_ground(&"top")
 	for st: StringName in GROUND_STATES:
 		_collect(st, &"top")
 	_build_bottom_limbs()
+	_declip_ground(&"bottom")
 	for st: StringName in GROUND_STATES:
 		_collect(st, &"bottom")
 	_build_clinch()
+	_declip_clinch()
 	_build_standing_actions()
 	_build_shots()
 	_build_transitions()
 	_build_choke()
 	_build_strikes()
 	_build_techniques()
+	_settle_all_grips()
 	_build_grip_fix()
 	rig.apply(lib.stance)
 
@@ -425,6 +429,8 @@ func _grip(p: FighterPose, s: int, a: Vector3, b: Vector3, r: float, near: Vecto
 	_arm(p, s, g, elbow)
 	if _cur_key != null:
 		_cur_key.grip_mask[s] = 1.0
+	# The body part aimed at (axis point, node frame): _settle_grips keeps the glove on it.
+	_grip_aim[p.get_instance_id() * 2 + s] = c
 	return g
 
 
@@ -947,7 +953,7 @@ func _double_leg_arms(p: FighterPose, pm: Dictionary, along := 0.55, pole := Vec
 		var hip: Vector3 = pm["hip" + sx]
 		var kn: Vector3 = pm["knee" + sx]
 		var out := lf * (0.45 * (1.0 if s == 1 else -1.0))
-		var g := _on(hip, kn, R_THIGH, hip.lerp(kn, along), back + out, 0.0)
+		var g := _on(hip, kn, R_THIGH + 0.02, hip.lerp(kn, along), back + out, 0.0)
 		_arm(p, s, g, Vector3(pole.x * sg, pole.y, pole.z))
 	_put(p, FighterPose.WRIST_L, Vector3(0.0, 0.25, 0.0))
 	_put(p, FighterPose.WRIST_R, Vector3(0.0, 0.25, 0.0))
@@ -1819,7 +1825,12 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 	# Landed from a takedown: the node still travels to the new layout (GrappleSystem
 	# moves it at LAYOUT_RATE); keep the body where the layout puts it meanwhile.
 	if role == &"top" and a.grapple_prev == &"takedown" and is_ground(state) and gt < 1.0:
-		xf = blend_xf(Transform3D.IDENTITY, _node_fix(a, state, state), 1.0 - _smooth((gt - 0.6) / 0.4)) * xf
+		if a.opp_valid:
+			xf = blend_xf(Transform3D.IDENTITY, _node_fix(a, state, state), 1.0 - _smooth((gt - 0.6) / 0.4)) * xf
+		else:
+			# No partner data (previews): the node's travel as GrappleSystem moves it.
+			var wn := exp(-GrappleData.LAYOUT_RATE * gt) * (1.0 - _smooth((gt - 0.6) / 0.4))
+			xf = blend_xf(Transform3D.IDENTITY, layout_shift(&"takedown", state), wn) * xf
 	root = xf
 	return xf
 
@@ -1987,7 +1998,15 @@ func _blend_poses(out: FighterPose, pa: FighterPose, xa: Transform3D, pb: Fighte
 	for ch: int in [FighterPose.ELBOW_L, FighterPose.ELBOW_R, FighterPose.KNEE_L, FighterPose.KNEE_R]:
 		var na := (xa.basis * (pa.v[ch] as Vector3)).normalized()
 		var nb := (xb.basis * (pb.v[ch] as Vector3)).normalized()
-		if na.is_zero_approx() or nb.is_zero_approx() or na.dot(nb) < -0.98:
+		if na.is_zero_approx() or nb.is_zero_approx():
+			continue
+		if na.dot(nb) < -0.98:
+			# Opposite poles: turn through a perpendicular instead of passing through zero.
+			var mid := na.cross(Vector3.UP)
+			if mid.length_squared() < 1e-4:
+				mid = na.cross(Vector3.RIGHT)
+			mid = mid.normalized()
+			out.v[ch] = ri * (na.slerp(mid, w * 2.0) if w < 0.5 else mid.slerp(nb, w * 2.0 - 1.0))
 			continue
 		out.v[ch] = ri * na.slerp(nb, w)
 	return xf
@@ -2126,7 +2145,7 @@ func _action(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) ->
 			# goal never passes through the dropping shoulder (no elbow flip).
 			_kd.assign(out)
 			xf = _lerp_key(out, xf, actions[id], _smooth(u / 0.6))
-			var wa := _smooth(u / 0.6)
+			var wa := _smooth(u / 0.45)
 			for ch: int in ARM_CHANNELS:
 				out.v[ch] = (_kd.v[ch] as Vector3).lerp(actions[id].pose.v[ch], wa)
 			return xf
@@ -2492,3 +2511,313 @@ func _restore_arms(out: FighterPose, keep: bool) -> void:
 ## takes the last 40 %): shared by the sprawler and the shooter flattened under him.
 static func _sprawl_w(u: float) -> float:
 	return _smooth(u / 0.45) * (1.0 - _smooth((u - 0.6) / 0.4))
+
+
+# --- Limb clearance (BodyCollision capsules) ----------------------------------------------
+# Grips and wraps are aimed at body surfaces; a two-bone limb wrapped round a body can still
+# cut through it (the forearm through the chest it wraps, a shin through the hips it locks).
+# At build time each hold key's limbs are checked against the partner's capsules exactly as
+# BodyCollision builds them, and the hand / foot goal and the elbow / knee are moved out
+# until every limb part clears the partner to within DECLIP_TOL.
+
+const DECLIP_TOL := 0.0
+## Most a hand / foot goal may move (m), a gripping glove, and the pole turn (rad).
+const DECLIP_MOVE_ARM := 0.06
+const DECLIP_MOVE_LEG := 0.08
+const DECLIP_MOVE_GRIP := 0.12
+const DECLIP_POLE_MAX := 0.7
+const DECLIP_POLE_MAX_LEG := 0.7
+var _bc: BodyCollision = null
+
+
+## BodyCollision capsules [a, b, r] of the pose currently applied to the rig, through `xf`
+## (rig space -> the wanted node frame).
+func _bc_caps(xf: Transform3D) -> Array:
+	var BC := BodyCollision
+	var rg := rig.rest_g
+	var p0 := rg[rig.b_pelvis].origin
+	var c0 := rg[rig.b_spine[2]].origin
+	var h0 := rg[rig.b_head].origin
+	var pel := Transform3D(rig.pelvis_basis, rig.pelvis_pos)
+	var ch := rig.chest_xf
+	var hd := Transform3D(rig.head_basis, rig.head_pos)
+	var a := PackedVector3Array()
+	var b := PackedVector3Array()
+	a.resize(BC.N)
+	b.resize(BC.N)
+	a[BC.PELVIS] = xf * (pel * (BC.REST_PELVIS[0] - p0))
+	b[BC.PELVIS] = xf * (pel * (BC.REST_PELVIS[1] - p0))
+	a[BC.ABDOMEN] = xf * ((pel * (BC.REST_ABDOMEN[0] - p0) + ch * (BC.REST_ABDOMEN[0] - c0)) * 0.5)
+	b[BC.ABDOMEN] = xf * ((pel * (BC.REST_ABDOMEN[1] - p0) + ch * (BC.REST_ABDOMEN[1] - c0)) * 0.5)
+	a[BC.CHEST] = xf * (ch * (BC.REST_CHEST[0] - c0))
+	b[BC.CHEST] = xf * (ch * (BC.REST_CHEST[1] - c0))
+	a[BC.HEAD] = xf * (hd * (BC.REST_HEAD[0] - h0))
+	b[BC.HEAD] = xf * (hd * (BC.REST_HEAD[1] - h0))
+	a[BC.NECK] = xf * rig.neck_pos
+	b[BC.NECK] = xf * rig.head_pos
+	for s in 2:
+		var fist := rig.fist_pos[s]
+		var wr := rig.wrist_pos[s]
+		var ax := (fist - wr) * (1.0 / FighterRig.FIST_OFFSET)
+		a[BC.UPPER_L + s] = xf * rig.shoulder_pos[s]
+		b[BC.UPPER_L + s] = xf * rig.elbow_pos[s]
+		a[BC.FORE_L + s] = xf * rig.elbow_pos[s]
+		b[BC.FORE_L + s] = xf * wr
+		a[BC.GLOVE_L + s] = xf * (wr + ax * BC.GLOVE_A)
+		b[BC.GLOVE_L + s] = xf * (fist + ax * BC.GLOVE_B)
+		a[BC.THIGH_L + s] = xf * rig.hip_joint_pos[s]
+		b[BC.THIGH_L + s] = xf * rig.knee_pos[s]
+		a[BC.SHIN_L + s] = xf * rig.knee_pos[s]
+		b[BC.SHIN_L + s] = xf * rig.ankle_pos[s]
+		a[BC.FOOT_L + s] = xf * rig.ankle_pos[s]
+		b[BC.FOOT_L + s] = xf * rig.toe_pos[s]
+	return [a, b]
+
+
+## Capsules of key `k` placed by `xf` (its node frame -> the wanted frame).
+func _key_caps(k: GKey, xf: Transform3D) -> Array:
+	rig.apply(k.pose)
+	return _bc_caps(xf * Transform3D(k.root, Vector3.ZERO))
+
+
+## Worst overlap of key `k`'s limbs with the capsules `pc` (same frame as k's node frame).
+func _limb_pen(k: GKey, pc: Array) -> float:
+	var BC := BodyCollision
+	var oc := _key_caps(k, Transform3D.IDENTITY)
+	var worst := 0.0
+	for i in range(BC.UPPER_L, BC.N):
+		for j in BC.N:
+			var d := _bc._seg_seg(oc[0][i], oc[1][i], pc[0][j], pc[1][j])
+			worst = maxf(worst, BC.RADIUS[i] + BC.RADIUS[j] - d)
+	return worst
+
+
+## Moves key `k`'s limbs out of the partner capsules `pc` (k's node frame).
+func _declip(k: GKey, pc: Array, iters := 40, legs := true, arms := true, pole_max := DECLIP_POLE_MAX,
+		grip_move := DECLIP_MOVE_GRIP) -> void:
+	var BC := BodyCollision
+	if _bc == null:
+		_bc = BodyCollision.new()
+	var ri := k.root.inverse()
+	# Authored goals: the clearance may only bend them a little (grips stay on, poles do
+	# not flip against the technique keys built from this hold).
+	var oc0 := _key_caps(k, Transform3D.IDENTITY)
+	var end0: Array[Vector3] = []
+	var pole0: Array[Vector3] = []
+	var lim: Array[float] = []
+	var held: Array[int] = [-1, -1]
+	for limb in 4:
+		var s := limb % 2
+		var arm := limb < 2
+		end0.append(k.root * (k.pose.v[(FighterPose.HAND_L if arm else FighterPose.FOOT_L) + s] as Vector3))
+		pole0.append((k.pose.v[(FighterPose.ELBOW_L if arm else FighterPose.KNEE_L) + s] as Vector3).normalized())
+		var m := DECLIP_MOVE_ARM if arm else DECLIP_MOVE_LEG
+		if arm:
+			# A glove already on the partner is a grip: it stays where it was put.
+			var g := BC.GLOVE_L + s
+			var bd := 0.03
+			for j in BC.N:
+				var pj := BC.RADIUS[g] + BC.RADIUS[j] - _bc._seg_seg(oc0[0][g], oc0[1][g], pc[0][j], pc[1][j])
+				if pj > -bd:
+					bd = -pj
+					held[s] = j
+			if held[s] >= 0:
+				# A collar tie / head control stays put; body grips may slide round.
+				m = 0.03 if held[s] == BC.HEAD or held[s] == BC.NECK else grip_move
+		lim.append(m)
+	for it in iters:
+		var oc := _key_caps(k, Transform3D.IDENTITY)
+		var any := false
+		for limb in 4:
+			var s := limb % 2
+			var arm := limb < 2
+			if (not arm and not legs) or (arm and not arms):
+				continue
+			var segs := PackedInt32Array([BC.UPPER_L + s, BC.FORE_L + s, BC.GLOVE_L + s]) if arm \
+					else PackedInt32Array([BC.THIGH_L + s, BC.SHIN_L + s, BC.FOOT_L + s])
+			var worst := DECLIP_TOL
+			var wn := Vector3.ZERO
+			var wseg := -1
+			for si in segs.size():
+				var i := segs[si]
+				for j in BC.N:
+					var d := _bc._seg_seg(oc[0][i], oc[1][i], pc[0][j], pc[1][j])
+					var pen := BC.RADIUS[i] + BC.RADIUS[j] - d
+					if pen > worst:
+						var c1: Vector3 = (oc[0][i] as Vector3).lerp(oc[1][i], _bc._s)
+						var c2: Vector3 = (pc[0][j] as Vector3).lerp(pc[1][j], _bc._t)
+						var n := c1 - c2
+						if n.length_squared() < 1e-8:
+							n = Vector3.UP
+						worst = pen
+						wn = n.normalized()
+						wseg = si
+			if wseg < 0:
+				continue
+			any = true
+			var push := wn * (worst - DECLIP_TOL + 0.005)
+			var endc := (FighterPose.HAND_L if arm else FighterPose.FOOT_L) + s
+			var polec := (FighterPose.ELBOW_L if arm else FighterPose.KNEE_L) + s
+			if wseg < 2:
+				# Upper arm / thigh / forearm / shin: turn the elbow / knee away (bounded).
+				var pole: Vector3 = k.pose.v[polec]
+				var np := (pole.normalized() + ri * wn * 0.5).normalized()
+				var ang := pole0[limb].angle_to(np)
+				var pmax := pole_max if arm else DECLIP_POLE_MAX_LEG
+				if ang > pmax:
+					np = pole0[limb].slerp(np, pmax / ang)
+				k.pose.v[polec] = np * maxf(pole.length(), 1e-3)
+				if wseg == 0:
+					push *= 0.5
+			var e := k.root * (k.pose.v[endc] as Vector3) + push
+			var dv := e - end0[limb]
+			if dv.length() > lim[limb]:
+				e = end0[limb] + dv.normalized() * lim[limb]
+			e.y = maxf(e.y, 0.07 if arm else 0.085)
+			k.pose.v[endc] = ri * e
+			if arm and held[s] >= 0 and held[s] != BC.HEAD and held[s] != BC.NECK:
+				# A grip slides along the part it holds: back onto that surface.
+				_settle_on(k, s, pc, held[s])
+		if not any:
+			return
+
+
+## Glove s of key k back onto partner capsule j (GRIP_SETTLE off its surface).
+func _settle_on(k: GKey, s: int, pc: Array, j: int) -> void:
+	var BC := BodyCollision
+	var g := BC.GLOVE_L + s
+	for it in 3:
+		var oc := _key_caps(k, Transform3D.IDENTITY)
+		var d := _bc._seg_seg(oc[0][g], oc[1][g], pc[0][j], pc[1][j]) - BC.RADIUS[g] - BC.RADIUS[j]
+		if absf(d - GRIP_SETTLE) < 0.004:
+			return
+		var c1: Vector3 = (oc[0][g] as Vector3).lerp(oc[1][g], _bc._s)
+		var c2: Vector3 = (pc[0][j] as Vector3).lerp(pc[1][j], _bc._t)
+		var n := (c1 - c2).normalized() if (c1 - c2).length_squared() > 1e-8 else Vector3.UP
+		var e := k.root * (k.pose.v[FighterPose.HAND_L + s] as Vector3) - n * (d - GRIP_SETTLE)
+		e.y = maxf(e.y, 0.07)
+		k.pose.v[FighterPose.HAND_L + s] = k.root.inverse() * e
+
+
+## Limbs cleared per ground hold: [state, role, legs, arms]. Only limbs that wrap or lock
+## round the partner (the rest are authored clear, and the technique keys are built from
+## these holds, so their limbs stay as they are).
+const DECLIP_LIMBS := [
+	[&"side_control", &"top", false, true],
+	[&"side_control", &"bottom", false, true],
+	[&"guard", &"bottom", true, false],
+	[&"half_guard", &"bottom", true, false],
+]
+
+
+## Limb clearance of the ground holds of `role` against the partner's current keys.
+func _declip_ground(role: StringName) -> void:
+	if _bc == null:
+		_bc = BodyCollision.new()
+	for e: Array in DECLIP_LIMBS:
+		if e[1] != role:
+			continue
+		var st: StringName = e[0]
+		var other := &"bottom" if role == &"top" else &"top"
+		var bt := xf_bottom_to_top(st)
+		var to_me := bt if role == &"top" else bt.affine_inverse()
+		_declip(_key(st, role), _key_caps(_key(st, other), to_me), 40, e[2], e[3])
+
+
+## Limb clearance of both clinch roles (held at CLINCH distance, facing).
+func _declip_clinch() -> void:
+	if _bc == null:
+		_bc = BodyCollision.new()
+	var c: GKey = hold[&"clinch"][&"control"]
+	var h: GKey = hold[&"clinch"][&"held"]
+	var l: Vector3 = LAYOUT[&"clinch"]
+	for pass_i in 3:
+		# Smaller elbow turn: the clinch is entered from the standing guard in 0.2 s.
+		_declip(c, _key_caps(h, xf_facing(l.x)), 40, false, true, 0.2, 0.12)
+		_declip(h, _key_caps(c, xf_facing(l.x)), 40, false, true, 0.2, 0.12)
+
+
+## Gripping gloves of key `k` onto the nearest partner capsule of `pc` (k's node frame):
+## the glove capsule ends GRIP_SETTLE off that surface (one glove thickness off the body).
+## A glove counts as gripping when its key marks it, or (holds) when it is already within
+## 5 cm of the partner.
+const GRIP_SETTLE := 0.005
+## Axis point each _grip aimed at, by pose instance id * 2 + hand (build time).
+var _grip_aim := {}
+
+
+func _settle_grips(k: GKey, pc: Array, marked_only: bool, off := GRIP_SETTLE) -> void:
+	var BC := BodyCollision
+	if _bc == null:
+		_bc = BodyCollision.new()
+	var ri := k.root.inverse()
+	for s in 2:
+		var g := BC.GLOVE_L + s
+		var tj := -1
+		var aim_key := k.pose.get_instance_id() * 2 + s
+		if _grip_aim.has(aim_key):
+			# The partner capsule whose axis passes nearest the aimed point.
+			var aim: Vector3 = _grip_aim[aim_key]
+			var bd := INF
+			for j in BC.N:
+				var dj := _bc._seg_seg(aim, aim, pc[0][j], pc[1][j]) - BC.RADIUS[j]
+				if dj < bd:
+					bd = dj
+					tj = j
+		for it in 6:
+			var oc := _key_caps(k, Transform3D.IDENTITY)
+			var best := INF
+			var bj := -1
+			var n := Vector3.ZERO
+			for j in BC.N:
+				if tj >= 0 and j != tj:
+					continue
+				var d := _bc._seg_seg(oc[0][g], oc[1][g], pc[0][j], pc[1][j]) - BC.RADIUS[g] - BC.RADIUS[j]
+				if d < best:
+					bj = j
+					best = d
+					var c1: Vector3 = (oc[0][g] as Vector3).lerp(oc[1][g], _bc._s)
+					var c2: Vector3 = (pc[0][j] as Vector3).lerp(pc[1][j], _bc._t)
+					n = (c1 - c2).normalized() if (c1 - c2).length_squared() > 1e-8 else Vector3.UP
+			# The part held is the nearest one as authored; it stays the target.
+			if tj < 0:
+				tj = bj
+			var gripping := k.grip_mask[s] > 0.5 if marked_only else (k.grip_mask[s] > 0.5 or best < 0.05)
+			if not gripping or absf(best - off) < 0.004:
+				break
+			var e := k.root * (k.pose.v[FighterPose.HAND_L + s] as Vector3) - n * (best - off)
+			e.y = maxf(e.y, 0.07)
+			k.pose.v[FighterPose.HAND_L + s] = ri * e
+
+
+## Grips of all holds and techniques settled on the partner's hold capsules.
+func _settle_all_grips() -> void:
+	# Holds whose arms were cleared (DECLIP_LIMBS, clinch) keep their gloves as cleared.
+	for st: StringName in GROUND_STATES:
+		var bt := xf_bottom_to_top(st)
+		for role: StringName in [&"top", &"bottom"]:
+			var cleared := false
+			for e: Array in DECLIP_LIMBS:
+				if e[0] == st and e[1] == role and e[3]:
+					cleared = true
+			if cleared:
+				continue
+			var other := &"bottom" if role == &"top" else &"top"
+			var pc := _key_caps(_key(st, other), bt if role == &"top" else bt.affine_inverse())
+			_settle_grips(_key(st, role), pc, false)
+
+	for id: StringName in techs:
+		for st: StringName in techs[id]:
+			if not LAYOUT.has(st) or not GROUND_STATES.has(st):
+				continue
+			var role := &"top" if id == &"advance" else &"bottom"
+			var other := &"bottom" if role == &"top" else &"top"
+			var bt := xf_bottom_to_top(st)
+			var pc := _key_caps(_key(st, other), bt if role == &"top" else bt.affine_inverse())
+			# A partner moved by this technique (reaction) carries the grips on a rigid offset
+			# that only approximates his surface: settle those a little further out.
+			var rk := _react_kind(st, id)
+			var gain := 0.035 if rk == RX_HIP_BUMP else 0.015
+			for e: Array in techs[id][st]:
+				var off := GRIP_SETTLE + gain * _react_weight(rk, float(e[0]))
+				_settle_grips(e[1] as GKey, pc, true, off)

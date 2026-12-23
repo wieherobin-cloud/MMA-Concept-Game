@@ -99,7 +99,17 @@ const T_HITS := 87
 const HIT2_END := 1.0
 ## HitReactions.COUNTER_MUL.
 const HIT_COUNTER_MUL := 1.35
-const TRACKS := 119
+## Body hurt with its hit (HitReactions doubled-over posture, crossfading the reaction):
+## full poses over time since onset; + 0 liver, 1 hurt side right (-), 2 hurt side left (+).
+const T_BH_VAR := 119
+## Body-shot stun: pose DELTA (stunned minus not stunned, same body hit) over time since onset.
+const T_STUN := 122
+const STUN_TRACK := 1.0
+## Stun length of the baked stun track (DamageSystem: 0.4..0.6 s by damage).
+const STUN_BAKE_LEN := 0.5
+## The sprawl's "flattened" key of a shooter (GrapplePoses RX_FLATTEN): full pose, static.
+const T_FLAT := 123
+const TRACKS := 124
 
 const HOLD_STATES: Array[StringName] = [&"clinch", &"guard", &"half_guard", &"side_control", &"mount", &"back"]
 const FREE_ACTIONS: Array[StringName] = [&"clinch_reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive"]
@@ -216,10 +226,8 @@ static func select_track(s: FighterCombatState, opp_s: FighterCombatState) -> Ve
 	if s.g_action != &"":
 		var ai := FREE_ACTIONS.find(s.g_action)
 		if ai >= 0:
-			if s.g_action == &"shoot" and opp_s != null and opp_s.g_action == &"sprawl":
-				# The shooter is flattened by the sprawl (GrapplePoses partner reaction).
-				return Vector2(T_ACTION + FREE_ACTIONS.find(&"stuffed"), opp_s.g_action_time)
-			return Vector2(T_ACTION + ai, s.g_action_time)
+			# Normalised action time (GrapplePoses: u = time / length; the length varies).
+			return Vector2(T_ACTION + ai, action_u(s.g_action_time, s.g_action_len))
 	if s.down_state != &"":
 		var kind := 1 if s.ko else (2 if s.fall_kind == &"front" else 0)
 		var side := 1
@@ -270,6 +278,12 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 				if ptr != tr and b.count[base + ptr] > 0:
 					_sample(b, base + ptr, 0.0, _tmp)
 					_mix(_tmp, 1.0 - _smooth(s.g_time / HOLD_BLEND))
+		if tr >= T_ACTION and tr < T_ACTION + FREE_ACTIONS.size() and b.count.size() > base + T_FLAT \
+				and b.count[base + T_FLAT] > 0:
+			var fw := flatten_w(s, os)
+			if fw > 0.0:
+				_sample(b, base + T_FLAT, 0.0, _tmp)
+				_mix(_tmp, fw)
 		return true
 	# Standing.
 	if s.strike != &"":
@@ -293,18 +307,39 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		_add_static(b, base + T_WALK + (0 if fwd >= 0.0 else 1), clampf(absf(fwd), 0.0, 1.6))
 		_add_static(b, base + T_WALK + (3 if rgt >= 0.0 else 2), clampf(absf(rgt), 0.0, 1.6))
 	var bh := body_hurt_time(s)
-	if bh < BODY_HURT_TRACK and b.count[base + T_BODY_HURT] > 0:
-		_sample(b, base + T_BODY_HURT, bh, _tmp)
-		_mix(_tmp, 1.0)
+	var bh_full := false
+	if bh < BODY_HURT_TRACK:
+		var bv := 0 if s.last_hit_liver else (1 if (s.last_hit_side < 0.0 or s.last_hit_zone != &"body") else 2)
+		if b.count[base + T_BH_VAR + bv] > 0:
+			_sample(b, base + T_BH_VAR + bv, bh, _tmp)
+			_mix(_tmp, 1.0)
+			bh_full = true  # the baked track carries the hit reaction as well
+		elif b.count[base + T_BODY_HURT] > 0:
+			_sample(b, base + T_BODY_HURT, bh, _tmp)
+			_mix(_tmp, 1.0)
 	elif s.rocked_anim > 0.001:
 		_add_delta(b, base + T_ROCKED, base + T_STANCE, clampf(s.rocked_anim, 0.0, 1.0))
+	# Body-shot stun: time since its onset (stun counts down from stun_len, then the cooldown
+	# counts down from STUN_COOLDOWN).
+	var st_t: float
+	if s.stun > 0.0:
+		# Time-warped onto the baked stun of STUN_BAKE_LEN: the hold stretches, the release
+		# (last 0.12 s, CombatAnimState.stun) lines up.
+		st_t = STUN_BAKE_LEN - s.stun if s.stun < 0.12 else minf(s.stun_len - s.stun, STUN_BAKE_LEN - 0.12)
+	else:
+		st_t = STUN_BAKE_LEN + DamageSystem.STUN_COOLDOWN - s.stun_cooldown
+	if not bh_full and bh >= BODY_HURT_TRACK and (s.stun > 0.0 or s.stun_cooldown > 0.0) and st_t < STUN_TRACK \
+			and b.count[base + T_STUN] > 0:
+		_add_track(b, base + T_STUN, st_t, 1.0)
 	var hs := StrikeData.STRIKE_IDS.find(s.last_hit_strike) if s.last_hit_zone != &"" else -1
 	var htr := -1
 	if hs >= 0:
 		htr = base + T_HITS + hs * 4 + (3 if s.last_hit_blocked else HIT_ZONES.find(s.last_hit_zone))
 		if htr < base + T_HITS + hs * 4 or b.count[htr] <= 0:
 			htr = -1
-	if htr >= 0:
+	if bh_full:
+		pass
+	elif htr >= 0:
 		if s.last_hit_age < HIT2_END:
 			var sth := clampf(s.last_hit_strength, 0.0, 1.0) * (HIT_COUNTER_MUL if s.last_hit_counter else 1.0)
 			_add_track(b, htr, s.last_hit_age, sth)
@@ -434,14 +469,16 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 	var sy := sin(m.yaw)
 	var op := Vector3(dx * cy - dz * sy, 0.0, dx * sy + dz * cy)
 	var oyaw := wrapf(om.yaw - m.yaw, -PI, PI)
-	var cs := strike_contact(s.def, body_lvl, wl, h, op, oyaw, opp.height_scale, opp.combat.guard)
+	var side := 0 if (s.def.limb == &"hand_l" or s.def.limb == &"foot_l") else 1
+	var kick: bool = s.def.kind == &"kick"
+	# The animator backs its actual effector goal out of the target: the baked glove / ankle.
+	var eff := body[(P_ANKLE_L if kick else P_FIST_L) + side * 3]
+	var cs := strike_contact(s.def, body_lvl, wl, h, op, oyaw, opp.height_scale, opp.combat.guard, eff)
 	# The strike layer (contact included) cross-fades in over STRIKE_XFADE from its start.
 	cs *= _smooth(s.elapsed / STRIKE_XFADE)
 	if cs == Vector3.ZERO:
 		return
 	var hip := Vector3(cs.x, 0.0, cs.z) * CONTACT_HIP
-	var side := 0 if (s.def.limb == &"hand_l" or s.def.limb == &"foot_l") else 1
-	var kick: bool = s.def.kind == &"kick"
 	for k in COUNT:
 		var w := 1.0
 		if k == P_ANKLE_L or k == P_ANKLE_R or k == P_FIST_L or k == P_FIST_R:
@@ -463,7 +500,7 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 ## along the strike direction while still inside. ZERO when the path is clear.
 ## `op` / `oyaw` = opponent position / yaw in the striker's local frame (m), `oh` its height.
 func strike_contact(def: Dictionary, body_lvl: bool, wl: float, h: float, op: Vector3, oyaw: float,
-		oh: float, oguard: float) -> Vector3:
+		oh: float, oguard: float, goal_pre := Vector3.INF) -> Vector3:
 	_o_h = h
 	_o[0] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, HitDetection.HEAD_Y, HitDetection.HEAD_Z, oh) / h
 	_o[1] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, HitDetection.TORSO_Y0, 0.0, oh) / h
@@ -528,7 +565,7 @@ func strike_contact(def: Dictionary, body_lvl: bool, wl: float, h: float, op: Ve
 	if cpt.is_finite():
 		cs = (cpt - tgt) * wl
 	# Back the goal out along the strike direction while it is still inside.
-	var goal := tgt + cs
+	var goal := (goal_pre if goal_pre.is_finite() else tgt) + cs
 	var back := 0.0
 	while back < 0.4 and _touch(goal - _c_dir * back, r) < 0.0:
 		back += 0.01
@@ -571,3 +608,19 @@ func _add_static(b: HurtPoseBank, track: int, w: float) -> void:
 	for k in COUNT:
 		var j := o + k * 3
 		body[k] += Vector3(d[j], d[j + 1], d[j + 2]) * w
+
+
+## Normalised action time as GrapplePoses computes it (length <= 0 -> 0.5 s).
+static func action_u(t: float, length: float) -> float:
+	return clampf(maxf(t, 0.0) / (length if length > 0.0 else 0.5), 0.0, 1.0)
+
+
+## Weight of the shooter's "flattened" reaction to the partner's sprawl (GrapplePoses
+## _react_curve, RX_FLATTEN); 0 when it does not apply.
+static func flatten_w(s: FighterCombatState, opp_s: FighterCombatState) -> float:
+	if opp_s == null or s.g_state != &"" or opp_s.g_action != &"sprawl" or opp_s.g_action_ok:
+		return 0.0
+	if s.g_action != &"shoot" and s.g_action != &"stuffed":
+		return 0.0
+	var u := action_u(opp_s.g_action_time, opp_s.g_action_len)
+	return _smooth(u / 0.6) * (1.0 - _smooth((u - 0.6) / 0.4))

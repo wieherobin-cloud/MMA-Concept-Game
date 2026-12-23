@@ -241,7 +241,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var guard_arms := target != &"legs" and not grapple.is_shooting(1 - attacker_index) \
 			and DefenseSystem.is_blocked(ds.guard, ds.strike != &"", &"head" if target == &"head" else &"body",
 			dm.x, dm.z, dm.yaw, am.x, am.z)
-	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius, guard_arms, Vector3(am.x, 0.0, am.z))
+	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius, guard_arms, Vector3(am.x, 0.0, am.z),
+			HitDetection.arm_root(def, am, att_height))
 	var impact := _hit.impact
 	if target == &"head" and part != HitDetection.PART_HEAD:
 		# Torso touched by a head strike: remember it, but give the head the rest of the
@@ -323,6 +324,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	ds.last_hit_side = clampf(side, -1.0, 1.0)
 	ds.last_hit_blocked = blocked
 	ds.set_hit_detail(def.id, counter, leg)
+	if not blocked:
+		ds.last_hit_seq += 1
 
 	# Knockback along the attacker's facing.
 	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength)

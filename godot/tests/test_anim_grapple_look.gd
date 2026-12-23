@@ -210,23 +210,54 @@ static func seg_dist(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> floa
 	return (p1 + d1 * s).distance_to(p2 + d2 * t)
 
 
+## BodyCollision capsule indices of a named body part (what a grip may hold).
+static func bc_parts(name: StringName) -> PackedInt32Array:
+	var BC := BodyCollision
+	match name:
+		&"head":
+			return PackedInt32Array([BC.HEAD])
+		&"neck":
+			return PackedInt32Array([BC.NECK])
+		&"chest", &"back":
+			return PackedInt32Array([BC.CHEST, BC.ABDOMEN])
+		&"hips":
+			return PackedInt32Array([BC.PELVIS, BC.ABDOMEN])
+		&"torso":
+			return PackedInt32Array([BC.PELVIS, BC.ABDOMEN, BC.CHEST, BC.HEAD])
+		&"thigh":
+			return PackedInt32Array([BC.THIGH_L, BC.THIGH_R])
+		&"upper_l":
+			return PackedInt32Array([BC.UPPER_L])
+		&"upper_r":
+			return PackedInt32Array([BC.UPPER_R])
+		&"forearm":
+			return PackedInt32Array([BC.FORE_L, BC.FORE_R])
+	return PackedInt32Array()
+
+
+## Surface gap (m, negative = inside) between capsule `i` of `hand` and the part `name` of
+## `body`, both as BodyCollision builds them from the rendered bodies: a grip is one limb
+## thickness (the glove / forearm capsule) off the body surface.
+static func bc_gap(hand: FighterVisual, i: int, body: FighterVisual, name: StringName) -> float:
+	var bc := BodyCollision.new()
+	if not bc._load(0, hand) or not bc._load(1, body):
+		return INF
+	var x: BodyCollision.Body = bc._bodies[0]
+	var y: BodyCollision.Body = bc._bodies[1]
+	var best := INF
+	for j in bc_parts(name):
+		best = minf(best, bc._seg_seg(x.a[i], x.b[i], y.a[j], y.b[j]) - x.r[i] - y.r[j])
+	return best
+
+
 ## Surface gap of a glove to a body part (negative = inside).
 static func grip_gap(hand: FighterVisual, s: int, body: FighterVisual, name: StringName) -> float:
-	var f := fist_w(hand, s)
-	var best := INF
-	for c: Array in part(body, name):
-		best = minf(best, seg_dist(f, f, c[0], c[1]) - float(c[2]) - FIST_R)
-	return best
+	return bc_gap(hand, BodyCollision.GLOVE_L + s, body, name)
 
 
 ## Surface gap of the forearm (elbow - wrist) of arm `s` to a body part.
 static func fore_gap(hand: FighterVisual, s: int, body: FighterVisual, name: StringName) -> float:
-	var e := bone_w(hand, hand.rig.b_lower[s]).origin
-	var w := bone_w(hand, hand.rig.b_hand[s]).origin
-	var best := INF
-	for c: Array in part(body, name):
-		best = minf(best, seg_dist(e, w, c[0], c[1]) - float(c[2]) - R_FORE)
-	return best
+	return bc_gap(hand, BodyCollision.FORE_L + s, body, name)
 
 
 ## Deepest torso-torso interpenetration between the two fighters (m, >= 0).
@@ -498,6 +529,9 @@ static func fill_opp(vs: Array[FighterVisual], anims: Array[CombatAnimState]) ->
 		a.opp_grapple_action_time = o.grapple_action_time
 		a.opp_grapple_action_len = o.grapple_action_len
 		a.opp_grapple_action_ok = o.grapple_action_ok
+		# As Fighter.render_update: the node's own position / yaw (dead blend across node moves).
+		a.self_pos = vs[i].position
+		a.self_yaw = vs[i].rotation.y
 
 
 ## Largest per-frame bone move of both fighters through a fixed sequence of steps:
@@ -564,7 +598,6 @@ func seq_flow(st: StringName, steps: Dictionary, va: FighterVisual, vb: FighterV
 						worst = dd
 						flow_where = "%s%s@%.2f" % ["AB"[fi], vs[fi].skeleton.get_bone_name(b), t]
 					if dd > 0.1 and OS.has_environment("FLOWDBG"):
-						print("   st ", anims[fi].grapple, " gt ", snappedf(anims[fi].grapple_time, 0.001), " pos ", vs[fi].position, " fix ", vs[fi].animator._g_fix_t)
 						print("  spike ", "AB"[fi], vs[fi].skeleton.get_bone_name(b), " t ", snappedf(t, 0.01), " ", snappedf(dd, 0.001))
 		last = cur
 	return worst
@@ -591,3 +624,15 @@ func test_landing_and_sprawl_flow_without_pops() -> void:
 				from = 0.7 }, va, vb)
 		print("  flow takedown->%s max %.3f m/frame (%s)" % [land, w4, flow_where])
 		assert_lt(w4, FLOW_MAX, "takedown into %s: %.3f m in one frame" % [land, w4])
+	# Side control is 0.78 m and a quarter turn from the takedown layout: GrappleSystem moves
+	# the node 0.12 m / 14 deg in the first frame; the animator's dead blend re-expresses its
+	# start root relative to the moved node (self_pos / self_yaw, see fill_opp). The poses
+	# themselves are also measured without it.
+	va.animator.grapple_dead_blend = false
+	vb.animator.grapple_dead_blend = false
+	var w5 := seq_flow(&"takedown", { st = &"takedown", st2 = &"side_control", switch = 0.9, land = &"side_control",
+			T = 1.6, from = 0.7 }, va, vb)
+	va.animator.grapple_dead_blend = true
+	vb.animator.grapple_dead_blend = true
+	print("  flow takedown->side_control without dead blend max %.3f m/frame (%s)" % [w5, flow_where])
+	assert_lt(w5, FLOW_MAX, "takedown into side control: %.3f m in one frame" % w5)

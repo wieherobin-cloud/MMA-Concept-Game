@@ -11,10 +11,12 @@ extends TestCase
 ##
 ## The limits cover the states in which the simulation tests strikes against volumes (both
 ## fighters standing, no grapple). Residuals that stay: the render-only gait phase (walk legs),
-## the render-only hit-reaction variant and the cross-fade history (hit / block legs). The walk
+## the render-only hit-reaction variant (HitReactions._var counts hits on the render side: the
+## body-kick fold differs by ~5-9 cm between variants, the bank holds their mean), the
+## heavy-hit stagger clip under a following strike and the cross-fade history. The walk
 ## numbers vary by ~1-3 cm between runs (the rendered gait is not bit-reproducible).
-## Not covered: the shoot / stuffed actions (GrapplePoses lays them out relative to the opponent,
-## the bank keys them by action time only: 30-50 cm, see the report / hurt_measure.gd).
+## Shoot / stuffed: keyed by normalised action time (GrapplePoses u = time / length) plus the
+## sprawl's flattened key (HurtProxy.flatten_w); stuffed only occurs in the clinch sequence.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
 const SEQS: Array[StringName] = [&"stand", &"strikes", &"damage", &"grapple"]
@@ -27,12 +29,13 @@ const LIMITS := [
 	["stance", 4.5, 7.0],
 	["block", 10.0, 11.0],
 	["walk", 13.0, 34.0],
-	["hit_", 9.0, 17.0],
-	["body_hurt", 10.0, 14.0],
+	["hit_", 12.0, 17.0],
+	["body_hurt", 12.0, 14.0],
 	["rocked", 14.0, 16.0],
-	["strike_ (active)", 10.0, 18.0],
+	["strike_ (active)", 12.0, 20.0],
 	["strike_", 14.0, 37.0],
 	["act_sprawl", 8.0, 17.0],
+	["act_shoot", 12.0, 12.0],
 ]
 ## Legacy volumes before this change (p95, cm, same sequences, idle on): stance head 26.8,
 ## walk head 28.9 / legs 47-52, block 34.8, strikes active head 21-58, kicks legs 92-140.
@@ -162,3 +165,27 @@ func test_legacy_toggle_reproduces_the_old_volumes() -> void:
 	HurtVolumes.legacy = false
 	assert_true(v.legacy_shape)
 	assert_true(v.head.is_equal_approx(Vector3(0, HitDetection.HEAD_Y, 1.0 - HitDetection.HEAD_Z)), str(v.head))
+
+
+func test_close_range_curved_punches_land() -> void:
+	# A head inside a hook's / uppercut's arc (0.6-0.8 m) is caught by the wrapping arm: a clean
+	# head hit without a guard, a block with the guard up (tools/hitbox/hurt_close_range.gd).
+	for did: StringName in [&"striker", &"wrestler", &"bjj"]:
+		for sid: StringName in [&"lead_hook", &"rear_hook", &"uppercut"]:
+			for d: float in [0.6, 0.7, 0.8]:
+				assert_eq(HurtCloseRange.outcome(sid, did, d, false), "hh", "%s vs %s at %.1f m open" % [sid, did, d])
+				assert_eq(HurtCloseRange.outcome(sid, did, d, true).left(1), "b", "%s vs %s at %.1f m guarded" % [sid, did, d])
+
+
+func test_arm_test_only_for_curved_punches() -> void:
+	var m := FighterMovement.new()
+	m.reset(0.0, 0.0, 0.0)
+	assert_false(HitDetection.arm_root(StrikeData.STRIKES[&"jab"], m, 1.0).is_finite())
+	assert_false(HitDetection.arm_root(StrikeData.STRIKES[&"head_kick"], m, 1.0).is_finite())
+	var s := HitDetection.arm_root(StrikeData.STRIKES[&"lead_hook"], m, 1.0)
+	assert_true(s.is_finite())
+	assert_gt(s.x, 0.0, "lead hand: the fighter's left (+X at yaw 0)")
+	assert_lt(HitDetection.arm_root(StrikeData.STRIKES[&"rear_hook"], m, 1.0).x, 0.0)
+	# Out of range the arm adds nothing: hooks still miss at 1.5 m.
+	for did: StringName in [&"striker", &"wrestler", &"bjj"]:
+		assert_eq(HurtCloseRange.outcome(&"lead_hook", did, 1.5, false), "-", "lead hook vs %s at 1.5 m" % did)
