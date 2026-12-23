@@ -13,7 +13,7 @@ const CLINCH_RANGE := 0.95
 const CLINCH_REACH_TIME := 0.25
 const CLINCH_BASE := 0.6
 const CLINCH_MUL := 0.6
-const WHIFF_TIME := 0.4
+const WHIFF_TIME := 0.25
 ## Guard weight cap while reaching for the clinch (the guard mostly stays up).
 const CLINCH_REACH_GUARD := 0.8
 const CLINCH_COST := 4.0
@@ -41,8 +41,8 @@ const SHOOT_STOP := 0.55
 const SHOOT_FINISH_RANGE := 0.8
 const SPRAWL_TIME := 0.6
 const SPRAWL_MUL := 0.3
-## Chance 0.45 + (att(wrestling) - opp.att(takedown_defense)) x 0.9 + modifiers.
-const TAKEDOWN_BASE := 0.45
+## Chance 0.35 + (att(wrestling) - opp.att(takedown_defense)) x 0.9 + modifiers.
+const TAKEDOWN_BASE := 0.35
 const TAKEDOWN_MUL := 0.9
 const TAKEDOWN_HURT_BONUS := 0.3
 const TAKEDOWN_OPP_FATIGUE := 0.15
@@ -58,7 +58,7 @@ const STUFFED_STAMINA := 10.0
 const SHOOT_COST := 12.0
 ## Trip from the clinch.
 const TRIP_TIME := 0.35
-const TRIP_CONTROL_BONUS := 0.15
+const TRIP_CONTROL_BONUS := 0.25
 const TRIP_STUFFED_TIME := 0.5
 const TRIP_COST := 10.0
 ## Follow-up dive on a downed opponent.

@@ -69,7 +69,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Requirements: centre distance ≤ `CLINCH_RANGE` 0.95 m, not striking, not in hitstun or blockstun, not incapacitated, opponent not down.
 - Reach: `CLINCH_REACH_TIME` 0.25 s, then roll chance `0.6 + (att(wrestling) - opp.att(wrestling)) * 0.6`.
 - Success: clinch, with the attacker as `control`.
-- Failure: action `&"whiff"` for 0.4 s, no new actions during it.
+- Failure: action `&"whiff"` for 0.25 s (`WHIFF_TIME`), no new actions during it.
 - The guard mostly stays up during the reach (guard weight capped at `CLINCH_REACH_GUARD` 0.8, so a reach does not open the head).
 - Cost: 4 stamina.
 
@@ -85,7 +85,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Action `&"shoot"` for `SHOOT_TIME` 0.4 s. The shooter lunges forward at up to 3 m/s, stopping at 0.55 m centre distance.
 - **The shooter can be hit during the shoot.** A clean hit during the shoot stuffs it and counts as a counter (×1.25, the existing counter rule).
 - **Sprawl:** if the defender presses `&"takedown"` while the shoot is running, they sprawl (action `&"sprawl"` 0.6 s) and the chance is multiplied by `SPRAWL_MUL` 0.3.
-- At the end of the shoot, if the centre distance is ≤ 0.8 m, roll chance `0.45 + (att(wrestling) - opp.att(takedown_defense)) * 0.9`, with these modifiers:
+- At the end of the shoot, if the centre distance is ≤ 0.8 m, roll chance `0.35 + (att(wrestling) - opp.att(takedown_defense)) * 0.9`, with these modifiers:
   - +0.3 if the opponent is rocked or body-hurt;
   - +0.15 × (1 - opp stamina / max);
   - −0.15 × (1 - own stamina / max).
@@ -95,7 +95,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 
 **Takedown – trip from the clinch** (`&"takedown"` in the clinch, either fighter):
 - Action `&"trip"` for 0.35 s. The opponent can sprawl in that window (press `&"takedown"`).
-- Roll as for the shoot, +0.15 for the `control` fighter, no range check.
+- Roll as for the shoot, +0.25 for the `control` fighter (`TRIP_CONTROL_BONUS`; with the shoot base at 0.35, a controlled trip keeps its old odds), no range check.
 - Success: `&"takedown"`, then the same landing rule as the shoot.
 - Failure: 0.5 s `&"stuffed"`. Cost: 10 stamina.
 
