@@ -373,3 +373,56 @@ func test_body_knockdown_self_overlap() -> void:
 		v.free()
 		o.free()
 	print("\n".join(lines))
+
+
+## KO looseness (secondary springs): the fists and the head really lag / bounce, they are at
+## rest again after the settle, and the result does not depend on the frame rate (fixed-step
+## integration): the 30 fps and 60 fps runs differ by no more with the springs than without.
+func test_ko_secondary_motion() -> void:
+	var lines := PackedStringArray()
+	for ci in [1, 4]:
+		var c: Array = CASES[ci]
+		var diff := [0.0, 0.0]
+		var lag := 0.0
+		var head := 0.0
+		var rest := 0.0
+		for on in 2:
+			var runs: Array = []
+			for fps: float in [60.0, 30.0]:
+				var v := _make(&"striker")
+				v.animator.downs.ko_secondary = on == 1
+				var a := CombatAnimState.new()
+				for k in 10:
+					v.update_visual(DT, 0.0, 0.0, a)
+				_setup_fall(a, c, 0.3)
+				var dt := 1.0 / fps
+				var seq: Array = []
+				var n := 0
+				while n * dt < 3.0:
+					var t := n * dt
+					a.down_state = &"falling" if t < DamageSystem.FALL_TIME else &"down"
+					a.down_time = t if t < DamageSystem.FALL_TIME else t - DamageSystem.FALL_TIME
+					v.update_visual(dt, 0.0, 0.0, a)
+					var dp := v.animator.downs
+					if on == 1 and fps == 60.0:
+						var fl := dp.fall_length()
+						lag = maxf(lag, maxf(dp._sec_o1[0].length(), dp._sec_o1[1].length()))
+						head = maxf(head, dp._sec_o1[4].length())
+						if t > fl + DownPoses.SEC_TAIL:
+							for i in DownPoses.SEC_N:
+								rest = maxf(rest, dp._sec_o1[i].length())
+					if fps == 30.0 or n % 2 == 0:
+						seq.append(TC.joints(v))
+					n += 1
+				runs.append(seq)
+				v.free()
+			for k in mini(runs[0].size(), runs[1].size()):
+				diff[on] = maxf(diff[on], TC.max_dist(runs[0][k], runs[1][k]))
+		lines.append("  %s secondary: fist lag up to %.3f m, head point %.3f m, rest after settle %.5f m, 30 vs 60 fps %.4f m (keys only %.4f m)" % [
+				c[0], lag, head, rest, diff[1], diff[0]])
+		assert_gt(lag, 0.08, "%s: the arms flop (fist lag %.3f)" % [c[0], lag])
+		assert_gt(head, 0.03, "%s: the head lags / bounces (%.3f)" % [c[0], head])
+		# (Faded out from there on; what is left to fade must be small.)
+		assert_lt(rest, 0.01, "%s: at rest after the settle (%.4f)" % [c[0], rest])
+		assert_lt(diff[1], diff[0] + 0.002, "%s: frame-rate independent (%.4f vs %.4f)" % [c[0], diff[1], diff[0]])
+	print("\n".join(lines))

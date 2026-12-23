@@ -240,7 +240,10 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			s.daze_delay = DAZE_DELAY
 		var c := chin(s, h.head)
 		if h.head <= 0.0 or s.daze >= KO * c:
-			return _knock_out(s, &"back", &"ko", grounded)
+			# Doubled over (body hurt) or stunned when the head shot lands: he folds forward and
+			# falls face down. Visual only (fall_kind drives the animation / hurt volumes).
+			var face_down := s.body_hurt > 0.0 or s.stun > 0.0
+			return _knock_out(s, &"front" if face_down else &"back", &"ko", grounded)
 		if s.daze >= KNOCKDOWN * c:
 			if grounded:
 				return _ground_hurt(s, was_rocked)

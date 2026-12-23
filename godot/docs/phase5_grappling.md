@@ -133,7 +133,7 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 | `knee` | clinch | 0.25 | 0.3 | body | 7 | |
 | `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
 
-- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.6, half_guard 0.8, side_control 1.0, mount 1.3, back 0.9, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
+- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.5, half_guard 0.65, side_control 0.8, mount 1.05, back 0.75, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
 - **Stamina cost:** 3 per strike for the attacker.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
@@ -148,6 +148,10 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
    - The top loses 2 stamina per second while choking.
    - `choke ≥ 1` → **tap**: `fight_over`, `method = &"submission"`, winner = top.
    - `choke ≤ 0`, or the top's stamina reaches 0 → the choke is broken. Stay in `&"back"`, choke cooldown 4 s, top −10 stamina.
+
+**Points decisions (AIDuel.points_winner):** without a finish, the score is `2 × (head + body) + legs` plus `CONTROL_POINTS` 0.5 per second on top on the ground, weighted by position (guard 0.5, half_guard 0.75, side_control / mount / back 1.0).
+
+**AI ground stamina floor (AIStyles `ground_floor`):** Easy 0, Normal 25, Hard 35 stamina that the AI never spends on top actions, sweeps or up-punches, so it can still fight the hands of a choke. Escapes and get-ups only respect the style's reserve.
 
 **Referee stand-up:** after `STALL_TIME` 15 s on the ground with no landed strike and no position change, both fighters are stood up (state `&"standup"`).
 

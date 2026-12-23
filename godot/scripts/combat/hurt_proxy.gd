@@ -93,23 +93,33 @@ const T_ACTION := 77
 ## 1 back, 2 left, 3 right); scaled by the local velocity (the foot swing itself is render phase).
 const T_WALK := 83
 const WALK_REF := 2.0
-## Strike-specific hit reactions (HitReactions): + strike index * 4 + zone (HIT_ZONES; 3 =
-## blocked); deltas per unit strength over ages 0..HIT2_END. Fallback: the T_HIT / T_HIT_BLOCKED tracks.
+## Strike-specific hit reactions (HitReactions): + (strike index * 4 + zone (HIT_ZONES; 3 =
+## blocked)) * HIT_VARS + variant (hit_var); deltas per unit strength over ages 0..HIT2_END.
+## Fallback: the T_HIT / T_HIT_BLOCKED tracks.
 const T_HITS := 87
+## HitReactions variants (posmod(hit_seq + int(strength * 7) + (side < 0), 3)), baked apart.
+const HIT_VARS := 3
+## StrikeData.STRIKE_IDS.size() (checked by test_hurt_volumes).
+const HIT_STRIKES := 8
 const HIT2_END := 1.0
 ## HitReactions.COUNTER_MUL.
 const HIT_COUNTER_MUL := 1.35
 ## Body hurt with its hit (HitReactions doubled-over posture, crossfading the reaction):
-## full poses over time since onset; + 0 liver, 1 hurt side right (-), 2 hurt side left (+).
-const T_BH_VAR := 119
-## Body-shot stun: pose DELTA (stunned minus not stunned, same body hit) over time since onset.
-const T_STUN := 122
-const STUN_TRACK := 1.0
-## Stun length of the baked stun track (DamageSystem: 0.4..0.6 s by damage).
-const STUN_BAKE_LEN := 0.5
+## full poses over time since onset; + (0 liver, 1 hurt side right (-), 2 hurt side left (+))
+## * HIT_VARS + variant.
+const T_BH_VAR := T_HITS + HIT_STRIKES * 4 * HIT_VARS
+## Body-shot stun: pose DELTA (stunned minus not stunned, same body hit) over time since onset,
+## + length index (STUN_LENS) * HIT_VARS + variant.
+const T_STUN := T_BH_VAR + 3 * HIT_VARS
+const STUN_TRACK := 1.2
+## Stun lengths of the baked stun tracks (DamageSystem STUN_TIME_MIN..MAX by damage).
+const STUN_LENS: Array[float] = [0.4, 0.5, 0.6]
 ## The sprawl's "flattened" key of a shooter (GrapplePoses RX_FLATTEN): full pose, static.
-const T_FLAT := 123
-const TRACKS := 124
+const T_FLAT := T_STUN + 3 * HIT_VARS
+## Face-down KO (fall_kind front + ko: DownPoses V_FACE_KO, e.g. a head KO while doubled over
+## or stunned): + 0 / 1 fall (fall_side < 0 / >= 0), + 2 / 3 lying (same sides).
+const T_FACE_KO := T_FLAT + 1
+const TRACKS := T_FACE_KO + 4
 
 const HOLD_STATES: Array[StringName] = [&"clinch", &"guard", &"half_guard", &"side_control", &"mount", &"back"]
 const FREE_ACTIONS: Array[StringName] = [&"clinch_reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive"]
@@ -229,6 +239,11 @@ static func select_track(s: FighterCombatState, opp_s: FighterCombatState) -> Ve
 			# Normalised action time (GrapplePoses: u = time / length; the length varies).
 			return Vector2(T_ACTION + ai, action_u(s.g_action_time, s.g_action_len))
 	if s.down_state != &"":
+		if s.ko and s.fall_kind == &"front":
+			var fs := 0 if s.fall_side < 0.0 else 1
+			if s.down_state == &"falling":
+				return Vector2(T_FACE_KO + fs, s.down_timer)
+			return Vector2(T_FACE_KO + 2 + fs, 0.0)
 		var kind := 1 if s.ko else (2 if s.fall_kind == &"front" else 0)
 		var side := 1
 		if kind == 2:
@@ -310,8 +325,9 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 	var bh_full := false
 	if bh < BODY_HURT_TRACK:
 		var bv := 0 if s.last_hit_liver else (1 if (s.last_hit_side < 0.0 or s.last_hit_zone != &"body") else 2)
-		if b.count[base + T_BH_VAR + bv] > 0:
-			_sample(b, base + T_BH_VAR + bv, bh, _tmp)
+		var bt := base + T_BH_VAR + bv * HIT_VARS + hit_var(s)
+		if b.count[bt] > 0:
+			_sample(b, bt, bh, _tmp)
 			_mix(_tmp, 1.0)
 			bh_full = true  # the baked track carries the hit reaction as well
 		elif b.count[base + T_BODY_HURT] > 0:
@@ -320,22 +336,22 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 	elif s.rocked_anim > 0.001:
 		_add_delta(b, base + T_ROCKED, base + T_STANCE, clampf(s.rocked_anim, 0.0, 1.0))
 	# Body-shot stun: time since its onset (stun counts down from stun_len, then the cooldown
-	# counts down from STUN_COOLDOWN).
-	var st_t: float
-	if s.stun > 0.0:
-		# Time-warped onto the baked stun of STUN_BAKE_LEN: the hold stretches, the release
-		# (last 0.12 s, CombatAnimState.stun) lines up.
-		st_t = STUN_BAKE_LEN - s.stun if s.stun < 0.12 else minf(s.stun_len - s.stun, STUN_BAKE_LEN - 0.12)
-	else:
-		st_t = STUN_BAKE_LEN + DamageSystem.STUN_COOLDOWN - s.stun_cooldown
-	if not bh_full and bh >= BODY_HURT_TRACK and (s.stun > 0.0 or s.stun_cooldown > 0.0) and st_t < STUN_TRACK \
-			and b.count[base + T_STUN] > 0:
-		_add_track(b, base + T_STUN, st_t, 1.0)
+	# counts down from STUN_COOLDOWN); the two nearest baked stun lengths blended.
+	var st_t := s.stun_len - s.stun if s.stun > 0.0 else s.stun_len + DamageSystem.STUN_COOLDOWN - s.stun_cooldown
+	if not bh_full and bh >= BODY_HURT_TRACK and (s.stun > 0.0 or s.stun_cooldown > 0.0) and st_t < STUN_TRACK:
+		var lf := clampf((s.stun_len - STUN_LENS[0]) / (STUN_LENS[1] - STUN_LENS[0]), 0.0, STUN_LENS.size() - 1.0)
+		var l0 := mini(int(lf), STUN_LENS.size() - 2)
+		var hv := hit_var(s)
+		var t0 := base + T_STUN + l0 * HIT_VARS + hv
+		if b.count[t0] > 0 and b.count[t0 + HIT_VARS] > 0:
+			_add_track(b, t0, st_t, 1.0 - (lf - l0))
+			_add_track(b, t0 + HIT_VARS, st_t, lf - l0)
 	var hs := StrikeData.STRIKE_IDS.find(s.last_hit_strike) if s.last_hit_zone != &"" else -1
 	var htr := -1
 	if hs >= 0:
-		htr = base + T_HITS + hs * 4 + (3 if s.last_hit_blocked else HIT_ZONES.find(s.last_hit_zone))
-		if htr < base + T_HITS + hs * 4 or b.count[htr] <= 0:
+		var zi := 3 if s.last_hit_blocked else HIT_ZONES.find(s.last_hit_zone)
+		htr = base + hits_track(hs, zi, hit_var(s)) if zi >= 0 else -1
+		if htr >= 0 and b.count[htr] <= 0:
 			htr = -1
 	if bh_full:
 		pass
@@ -624,3 +640,15 @@ static func flatten_w(s: FighterCombatState, opp_s: FighterCombatState) -> float
 		return 0.0
 	var u := action_u(opp_s.g_action_time, opp_s.g_action_len)
 	return _smooth(u / 0.6) * (1.0 - _smooth((u - 0.6) / 0.4))
+
+
+## Track (from an archetype's base) of the strike-specific reaction: strike index `si`, zone
+## `zi` (HIT_ZONES, 3 = blocked), HitReactions variant `hv`.
+static func hits_track(si: int, zi: int, hv: int) -> int:
+	return T_HITS + (si * 4 + zi) * HIT_VARS + hv
+
+
+## HitReactions' variant of the last hit, from simulation state only (same formula).
+static func hit_var(s: FighterCombatState) -> int:
+	var st := clampf(s.last_hit_strength, 0.0, 1.0)
+	return posmod(s.last_hit_seq + int(st * 7.0) + (1 if clampf(s.last_hit_side, -1.0, 1.0) < 0.0 else 0), 3)

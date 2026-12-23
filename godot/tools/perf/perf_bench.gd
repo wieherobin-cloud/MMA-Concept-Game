@@ -33,6 +33,8 @@ func _run() -> void:
 		await _bench_anim()
 	if _only == "" or _only == "parts":
 		await _bench_anim_parts()
+	if _only == "" or _only == "layers":
+		await _bench_layers()
 	if _only == "" or _only == "menu":
 		await _bench_menu()
 	quit(0)
@@ -431,3 +433,101 @@ func _bench_menu() -> void:
 		if m:
 			m.queue_free()
 			await process_frame
+
+
+## Cost of the newer layers in the real fight loop (AI vs AI, standing and every grapple
+## state), per frame at 60 Hz: sim tick, HurtProxy.evaluate (both fighters, isolated
+## instance, same inputs), Fighter.render_update (animator + rig), HitReactions.evaluate
+## (isolated instance, same inputs), BodyCollision.resolve (both fighters), plus objects and
+## static memory over the run (allocations that live past a frame).
+func _bench_layers() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var red := Fighter.new()
+	red.setup(FighterAttributes.ARCHETYPES[&"striker"], &"red")
+	var blue := Fighter.new()
+	blue.setup(FighterAttributes.ARCHETYPES[&"wrestler"], &"blue")
+	holder.add_child(red)
+	holder.add_child(blue)
+	var combat := CombatSystem.new()
+	var bounds := OctagonBounds.new(Arena.CAGE_INRADIUS)
+	var ai_r := AIController.new(&"striker", AIStyles.Level.HARD, 5)
+	var ai_b := AIController.new(&"wrestler", AIStyles.Level.HARD, 6)
+	var proxy := HurtProxy.new()
+	var hr := HitReactions.new()
+	hr.setup(red.visual.animator.lib)
+	var bc := BodyCollision.new()
+	bc.measure_after = false
+	var anim := CombatAnimState.new()
+	await process_frame
+	print("[perf] layers: us per frame (60 Hz, one render per tick), best of 3 runs of 1200 frames")
+	print("[perf] layers  %-12s %7s %7s %7s %7s %7s %7s %8s %9s" % ["case", "sim", "hurtpx", "render", "hitreac", "bodycol", "anim+bc", "objects", "static KB"])
+	var cases := [&"", &"clinch"] + GROUND
+	for st: StringName in cases:
+		var best := [INF, 0.0, 0.0, 0.0, 0.0, 0, 0.0]
+		for rep in 3:
+			combat.reset(red, blue, 1 + rep)
+			red.movement.reset(-0.5, 0.0, PI / 2.0)
+			blue.movement.reset(0.5, 0.0, -PI / 2.0)
+			combat.grapple.force_roll = 0.99
+			if st != &"":
+				combat.grapple.debug_enter(st, 0, red, blue)
+			var n := 1200
+			var t_sim := 0
+			var t_px := 0
+			var t_ren := 0
+			var t_hr := 0
+			var t_bc := 0
+			# Warm-up frame, then count objects / static memory over the run.
+			var o0 := 0
+			var m0 := 0.0
+			for i in n + 1:
+				if i == 1:
+					o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+					m0 = Performance.get_monitor(Performance.MEMORY_STATIC)
+				for f: Fighter in [red, blue]:
+					_top_up(f)
+				if combat.fight_over:
+					combat.reset(red, blue, i)
+				if st != &"" and combat.grapple.state != st and combat.grapple.state != &"takedown":
+					combat.grapple.debug_enter(st, 0, red, blue)
+				var t0 := Time.get_ticks_usec()
+				ai_r.step(DT, red, blue, bounds, red.intent, combat.fight_over)
+				ai_b.step(DT, blue, red, bounds, blue.intent, combat.fight_over)
+				combat.pre_step(DT, red, blue)
+				red.fixed_update(DT, blue)
+				blue.fixed_update(DT, red)
+				FighterMovement.separate_fighters(red.movement, blue.movement)
+				bounds.constrain(red.movement)
+				bounds.constrain(blue.movement)
+				combat.post_step(DT, red, blue)
+				var t1 := Time.get_ticks_usec()
+				proxy.evaluate(red, blue)
+				proxy.evaluate(blue, red)
+				var t2 := Time.get_ticks_usec()
+				red.render_update(1.0, DT)
+				blue.render_update(1.0, DT)
+				var t3 := Time.get_ticks_usec()
+				red.combat.get_anim_state(anim, 1.0)
+				var t4 := Time.get_ticks_usec()
+				hr.evaluate(DT, anim, 1.0)
+				blue.combat.get_anim_state(anim, 1.0)
+				hr.evaluate(DT, anim, 1.0)
+				var t5 := Time.get_ticks_usec()
+				bc.resolve(red.visual, blue.visual, DT)
+				var t6 := Time.get_ticks_usec()
+				if i >= 1:
+					t_sim += t1 - t0
+					t_px += t2 - t1
+					t_ren += t3 - t2
+					t_hr += t5 - t4
+					t_bc += t6 - t5
+			var objs := int(Performance.get_monitor(Performance.OBJECT_COUNT)) - o0
+			var mem := (Performance.get_monitor(Performance.MEMORY_STATIC) - m0) / 1024.0
+			var sim := float(t_sim) / n
+			if sim + float(t_ren + t_bc) / n < best[0] + best[2] + best[4]:
+				best = [sim, float(t_px) / n, float(t_ren) / n, float(t_hr) / n, float(t_bc) / n, objs, mem]
+		print("[perf] layers  %-12s %7.1f %7.1f %7.1f %7.1f %7.1f %7.1f %8d %9.1f" % ["standing" if st == &"" else String(st),
+			best[0], best[1], best[2], best[3], best[4], best[2] + best[4], best[5], best[6]])
+	holder.queue_free()
+	await process_frame

@@ -43,7 +43,7 @@ const LEVELS: Array[Dictionary] = [
 		aggression = 0.8, max_combo = 3, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6,
 		sprawl = 0.55, choke_presses = 5.0, ground_think = 0.38, grapple = 1.0, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
-		ground_floor = 15.0 },
+		ground_floor = 25.0 },
 	{ reaction = 0.14, think = 0.1, block = 0.8, evade = 0.45, counter = 0.8, range_error = 0.0,
 		aggression = 1.15, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
 		sprawl = 0.85, choke_presses = 7.0, ground_think = 0.22, grapple = 0.9, cover_hurt = 0.95,

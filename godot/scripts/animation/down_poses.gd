@@ -115,6 +115,7 @@ var _latched := false
 var _l_kind: StringName = &""
 var _l_ko := false
 var _last_t := -1.0
+var _latch_id := 0
 
 # Scratch.
 var _a := FighterPose.new()
@@ -373,8 +374,9 @@ func _build_back(st: FighterPose) -> void:
 	_s(p, FighterPose.TOES, Vector3.ZERO)
 	for s in 2:
 		var sg := 1.0 if s == 0 else -1.0
-		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.14 * sg, -0.26, 0.17), Vector3(0.5 * sg, -0.3, -1.0),
-				Vector3(0.0, 0.6, 0.0))
+		# Tone gone: the arms hang from the shoulders (the springs make them flop).
+		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.12 * sg, -0.3, 0.12), Vector3(0.5 * sg, -0.3, -1.0),
+				Vector3(0.0, 0.3, 0.0))
 	_s(p, FighterPose.CLAV_L, Vector3(-0.1, -0.08, 0.0))
 	_s(p, FighterPose.CLAV_R, Vector3(-0.1, -0.08, 0.0))
 	p = ko_sit
@@ -551,7 +553,7 @@ func _build_front(st: FighterPose) -> void:
 		_s(p, FighterPose.CLAV_L, Vector3(0.2, 0.0, 0.0))
 		_s(p, FighterPose.CLAV_R, Vector3(0.2, 0.0, 0.0))
 		_leg(p, b, Vector3(sb * 0.035, 0.4, -0.12), Vector3(-sb * 0.03, 0.2, 1.0), Vector3(0.5, 0.0, 0.0), 0.6)
-		_leg(p, tp, Vector3(-sb * 0.09, 0.5, 0.14), Vector3(-sb * 0.05, 0.5, 1.0), Vector3(0.8, 0.0, 0.0), 0.6)
+		_leg(p, tp, Vector3(-sb * 0.09, 0.44, 0.04), Vector3(-sb * 0.05, 0.3, 1.0), Vector3(0.8, 0.0, 0.0), 0.6)
 		_s(p, FighterPose.TOES, Vector3.ZERO)
 		# The right hand stays on the liver (it held it all the way down); the left arm lies
 		# on the mat in front of the face when it is underneath, else it holds the ribs above.
@@ -579,7 +581,7 @@ func _build_face(st: FighterPose) -> void:
 	# Tone gone: the guard drops, the arms start to hang (slightly forward from the momentum).
 	for s in 2:
 		var sg := 1.0 if s == 0 else -1.0
-		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.05 * sg, -0.26, 0.2), Vector3(0.4 * sg, -0.3, -1.0),
+		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.08 * sg, -0.3, 0.08), Vector3(0.4 * sg, -0.3, -1.0),
 				Vector3(0.0, 0.6, 0.0))
 	_s(p, FighterPose.CLAV_L, Vector3(-0.1, -0.1, 0.0))
 	_s(p, FighterPose.CLAV_R, Vector3(-0.1, -0.1, 0.0))
@@ -596,7 +598,7 @@ func _build_face(st: FighterPose) -> void:
 	_s(p, FighterPose.TOES, Vector3.ZERO)
 	for s in 2:
 		var sg := 1.0 if s == 0 else -1.0
-		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.04 * sg, -0.5, -0.02), Vector3(0.3 * sg, -0.3, -1.0),
+		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.1 * sg, -0.36, -0.24), Vector3(0.3 * sg, -0.3, -1.0),
 				Vector3(0.0, 0.7, 0.0))
 
 	# Face down (body space; the root pitches it +90 deg): legs out behind, tops of the feet
@@ -815,6 +817,7 @@ func _latch(anim: CombatAnimState, standing: FighterPose, t := -1.0) -> void:
 	var changed := _latched and (anim.fall_kind != _l_kind or anim.ko != _l_ko)
 	if fresh or changed or gap or not _latched or (st != &"" and _last_state == &"" and st != &"falling"):
 		_latched = true
+		_latch_id += 1
 		_l_kind = anim.fall_kind
 		_l_ko = anim.ko
 		_fall_side = clampf(anim.fall_side, -1.0, 1.0)
@@ -930,6 +933,15 @@ func evaluate(anim: CombatAnimState, standing: FighterPose, out: FighterPose, t:
 	# Hands kept off the own body while lying and getting up (falls are left to their keys:
 	# the parts move too fast there for a push-off without pops).
 	_off_body = anim.down_state == &"getting_up" or (anim.down_state == &"down" and FALL_TIME + dt >= fall_length())
+	# KO looseness: springs run on the fall timeline (before the keys are evaluated for this
+	# frame: the integration evaluates the timeline itself).
+	var sec_tau := -1.0
+	if _sec_active() and (anim.down_state == &"falling" or anim.down_state == &"down"):
+		sec_tau = dt if anim.down_state == &"falling" else FALL_TIME + dt
+		if sec_tau < fall_length() + SEC_TAIL:
+			_sec_advance(standing, sec_tau, t, _latch_id)
+		else:
+			sec_tau = -1.0
 	match anim.down_state:
 		&"falling":
 			root = _fall(standing, out, dt, t)
@@ -973,6 +985,8 @@ func evaluate(anim: CombatAnimState, standing: FighterPose, out: FighterPose, t:
 		_:
 			out.assign(standing)
 			return Transform3D.IDENTITY
+	if sec_tau >= 0.0:
+		_sec_apply(out, root, sec_tau)
 	for s in 2:
 		_safe_pole(out, s)
 		# Reach: an interpolated hand beyond arm length would leave the arm locked straight and
@@ -1215,15 +1229,15 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 			# Knees buckle, knees hit, timbers face first over them (the pelvis swings on an
 			# arc about the knees), no arm braking.
 			var k1 := _scratch(0, fk_buckle, 3)
-			_tk_add(0.18, k1, I, _pel(k1))
-			_tk_add(0.44, fk_knees, I, _pel(fk_knees), STOP_PEL)
+			_tk_add(0.15, k1, I, _pel(k1))
+			_tk_add(0.36, fk_knees, I, _pel(fk_knees), STOP_PEL)
 			var mid := _pool[2]
 			_lerp(mid, fk_knees, _c, 0.45)
 			var k := _fk_knee_mid
 			var q := Quaternion.IDENTITY.slerp(lr.basis.get_rotation_quaternion(), 0.4)
 			var pm := k + (_pel(fk_knees) - k).slerp(lp - k, 0.4)
-			_tk_add(0.64, mid, Basis(q), pm)
-			land = 0.8
+			_tk_add(0.56, mid, Basis(q), pm)
+			land = 0.7
 			amp = 1.2
 	_tk_add(land, _c, lr.basis, lp, STOP_ALL)
 	if tau < land:
@@ -1565,3 +1579,184 @@ static func _set_perp_pole(p: FighterPose, ch: int, pole: Vector3, axis: Vector3
 	var u := axis.normalized()
 	var v := pole - u * u.dot(pole)
 	p.v[ch] = v.normalized() if v.length_squared() > 1e-8 else pole
+
+
+# -----------------------------------------------------------------------------
+# KO secondary motion: the limbs and the head follow the keyed fall on damped springs
+# (lag, overshoot when the body stops on the mat, then rest). Render only and deterministic:
+# a fixed-step (SEC_H) integration of the fall timeline from its start, so the result at a
+# given fall time is the same at any frame rate; the output is interpolated between steps.
+# Points: 0/1 fists, 2/3 ankles (world), 4 head (a point rigid with the chest, its lag turns
+# into a nod / whip of the head). Each point bounces off the mat (stiff damped contact)
+# instead of going through it.
+# -----------------------------------------------------------------------------
+
+const SEC_H := 1.0 / 120.0
+const SEC_N := 5
+## Angular frequency, damping ratio per point (fists loose, ankles heavier, head on the neck).
+const SEC_W: Array[float] = [11.0, 11.0, 15.0, 15.0, 17.0]
+const SEC_Z: Array[float] = [0.3, 0.3, 0.42, 0.42, 0.3]
+## Fall time (s) at which each point goes loose.
+const SEC_START: Array[float] = [0.2, 0.2, 0.4, 0.4, 0.0]
+## Mat contact: frequency, damping ratio (0.35: restitution about 0.3), friction.
+const SEC_KW := 30.0
+const SEC_KZ := 0.35
+const SEC_FRICTION := 12.0
+## Settle window after the fall timeline (s): the springs fade out over its last SEC_FADE.
+const SEC_TAIL := 1.1
+const SEC_FADE := 0.5
+## Head point above the chest joint and the neck pivot (chest frame).
+const SEC_HEAD := Vector3(0.0, 0.32, 0.03)
+const SEC_NECK := Vector3(0.0, 0.18, 0.0)
+const SEC_MAX_NOD := 0.55
+const SEC_MAX_OFF := 0.3
+const SEC_DIG := 0.15
+
+var ko_secondary := true
+## Debug: which spring points are applied (bit i = point i).
+var sec_mask := 31
+var _sec_x := PackedVector3Array()
+var _sec_v := PackedVector3Array()
+var _sec_tp := PackedVector3Array()
+var _sec_o0 := PackedVector3Array()
+var _sec_o1 := PackedVector3Array()
+var _sec_n := -1
+var _sec_key := -1
+var _sec_p := FighterPose.new()
+var _sec_T := PackedVector3Array()
+var _sec_floor := PackedFloat32Array()
+
+
+func _sec_active() -> bool:
+	return ko_secondary and (variant == V_BACK_KO or variant == V_FACE_KO)
+
+
+## Keyed targets (world) at fall time ts into _sec_T, the mat floor per point into _sec_floor.
+func _sec_target(standing: FighterPose, ts: float, t: float) -> void:
+	var p := _sec_p
+	var r: Transform3D
+	if ts < fall_length():
+		r = _fall(standing, p, ts, t)
+	else:
+		r = _lying(p)
+	for s in 2:
+		_sec_T[s] = r * (p.v[FighterPose.HAND_L + s] as Vector3)
+		_sec_T[2 + s] = r * (p.v[FighterPose.FOOT_L + s] as Vector3)
+	var cx := r * _sec_chest(p)
+	_sec_T[4] = cx * SEC_HEAD
+	for i in 4:
+		var fl := POST_Y if i < 2 else KNEEL_ANKLE
+		_sec_floor[i] = minf(fl, _sec_T[i].y)
+	_sec_floor[4] = minf(0.12, _sec_T[4].y)
+
+
+func _sec_chest(p: FighterPose) -> Transform3D:
+	return rig.fk_chest(p.v[FighterPose.HIP_POS] + p.v[FighterPose.ADD_HIP_POS],
+			p.v[FighterPose.HIP_ROT] + p.v[FighterPose.ADD_HIP_ROT],
+			p.v[FighterPose.SPINE_ROT] + p.v[FighterPose.ADD_SPINE_ROT])
+
+
+## Advances the springs to fall time tau (fixed steps); `key` identifies the fall (a new
+## fall or a jump back in time restarts from the standing start).
+func _sec_advance(standing: FighterPose, tau: float, t: float, key: int) -> void:
+	if _sec_x.size() != SEC_N:
+		for a: PackedVector3Array in [_sec_x, _sec_v, _sec_tp, _sec_o0, _sec_o1, _sec_T]:
+			a.resize(SEC_N)
+		_sec_floor.resize(SEC_N)
+	var want := int(floor(tau / SEC_H)) + 1
+	if key != _sec_key or want < _sec_n:
+		_sec_key = key
+		_sec_n = 0
+		_sec_target(standing, 0.0, t)
+		for i in SEC_N:
+			_sec_x[i] = _sec_T[i]
+			_sec_v[i] = Vector3.ZERO
+			_sec_tp[i] = _sec_T[i]
+			_sec_o0[i] = Vector3.ZERO
+			_sec_o1[i] = Vector3.ZERO
+	while _sec_n < want:
+		_sec_n += 1
+		_sec_target(standing, _sec_n * SEC_H, t)
+		for i in SEC_N:
+			var tv := (_sec_T[i] - _sec_tp[i]) / SEC_H
+			if _sec_n * SEC_H <= SEC_START[i]:
+				# Not loose yet (the keyed arm drop of the first instants is already a
+				# gravity drop): tracks its target exactly, so the spring starts with no
+				# offset and no relative speed.
+				_sec_x[i] = _sec_T[i]
+				_sec_v[i] = tv
+				_sec_tp[i] = _sec_T[i]
+				_sec_o0[i] = _sec_o1[i]
+				_sec_o1[i] = Vector3.ZERO
+				continue
+			var w: float = SEC_W[i]
+			var a := (_sec_T[i] - _sec_x[i]) * (w * w) + (tv - _sec_v[i]) * (2.0 * SEC_Z[i] * w)
+			var pen := _sec_floor[i] - _sec_x[i].y
+			if pen > 0.0:
+				# Mat contact: a stiff damped spring (restitution about 0.4 over a few
+				# steps, no velocity step: no pop) plus friction against sliding.
+				a.y += pen * (SEC_KW * SEC_KW) - _sec_v[i].y * (2.0 * SEC_KZ * SEC_KW)
+				var rel := _sec_v[i] - tv
+				a.x -= rel.x * SEC_FRICTION
+				a.z -= rel.z * SEC_FRICTION
+			var v := _sec_v[i] + a * SEC_H
+			var x := _sec_x[i] + v * SEC_H
+			_sec_x[i] = x
+			_sec_v[i] = v
+			_sec_tp[i] = _sec_T[i]
+			_sec_o0[i] = _sec_o1[i]
+			_sec_o1[i] = x - _sec_T[i]
+
+
+## Adds the spring offsets (faded out after the settle) to the evaluated pose.
+func _sec_apply(out: FighterPose, root: Transform3D, tau: float) -> void:
+	var end := fall_length() + SEC_TAIL
+	var w := 1.0 - _smooth((tau - (end - SEC_FADE)) / SEC_FADE)
+	if w <= 0.0:
+		return
+	var f := clampf(tau / SEC_H - float(_sec_n - 1), 0.0, 1.0)
+	var inv := root.affine_inverse()
+	for i in SEC_N:
+		# Face down the legs lie on the knees: a swinging ankle would dig a knee into the mat.
+		var vm := 0x13 if variant == V_FACE_KO else 0x1f
+		if not (sec_mask & vm & (1 << i)):
+			continue
+		var o := _sec_o0[i].lerp(_sec_o1[i], f) * w
+		var ol := o.length()
+		if ol > 1e-6:
+			# Soft cap on the lag (C1).
+			o *= SEC_MAX_OFF * tanh(ol / SEC_MAX_OFF) / ol
+		if i < 2:
+			var ch := FighterPose.HAND_L + i
+			var pw := root * (out.v[ch] as Vector3)
+			out.v[ch] = inv * (pw + _sec_no_dig(o, pw.y, POST_Y))
+		elif i < 4:
+			var ch := FighterPose.FOOT_L + i - 2
+			var pw := root * (out.v[ch] as Vector3)
+			out.v[ch] = inv * (pw + _sec_no_dig(o, pw.y, KNEEL_ANKLE))
+		else:
+			# Head: the lag of the head point across the neck becomes a nod (positive =
+			# chin down) on top of the keyed head orientation.
+			var cx := root * _sec_chest(out)
+			o = _sec_no_dig(o, (cx * SEC_HEAD).y, 0.14)
+			var lo := cx.basis.inverse() * o
+			var arm := (SEC_HEAD - SEC_NECK).length()
+			var nod := SEC_MAX_NOD * tanh(atan2(lo.z, arm) / SEC_MAX_NOD)
+			if absf(nod) < 1e-5:
+				continue
+			var g := clampf(out.v[FighterPose.MISC].x, 0.0, 1.0)
+			var qc := _sec_chest(out).basis.get_rotation_quaternion()
+			var qd := qc.slerp(Quaternion.from_euler(out.v[FighterPose.NECK_ROT]), g)
+			qd = qd * Quaternion(Vector3.RIGHT, nod)
+			out.v[FighterPose.NECK_ROT] = Basis(qd).get_euler(EULER_ORDER_YXZ)
+			var m: Vector3 = out.v[FighterPose.MISC]
+			out.v[FighterPose.MISC] = Vector3(1.0, m.y, m.z)
+
+
+## A spring offset never pushes a point that is on the mat into it (the rig would lift the
+## whole body off the mat to keep the joint above it): the downward part fades out over the
+## last SEC_DIG above the mat.
+static func _sec_no_dig(o: Vector3, y: float, floor_y: float) -> Vector3:
+	if o.y < 0.0:
+		o.y *= _smooth(clampf((y - floor_y) / SEC_DIG, 0.0, 1.0))
+	return o

@@ -671,14 +671,14 @@ func _build_tops() -> void:
 	m = _pm(st, &"top")
 	p = _top_base(_key(st, &"top"), 0.15, -0.3, 0.3, 0.25)
 	_pelvis(p, Vector3(-0.03, 0.17, 0.0))
-	_place_chest(p, (m.s3 as Vector3) - (m.fwd as Vector3) * 0.255, -0.9, 0.4, 0.02)
+	_place_chest(p, (m.s3 as Vector3) - (m.fwd as Vector3) * 0.31, -0.9, 0.4, 0.02)
 	for s in 2:
 		var sg := 1.0 if s == 0 else -1.0
 		var sx := "_l" if s == 0 else "_r"
 		var hip: Vector3 = m["hip" + sx]
 		var kn: Vector3 = m["knee" + sx]
-		var hook := _on(hip, kn, R_THIGH, hip.lerp(kn, 0.62), Vector3(-sg, -0.35, 0.0), 0.0)
-		_leg(p, s, hook, Vector3(1.0 * sg, 0.7, 0.1), 1.0)
+		var hook := _on(hip, kn, R_THIGH + 0.03, hip.lerp(kn, 0.62), Vector3(-sg, 0.3, 0.0), 0.0)
+		_leg(p, s, hook, Vector3(0.6 * sg, 1.0, 0.2), 1.0)
 		_put(p, FighterPose.FOOT_L_ROT + s, Vector3(-0.3, 0.0, 0.0))
 	_grip(p, 1, m.s1, m.s3, R_CHEST, (m.s1 as Vector3).lerp(m.s3, 0.95), (m.fwd as Vector3) + (m.left as Vector3) * 0.3, Vector3(-0.5, 0.7, 0.1))
 	_grip(p, 0, m.s1, m.s3, R_CHEST, (m.s1 as Vector3).lerp(m.s3, 0.55), (m.fwd as Vector3) - (m.left as Vector3) * 0.1, Vector3(0.9, -0.5, -0.1))
@@ -1307,9 +1307,28 @@ const REACT_FINISH_TIME := 0.7
 
 ## id -> state -> Array of [u_end, GKey].
 var techs := {}
+## Partner reaction poses (kind -> GKey of the reacting top, same root as his hold): legs
+## and hips blend in by the reaction's own curve.
+var react_keys := {}
+const MOUNT_POST_HIP := Vector3(0.0, 0.0, 0.0)
+const MOUNT_POST_KNEE := Vector2(0.85, 0.6)
 
 
 ## New key from `base` with root `r`; node-frame goals of the base stay where they were.
+## Intermediate technique key: exactly the runtime blend of k1 -> k2 at w (re-authored
+## afterwards where the blend passes through the partner).
+func _mid_key(k1: GKey, k2: GKey, w: float) -> GKey:
+	var k := GKey.new()
+	var bx := _blend_poses(k.pose, k1.pose, Transform3D(k1.root, Vector3.ZERO), k2.pose,
+			Transform3D(k2.root, Vector3.ZERO), w)
+	k.root = bx.basis
+	k.live = 0.0
+	k.grip_mask = Vector2.ZERO
+	_cur_key = k
+	_use(k)
+	return k
+
+
 func _tkey(base: GKey, r: Basis) -> GKey:
 	var k := GKey.new()
 	k.pose.assign(base.pose)
@@ -1494,6 +1513,21 @@ func _build_escape_techs() -> void:
 	# shoulder; then elbow-knee escape: hips out to the right, left knee inside, legs
 	# reaching round the top's right leg (half guard).
 	st = &"mount"
+	# The top posts up on wide knees while the bottom shrimps out under him.
+	var th := _key(st, &"top")
+	var rk := GKey.new()
+	rk.pose.assign(th.pose)
+	rk.root = th.root
+	_use(rk)
+	var hp: Vector3 = _R * (rk.pose.v[FighterPose.HIP_POS] as Vector3)
+	_pelvis(rk.pose, hp + MOUNT_POST_HIP)
+	for s in 2:
+		var sg := 1.0 if s == 0 else -1.0
+		_knee_down(rk.pose, s, Vector3(MOUNT_POST_KNEE.x * sg, 0.0, MOUNT_POST_KNEE.y), Vector3(0.2 * sg, 0.0, -1.0))
+	# Knees turn to the side the bottom shrimps to (his right knee comes in over the hips).
+	rk.pose.v[FighterPose.KNEE_L] = _Ri * Vector3(0.19, -0.19, 0.29)
+	rk.pose.v[FighterPose.KNEE_R] = _Ri * Vector3(0.1, -0.19, 0.29)
+	react_keys[RX_BRIDGE_MOUNT] = rk
 	hb = _key(st, &"bottom")
 	m = _pm(st, &"bottom")
 	k1 = _tkey(hb, _rolled_supine(0.5))
@@ -1510,15 +1544,29 @@ func _build_escape_techs() -> void:
 		_grip(p, s, el, wr, R_FORE, el.lerp(wr, 0.35 + 0.4 * float(s)), _shoulder_w(p, s) - wr + Vector3(0.0, -0.1, 0.0), Vector3(0.8 * sg, -0.5, 0.0))
 	k2 = _tkey(hb, _rolled_supine(-0.65))
 	p = k2.pose
-	_pelvis(p, Vector3(-0.24, 0.22, 0.0))
+	_pelvis(p, Vector3(-0.05, 0.2, -0.18))
 	_put(p, FighterPose.HIP_ROT, Vector3(-0.35, 0.0, 0.0))
 	_put(p, FighterPose.SPINE_ROT, Vector3(0.3, 0.0, 0.0))
 	var tk: Vector3 = m.knee_r
-	_leg(p, 0, Vector3(0.12, 0.22, 0.12), Vector3(0.7, 0.9, 0.3), 0.5)
-	_leg(p, 1, tk + Vector3(0.05, 0.05, 0.3), Vector3(-0.2, 0.6, 0.8), 0.6)
-	_grip(p, 0, m.knee_r, m.hip_r, R_THIGH, (m.knee_r as Vector3).lerp(m.hip_r, 0.8), _shoulder_w(p, 0) - (m.knee_r as Vector3), Vector3(0.6, 0.3, 0.0), 0.16)
+	_leg(p, 0, Vector3(0.17, 0.22, 0.12), Vector3(0.59, 1.05, 0.15), 0.5)
+	_leg(p, 1, Vector3(0.49, 0.085, 0.23), Vector3(-0.05, 0.75, 0.48), 0.6)
+	_grip(p, 0, m.knee_r, m.hip_r, R_THIGH, (m.knee_r as Vector3).lerp(m.hip_r, 0.88), _shoulder_w(p, 0) - (m.knee_r as Vector3), Vector3(0.6, 0.3, 0.0), 0.16)
 	_grip(p, 1, m.pelvis, m.s1, R_PELVIS, m.pelvis, _shoulder_w(p, 1) - (m.pelvis as Vector3), Vector3(-0.8, -0.5, 0.0), 0.09, -0.02)
-	_tech(&"escape", st, [[0.3, k1], [0.75, k2]])
+	# Halfway: the hips slide down out from under him (flat on the back again) and the left
+	# foot pulls in wide, before the knee comes inside; without this the knee passes
+	# through his right shin.
+	var km := _mid_key(k1, k2, 0.5)
+	p = km.pose
+	_pelvis(p, Vector3(-0.025, 0.13, -0.09))
+	_leg(p, 0, Vector3(0.3, 0.12, 0.05), Vector3(0.5, 0.9, 0.3), 0.3)
+	_leg(p, 1, Vector3(0.16, 0.25, 0.255), Vector3(-0.17, 0.9, 0.41), 0.3)
+	# Hips back up under him and shifted left; the right foot reaches wide round his leg.
+	var kn := _mid_key(km, k2, 0.5)
+	p = kn.pose
+	_pelvis(p, Vector3(0.017, 0.22, -0.16))
+	_leg(p, 0, Vector3(0.5, 0.15, -0.02), Vector3(0.48, 0.84, 0.27), 0.35)
+	_leg(p, 1, Vector3(0.36, 0.13, 0.18), Vector3(-0.23, 0.72, 0.65), 0.45)
+	_tech(&"escape", st, [[0.3, k1], [0.525, km], [0.64, kn], [0.75, k2]])
 	# Back: two-on-one on the seat-belt arm, slide the hips forward and drop the back to the
 	# mat on the right, beside the top's leg; then turn in towards him (guard).
 	st = &"back"
@@ -1788,6 +1836,10 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 		_:
 			xf = _hold_pose(state, role, a, block, out, from_down)
 			var bt := SWAP_BLEND_TIME if (a.grapple_prev_role != role and a.grapple_prev != &"") else BLEND_TIME
+			# A half turn round the partner (mount -> back): the longer blend as well.
+			if LAYOUT.has(a.grapple_prev) and LAYOUT.has(state) \
+					and absf(wrapf(LAYOUT[a.grapple_prev].z - LAYOUT[state].z, -PI, PI)) > 1.0:
+				bt = SWAP_BLEND_TIME
 			var handled := false
 			if _tech_led_here(a, t, gt):
 				handled = true
@@ -2219,23 +2271,23 @@ enum { RX_NONE, RX_FLATTEN, RX_BRIDGE_MOUNT, RX_BRIDGE_SIDE, RX_HIP_BUMP, RX_DOG
 
 
 ## (weight, kind) of the reaction to the partner's current action.
-func _react_curve(a: CombatAnimState) -> Vector2:
+func _react_curve(a: CombatAnimState) -> Vector3:
 	if a == null or not a.opp_valid or a.opp_grapple_action == &"" or a.opp_grapple_action_ok:
-		return Vector2.ZERO
+		return Vector3.ZERO
 	if _is_tech(a, a.grapple):
-		return Vector2.ZERO
+		return Vector3.ZERO
 	var ol := a.opp_grapple_action_len if a.opp_grapple_action_len > 0.0 else 0.5
 	var u := clampf(a.opp_grapple_action_time / ol, 0.0, 1.0)
 	var oid := a.opp_grapple_action
 	var st := a.grapple
 	if st == &"":
 		if oid == &"sprawl" and (a.grapple_action == &"shoot" or a.grapple_action == &"stuffed"):
-			return Vector2(_smooth(u / 0.6) * (1.0 - _smooth((u - 0.6) / 0.4)), RX_FLATTEN)
-		return Vector2.ZERO
+			return Vector3(_smooth(u / 0.6) * (1.0 - _smooth((u - 0.6) / 0.4)), RX_FLATTEN, u)
+		return Vector3.ZERO
 	if a.grapple_role != &"top":
-		return Vector2.ZERO
+		return Vector3.ZERO
 	var kind := _react_kind(st, oid)
-	return Vector2(_react_weight(kind, u), kind)
+	return Vector3(_react_weight(kind, u), kind, u)
 
 
 ## Reaction of the top to the bottom's technique `id` in state `st`.
@@ -2252,9 +2304,14 @@ static func _react_kind(st: StringName, id: StringName) -> int:
 
 
 ## Reaction weight at the partner's progress u (phased with the partner's keys).
+## Rigid part of the top's post-up (x, y, z lift; w pitch); the bottom's grips follow it
+## through _partner_off.
+const MOUNT_POST := Vector4(0.0, 0.0, 0.0, 0.0)
+
+
 static func _react_weight(kind: int, u: float) -> float:
 	match kind:
-		RX_BRIDGE_MOUNT: return _smooth(u / 0.3) * (1.0 - _smooth((u - 0.45) / 0.3))
+		RX_BRIDGE_MOUNT: return maxf(_mount_bridge_w(u), _mount_post_w(u))
 		RX_BRIDGE_SIDE: return _smooth(u / 0.35) * (1.0 - _smooth((u - 0.5) / 0.3))
 		RX_HIP_BUMP: return _smooth((u - 0.3) / 0.5)
 		RX_DOGFIGHT: return _smooth((u - 0.35) / 0.5)
@@ -2266,16 +2323,30 @@ static func _react_weight(kind: int, u: float) -> float:
 
 ## Root offset of a reaction (node frame of the reacting fighter): rotation about a pivot
 ## plus a lift.
-static func _react_off(kind: int, w: float) -> Transform3D:
+## Mount escape, phase 1: the upa bridge tips the top over.
+static func _mount_bridge_w(u: float) -> float:
+	return _smooth(u / 0.3) * (1.0 - _smooth((u - 0.45) / 0.3))
+
+
+## Mount escape, phase 2: the top posts up on his knees as the bottom shrimps out under him
+## (hips up and back, knees a little wider).
+static func _mount_post_w(u: float) -> float:
+	return _smooth((u - 0.35) / 0.35)
+
+
+static func _react_off(kind: int, w: float, u: float = -1.0) -> Transform3D:
 	var piv := Vector3.ZERO
 	var rb := Basis.IDENTITY
 	var lift := Vector3.ZERO
 	match kind:
 		RX_BRIDGE_MOUNT:
-			# Upa: hips driven up, the top tips over his left knee (the bottom's right).
+			# Upa: hips driven up, the top tips over his left knee (the bottom's right);
+			# then he posts up while the bottom shrimps out.
+			var wb := _mount_bridge_w(u) if u >= 0.0 else w
+			var wp := _mount_post_w(u) if u >= 0.0 else 0.0
 			piv = Vector3(0.25, 0.08, 0.19)
-			rb = Basis(Vector3(0, 0, 1), -0.3 * w)
-			lift = Vector3(0.0, 0.07 * w, 0.0)
+			rb = Basis(Vector3(0, 0, 1), -0.3 * wb) * Basis(Vector3(1, 0, 0), MOUNT_POST.w * wp)
+			lift = Vector3(0.0, 0.07 * wb, 0.0) + Vector3(MOUNT_POST.x, MOUNT_POST.y, MOUNT_POST.z) * wp
 		RX_BRIDGE_SIDE:
 			piv = Vector3(0.0, 0.1, -0.2)
 			rb = Basis(Vector3(1, 0, 0), -0.12 * w)
@@ -2311,7 +2382,7 @@ func _partner_off(st: StringName, id: StringName, u: float) -> Transform3D:
 	if kind == RX_NONE or not LAYOUT.has(st):
 		return Transform3D.IDENTITY
 	var bt := xf_bottom_to_top(st)
-	return bt.affine_inverse() * _react_off(kind, _react_weight(kind, u)) * bt
+	return bt.affine_inverse() * _react_off(kind, _react_weight(kind, u), u) * bt
 
 
 func _react_w(a: CombatAnimState) -> float:
@@ -2326,7 +2397,9 @@ func _react(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> 
 	var kind := int(rc.y)
 	if kind == RX_FLATTEN:
 		return _lerp_key(out, xf, actions[&"flattened"], w)
-	var nx := _react_off(kind, w) * xf
+	var nx := _react_off(kind, w, rc.z) * xf
+	if kind == RX_BRIDGE_MOUNT and react_keys.has(kind):
+		_react_legs(out, react_keys[kind], _mount_post_w(rc.z))
 	if kind == RX_HIP_BUMP:
 		# Left hand reaches out to post on the mat.
 		var post := nx.affine_inverse() * Vector3(0.55, 0.07, 0.25)
@@ -2341,6 +2414,18 @@ func _react(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> 
 	_tk_role = a.grapple_role
 	_rel_t0 = -1.0
 	return nx
+## Blends hips and legs of the reacting partner towards a reaction key (same root).
+func _react_legs(out: FighterPose, k: GKey, w: float) -> void:
+	if w <= 0.0:
+		return
+	for ch: int in [FighterPose.HIP_POS, FighterPose.FOOT_L, FighterPose.FOOT_R]:
+		out.v[ch] = (out.v[ch] as Vector3).lerp(k.pose.v[ch], w)
+	for ch: int in [FighterPose.KNEE_L, FighterPose.KNEE_R]:
+		var a: Vector3 = out.v[ch]
+		var b: Vector3 = k.pose.v[ch]
+		out.v[ch] = a.normalized().slerp(b.normalized(), w) * lerpf(a.length(), b.length(), w)
+
+
 ## Adds a node-frame offset to a position channel of a pose under root `xf`.
 func _add_w(p: FighterPose, xf: Transform3D, ch: int, d: Vector3) -> void:
 	p.v[ch] += xf.basis.inverse() * d
@@ -2707,6 +2792,8 @@ const DECLIP_LIMBS := [
 	[&"side_control", &"bottom", false, true],
 	[&"guard", &"bottom", true, false],
 	[&"half_guard", &"bottom", true, false],
+	[&"back", &"bottom", false, true],
+	[&"back", &"top", false, true],
 ]
 
 
@@ -2821,3 +2908,4 @@ func _settle_all_grips() -> void:
 			for e: Array in techs[id][st]:
 				var off := GRIP_SETTLE + gain * _react_weight(rk, float(e[0]))
 				_settle_grips(e[1] as GKey, pc, true, off)
+

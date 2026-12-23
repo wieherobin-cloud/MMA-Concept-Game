@@ -349,7 +349,7 @@ func test_ground_strikes_do_damage_and_cover_up_reduces_it() -> void:
 	var e := _first(f, &"hit")
 	assert_true(e != null, "g_punch lands")
 	var expected := 5.5 * FighterAttributes.attribute_modifier(88.0) \
-			* DefenseSystem.defence_factor(f.b.attributes, &"head") * 1.3
+			* DefenseSystem.defence_factor(f.b.attributes, &"head") * float(GrappleData.POSITION_STRIKE_MUL[&"mount"])
 	if e:
 		assert_eq(e.strike, &"g_punch")
 		assert_eq(e.zone, &"head")

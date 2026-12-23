@@ -5,6 +5,7 @@ extends SceneTree
 ## fields filled as Fighter._fill_opponent does). A technique / transition:
 ##   --action=escape --actor=1 --u=0.8 [--len=0.8]   (actor 0 top / control, 1 bottom)
 ##   --takedown=half_guard --u=0.75                   (takedown landing in that state)
+##   --same                                           (both fighters wrestler: size check)
 
 const ACT_LEN := { &"escape": 0.8, &"sweep": 0.7, &"advance": 0.7, &"getup": 1.0, &"break": 0.3,
 		&"trip": 0.6, &"choke_sink": 1.0, &"shoot": 0.4, &"sprawl": 0.6, &"knee": 0.55 }
@@ -51,8 +52,9 @@ func _run() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--layout="):
 			layout = a.substr(9)
+	# --same: both fighters the same archetype (height scale 0.97 / 0.97 instead of 0.97 / 1.03).
 	var va := _mk(&"wrestler")
-	var vb := _mk(&"bjj")
+	var vb := _mk(&"wrestler" if OS.get_cmdline_user_args().has("--same") else &"bjj")
 	var aa := CombatAnimState.new()
 	var ab := CombatAnimState.new()
 	var bc := BodyCollision.new()

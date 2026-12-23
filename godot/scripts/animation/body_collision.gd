@@ -137,6 +137,14 @@ const STUCK_DECAY := 1.5
 ## A bend (distance of the elbow / knee from the limb axis, m) below which its pole is not
 ## turned: a nearly straight limb has no stable bend direction.
 const MIN_BEND := 0.05
+## Elbow guard: a corrected elbow may move at most this much (m, sim scale) more per frame
+## than the raw elbow; else the arm's hand correction is cut (GUARD_T, then none) and the
+## elbow pole restored, with one more IK solve each (only on those frames).
+const ELBOW_JUMP := 0.08
+const GUARD_T := 0.35
+## Per frame decay of a correction the guard holds (hand share, elbow pole turn in rad).
+const GUARD_DECAY := 0.25
+const GUARD_POLE_TURN := 0.25
 ## Rate limit of the corrections (m/s, sim scale): 4 cm per frame at 60 Hz.
 const MAX_RATE := 2.4
 ## Raw node speed (m/s, sim scale) above which the rate limit is lifted: 10 cm per frame.
@@ -180,6 +188,12 @@ var worst_self_pair := PackedInt32Array([0, 0, 0, 0])
 var worst_inter := 0.0
 ## Head against head (m), included in worst_inter.
 var worst_head := 0.0
+## Extra IK solves of the elbow guard in the last resolve().
+var guards := 0
+## Clinch / ground transitions (a grapple action playing on either fighter): limbs of one
+## fighter passing through the other are pushed out too (holding gloves stay on their hold).
+## Off by default, see the report numbers in tests/test_body_collision.gd.
+var transition_limbs := false
 var worst_inter_pair := PackedInt32Array([0, 0])
 ## Number of IK re-solves of the last resolve() (0 when nothing touched).
 var resolves := 0
@@ -194,6 +208,7 @@ var _bodies: Array[Body] = [Body.new(), Body.new()]
 var _cand := PackedInt32Array()
 var _cand_n := 0
 var _close := false
+var _trans := false
 var _sub_x := PackedInt32Array()
 var _sub_y := PackedInt32Array()
 var _act := PackedInt32Array()
@@ -237,6 +252,13 @@ class Body:
 	var jumped := false
 	var jump_mask := 0
 	var raw_n := PackedVector3Array()
+	## Elbow guard: raw elbow of the last frame, corrected elbow of the last frame (model space).
+	var praw_el: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var pel: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var pel_ok := false
+	var ph: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var pe: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var pe_mod: Array[bool] = [false, false]
 	var hpush := Quaternion.IDENTITY
 	var grip: Array[bool] = [false, false]
 
@@ -260,6 +282,7 @@ class Body:
 
 func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 	resolves = 0
+	guards = 0
 	last_shift[0] = Vector3.ZERO
 	last_shift[1] = Vector3.ZERO
 	for bd in _bodies:
@@ -269,9 +292,13 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 	var nb := _load(1, vb)
 	_close = na and nb and _bodies[0].base_a[PELVIS].distance_squared_to(_bodies[1].base_a[PELVIS]) \
 			< CLOSE_DIST * CLOSE_DIST * _bodies[0].h * _bodies[1].h
+	_trans = _close and transition_limbs and (_acting(va) or _acting(vb))
 	if enabled and (na or nb):
 		_candidates(na, nb, CAND_MARGIN)
 		if _cand_n > 0:
+			if _trans:
+				_grips(_bodies[0], _bodies[1])
+				_grips(_bodies[1], _bodies[0])
 			if na and nb and (not _close or CLOSE_FULL):
 				# Gloves holding the partner keep their place against everything but the partner.
 				_grips(_bodies[0], _bodies[1])
@@ -292,10 +319,17 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 			if not bd.on:
 				continue
 			_limit(bd, dt)
-			if bd.live:
+			# Arms corrected last frame are re-checked by the elbow guard even without contacts.
+			if bd.live or bd.pe_mod[0] or bd.pe_mod[1] or bd.ph[0] != Vector3.ZERO or bd.ph[1] != Vector3.ZERO:
 				_apply(bd)
 				_build(bd)
 				resolves += 1
+		for i in 2:
+			var bd := _bodies[i]
+			if bd.on:
+				bd.pel[0] = bd.v.rig.elbow_pos[0]
+				bd.pel[1] = bd.v.rig.elbow_pos[1]
+				bd.pel_ok = true
 		# Second round on the corrected pose: the IK cannot place an elbow / knee exactly where
 		# the node pass wanted it, so what is left (mostly fast transitions) is pushed once more.
 		if SECOND_ROUND and _cand_n > 0 and _act_n > 0 and resolves > 0:
@@ -333,6 +367,8 @@ func measure(va: FighterVisual, vb: FighterVisual) -> void:
 
 func _measure(na: bool, nb: bool) -> void:
 	var cl := _close
+	var tr := _trans
+	_trans = false
 	_close = false
 	_clear(_bodies[0])
 	_clear(_bodies[1])
@@ -361,6 +397,7 @@ func _measure(na: bool, nb: bool) -> void:
 			worst_self_pair[kind * 2] = i
 			worst_self_pair[kind * 2 + 1] = j
 	_close = cl
+	_trans = tr
 
 
 # =============================================================================
@@ -582,7 +619,7 @@ func _candidates(na: bool, nb: bool, margin: float) -> void:
 
 
 func _add_cand(kind: int, i: int, j: int) -> void:
-	if kind == 2 and _close and not _close_pair(i, j):
+	if kind == 2 and _close and not (_close_pair(i, j) or (_trans and _limb_pair(i, j))):
 		return
 	var o := _cand_n * 3
 	if o + 3 > _cand.size():
@@ -668,6 +705,9 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float) -> bool:
 			wxa = (1.0 - _s) * xm[xa]
 		if xb >= 0:
 			wxb = _s * xm[xb]
+	# A holding glove stays on its hold (transition limb pass, see transition_limbs).
+	if _trans and x != y and ((i >= GLOVE_L and i <= GLOVE_R and x.grip[i - GLOVE_L]) or (j >= GLOVE_L and j <= GLOVE_R and y.grip[j - GLOVE_L])):
+		return false
 	if x != y:
 		# A glove against the partner always moves (to the surface it holds or hits).
 		# (A holding glove keeps its authored place: GRIP_MOB, see _grips.)
@@ -846,6 +886,12 @@ func _grips(x: Body, y: Body) -> void:
 ## over a few frames instead of flinging the elbow: a brief overlap is less visible than a pop.
 func _limit(bd: Body, dt: float) -> void:
 	var fresh := bd.v != bd.pv
+	if fresh:
+		bd.pel_ok = false
+		bd.ph[0] = Vector3.ZERO
+		bd.ph[1] = Vector3.ZERO
+		bd.pe_mod[0] = false
+		bd.pe_mod[1] = false
 	if bd.v != bd.pv:
 		bd.pv = bd.v
 		for k in NODES:
@@ -877,6 +923,8 @@ func _limit(bd: Body, dt: float) -> void:
 			q = rig.head_pos
 		var d2 := 0.0 if fresh else q.distance_squared_to(rn[k])
 		var jump := d2 > fast * fast
+		if k == N_ELBOW_L or k == N_ELBOW_R:
+			bd.praw_el[k - N_ELBOW_L] = rn[k]
 		rn[k] = q
 		if d2 > wild * wild:
 			bd.jump_mask |= 1 << k
@@ -956,6 +1004,10 @@ func _apply(bd: Body, poles := true) -> void:
 	var p := v.animator.pose
 	var inv := bd.inv
 	var carry_t := rig.carry_xf.basis.transposed()
+	var pre_h0: Vector3 = p.v[FighterPose.HAND_L]
+	var pre_h1: Vector3 = p.v[FighterPose.HAND_R]
+	var pre_e0: Vector3 = p.v[FighterPose.ELBOW_L]
+	var pre_e1: Vector3 = p.v[FighterPose.ELBOW_R]
 	last_shift[0 if bd == _bodies[0] else 1] += bd.shift
 	# Torso shift.
 	if bd.shift != Vector3.ZERO:
@@ -1013,6 +1065,8 @@ func _apply(bd: Body, poles := true) -> void:
 	bd.hpush = push * bd.hpush
 	rig.head_push = bd.hpush
 	rig.reapply(p)
+	if poles:
+		_guard_elbows(bd, p, pre_h0, pre_h1, pre_e0, pre_e1)
 	rig.head_push = Quaternion.IDENTITY
 
 
@@ -1100,3 +1154,109 @@ static func _close_pair(i: int, j: int) -> bool:
 	if j == HEAD:
 		return i <= PELVIS or i == UPPER_L or i == UPPER_R
 	return false
+
+
+## Transition limb pass: every pair but torso against torso (the torsos stay as authored).
+static func _limb_pair(i: int, j: int) -> bool:
+	return not (i >= NECK and i <= PELVIS and j >= NECK and j <= PELVIS)
+
+
+static func _acting(v: FighterVisual) -> bool:
+	return v != null and v.animator._g_on and v.animator._g_action != &""
+
+
+## Elbow guard (see ELBOW_JUMP): checks both elbows after the IK. An arm whose corrected
+## elbow jumped tries, one IK solve each: GUARD_T of the way from last frame's corrected goals
+## (hand delta and elbow pole) to this frame's, last frame's goals, and the uncorrected arm;
+## it keeps the candidate with the smallest jump (only on those frames). Afterwards records
+## this frame's arm corrections for the next frame.
+func _guard_elbows(bd: Body, p: FighterPose, h0: Vector3, h1: Vector3, e0: Vector3, e1: Vector3) -> void:
+	var rig := bd.v.rig
+	var lim := ELBOW_JUMP / bd.h
+	if bd.pel_ok:
+		var bad := 0
+		var best_x: Array[float] = [0.0, 0.0]
+		var best_h: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		var best_e: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		var full_h: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		for s in 2:
+			var x := _elbow_excess(bd, s)
+			if x > lim:
+				bad |= 1 << s
+				best_x[s] = x
+				best_h[s] = p.v[FighterPose.HAND_L + s]
+				best_e[s] = p.v[FighterPose.ELBOW_L + s]
+				full_h[s] = best_h[s]
+		if bad != 0:
+			var last := -1
+			for c in 3:
+				for s in 2:
+					if (bad & (1 << s)) == 0:
+						continue
+					var h := h0 if s == 0 else h1
+					var e := e0 if s == 0 else e1
+					var prev := bd.ph[s]
+					if c == 0:
+						p.v[FighterPose.HAND_L + s] = h + prev + (full_h[s] - h - prev) * GUARD_T
+						p.v[FighterPose.ELBOW_L + s] = bd.pe[s] if bd.pe_mod[s] else e
+					elif c == 1:
+						# Last frame's goals, decaying toward the uncorrected arm (a held correction must
+						# end smoothly too).
+						p.v[FighterPose.HAND_L + s] = h + prev * (1.0 - GUARD_DECAY)
+						if bd.pe_mod[s]:
+							p.v[FighterPose.ELBOW_L + s] = _turn_toward(bd.pe[s], e, GUARD_POLE_TURN)
+					else:
+						p.v[FighterPose.HAND_L + s] = h
+						p.v[FighterPose.ELBOW_L + s] = e
+				guards += 1
+				rig.reapply(p)
+				last = c
+				var all_ok := true
+				for s in 2:
+					if (bad & (1 << s)) == 0:
+						continue
+					var x := _elbow_excess(bd, s)
+					if x < best_x[s]:
+						best_x[s] = x
+						best_h[s] = p.v[FighterPose.HAND_L + s]
+						best_e[s] = p.v[FighterPose.ELBOW_L + s]
+					if best_x[s] > lim:
+						all_ok = false
+				if all_ok:
+					break
+			# Put every arm on its best candidate (one more solve if the last one was not it).
+			var again := false
+			for s in 2:
+				if (bad & (1 << s)) == 0:
+					continue
+				if p.v[FighterPose.HAND_L + s] != best_h[s] or p.v[FighterPose.ELBOW_L + s] != best_e[s]:
+					p.v[FighterPose.HAND_L + s] = best_h[s]
+					p.v[FighterPose.ELBOW_L + s] = best_e[s]
+					again = true
+			if again:
+				guards += 1
+				rig.reapply(p)
+	for s in 2:
+		var e := e0 if s == 0 else e1
+		bd.ph[s] = p.v[FighterPose.HAND_L + s] - (h0 if s == 0 else h1)
+		bd.pe[s] = p.v[FighterPose.ELBOW_L + s]
+		if bd.ph[s].length_squared() < 1e-8:
+			bd.ph[s] = Vector3.ZERO
+		bd.pe_mod[s] = bd.pe[s].angle_to(e) > 0.01
+
+
+## How much farther the corrected elbow of arm s moved since last frame than the raw elbow.
+func _elbow_excess(bd: Body, s: int) -> float:
+	var raw_step := bd.raw_n[N_ELBOW_L + s].distance_to(bd.praw_el[s])
+	return bd.v.rig.elbow_pos[s].distance_to(bd.pel[s]) - raw_step
+
+
+## `a` turned toward `b` by at most `ang` (rad), keeping a's length.
+static func _turn_toward(a: Vector3, b: Vector3, ang: float) -> Vector3:
+	var t := a.angle_to(b)
+	if t <= ang:
+		return b.normalized() * a.length()
+	var ax := a.cross(b)
+	if ax.length_squared() < 1e-10:
+		return a
+	return a.rotated(ax.normalized(), ang)

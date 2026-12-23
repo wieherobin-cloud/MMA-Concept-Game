@@ -485,8 +485,11 @@ var _strike_drag := -1
 ## Per step: spot shift captured at lift-off, frames done / total (a step lasts a whole
 ## number of frames, so touchdown lands exactly on its planned world spot).
 var _f_sh: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _f_k: Array[int] = [0, 0]
-var _f_n: Array[int] = [1, 1]
+## Step clock: elapsed and total swing time (s). The total is a whole number of frames at
+## the lift-off dt (no partial last frame at a steady rate); progress runs on real time, so
+## a short or time-scaled frame at lift-off (hit-stop, slow motion) cannot stretch a step.
+var _f_e: Array[float] = [0.0, 0.0]
+var _f_T: Array[float] = [1.0, 1.0]
 var _f_to: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 ## Strike shift each foot's current spot carries (blends from the old to the new one
 ## during a step); the hips' support centre leaves it out (the strike keys move the hips).
@@ -621,10 +624,10 @@ func _locomotion(dt: float, speed: float, p: FighterPose) -> void:
 	for s in 2:
 		var lift := 0.0
 		if _f_u[s] >= 0.0:
-			_f_k[s] += 1
-			_f_u[s] = float(_f_k[s]) / float(_f_n[s])
+			_f_e[s] += dt
+			_f_u[s] = _f_e[s] / _f_T[s] if _f_T[s] - _f_e[s] > 1e-5 else 1.0
 			var u := minf(_f_u[s], 1.0)
-			var t_left := float(_f_n[s] - _f_k[s]) * dt
+			var t_left := maxf(_f_T[s] - _f_e[s], 0.0)
 			var to := _f_sh[s]
 			if not _f_home[s]:
 				var o := 1 - s
@@ -633,7 +636,7 @@ func _locomotion(dt: float, speed: float, p: FighterPose) -> void:
 					to = _fo[o] - _f_sh[o] + _f_sh[s] - vel * t_left
 				elif s != lead_s and not _f_home[o]:
 					# Follower, leader still in the air: next to where it will land.
-					var t_left_o := float(_f_n[o] - _f_k[o]) * dt
+					var t_left_o := maxf(_f_T[o] - _f_e[o], 0.0)
 					to = _f_to[o] - _f_sh[o] + _f_sh[s] - vel * maxf(t_left - t_left_o, 0.0)
 				else:
 					to = dirn * half + _f_sh[s]
@@ -702,8 +705,9 @@ func _keep_feet_in_reach(p: FighterPose) -> void:
 func _start_step(s: int, moving: bool, t_step := -1.0) -> void:
 	_f_u[s] = 0.0
 	_f_sh_from[s] = _f_sh[s]
-	_f_k[s] = 0
-	_f_n[s] = maxi(1, roundi((t_step if t_step > 0.0 else _step_time) / _loco_dt))
+	_f_e[s] = 0.0
+	var fdt := clampf(_loco_dt, 1.0 / 240.0, 1.0 / 30.0)
+	_f_T[s] = maxf(1.0, roundf((t_step if t_step > 0.0 else _step_time) / fdt)) * fdt
 	_f_sh[s] = _strike_home[s]
 	_f_disp[s] = Vector3.ZERO
 	_f_from[s] = _fo[s]
@@ -782,9 +786,16 @@ const TOE_SIGN := -1.0
 ## Extension accelerates into contact; a small recoil runs through the active phase.
 const RECOIL_PUNCH := 0.07
 const RECOIL_KICK := 0.03
-## Punches are back in guard after this fraction of the recovery, kicks re-chamber faster.
+## Punches are back in guard after this fraction of the recovery. Kicks use KICK_RETURN of
+## it and re-chamber over KICK_RECHAMBER of that, then the leg is set down.
 const PUNCH_RETURN := 0.55
 const KICK_RETURN := 0.75
+const KICK_RECHAMBER := 0.4
+## Higher kicks: a weighted return (swing through, eased re-chamber, set down under control).
+## Return peak foot speed (striker): head kick 16.6 -> 9.7 m/s, body kick 15.8 -> 10.7.
+## The leg kick keeps the quick return (it stays clear of the kicked leg).
+const KICK_RETURN_HEAD := Vector2(0.95, 0.55)
+const KICK_RETURN_BODY := Vector2(0.9, 0.5)
 ## Kinetic chain: torso lead into the strike (fraction of startup) and lag after it (s).
 const TORSO_LEAD := 0.22
 const TORSO_LAG := 0.045
@@ -793,7 +804,7 @@ const TORSO_LAG := 0.045
 ## Strike weights at strike time `time`: x = wind-up / re-chamber key, y = extension key,
 ## z = arc bulge. Extension is exactly 1 at the start of the active phase.
 static func _strike_weights(time: float, t_s: float, t_a: float, t_r: float, wind_frac: float,
-		retract: bool, recoil: float) -> Vector3:
+		retract: bool, recoil: float, ret := Vector2(KICK_RETURN, KICK_RECHAMBER)) -> Vector3:
 	var wa := 0.0
 	var wb := 0.0
 	var arc := 0.0
@@ -814,14 +825,14 @@ static func _strike_weights(time: float, t_s: float, t_a: float, t_r: float, win
 		var v := minf(1.0, (time - t_s - t_a) / t_r)
 		var e := 1.0 - recoil
 		if retract:
-			var q := minf(1.0, v / KICK_RETURN)
-			if q < 0.4:
-				var r := _smooth(q / 0.4)
+			var q := minf(1.0, v / ret.x)
+			if q < ret.y:
+				var r := _smooth(q / ret.y)
 				wb = e * (1.0 - r)
 				wa = r
 				arc = 4.0 * r * (1.0 - r) * 0.6
 			else:
-				wa = 1.0 - _smooth((q - 0.4) / 0.6)
+				wa = 1.0 - _smooth((q - ret.y) / (1.0 - ret.y))
 		else:
 			# Snaps back (fastest right after contact) and settles into the guard.
 			var q := minf(1.0, v / PUNCH_RETURN)
@@ -980,8 +991,13 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 		t_torso = time + TORSO_LEAD * t_s * sin(PI * clampf(time / t_s, 0.0, 1.0))
 	elif time >= t_s + t_a:
 		t_torso = maxf(t_s + t_a, time - TORSO_LAG)
-	var wl := _strike_weights(time, t_s, t_a, t_r, wind_frac, retract, recoil)
-	var wt := _strike_weights(t_torso, t_s, t_a, t_r, wind_frac, retract, recoil)
+	var ret := Vector2(KICK_RETURN, KICK_RECHAMBER)
+	if id == &"head_kick":
+		ret = KICK_RETURN_HEAD
+	elif id == &"body_kick":
+		ret = KICK_RETURN_BODY
+	var wl := _strike_weights(time, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
+	var wt := _strike_weights(t_torso, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
 	var a_l: FighterPose = keys.retract if retract and time >= t_s + t_a else keys.windup
 	var a_t: FighterPose = keys.retract if retract and t_torso >= t_s + t_a else keys.windup
 	var b: FighterPose = ext
@@ -1208,8 +1224,8 @@ const STAGGER_MIN := 0.75
 ## 0.25 they made a 0.13 m/frame pop.
 const STAGGER_ARMS := 0.0
 ## The clip is a shield-break stagger (head thrown back 0.43 m): scaled to a fighter who
-## keeps his guard and stance.
-const STAGGER_GAIN := 0.35
+## keeps his guard and stance (0.35 -> 0.28 when the HitReactions head snap grew x1.4).
+const STAGGER_GAIN := 0.28
 ## Clip seconds per hit second (0..0.6 s of the clip over the 0.5 s hit window).
 const STAGGER_RATE := 1.2
 var _stag_t := INF

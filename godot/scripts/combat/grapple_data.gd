@@ -139,7 +139,7 @@ const STRIKES := {
 	&"short_punch": {id = &"short_punch", windup = 0.15, recovery = 0.25, zone = &"head", damage = 4.5},
 }
 const POSITION_STRIKE_MUL := {
-	&"guard": 0.6, &"half_guard": 0.8, &"side_control": 1.0, &"mount": 1.3, &"back": 0.9, &"clinch": 1.0,
+	&"guard": 0.5, &"half_guard": 0.65, &"side_control": 0.8, &"mount": 1.05, &"back": 0.75, &"clinch": 1.0,
 }
 const STRIKE_COST := 3.0
 ## A good guard (guard and half guard) smothers ground and pound: strikes from the top are

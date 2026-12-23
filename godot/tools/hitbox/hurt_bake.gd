@@ -22,7 +22,8 @@ const HIT_RATE := 40.0
 const HIT_STRENGTH := 0.5
 const REC_RATE := 30.0
 ## Body-shot stun length used for the stun track (DamageSystem: 0.4..0.6 s by damage).
-const STUN_LEN := HurtProxy.STUN_BAKE_LEN
+## Stun length of the stun episode being baked (HurtProxy.STUN_LENS).
+static var _stun_len := 0.5
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
 
 var ref := HurtBodyRef.new()
@@ -48,7 +49,7 @@ func _init() -> void:
 	for t in bank.count.size():
 		if bank.count[t] == 0:
 			var lt := t % HurtProxy.TRACKS
-			if lt >= HurtProxy.T_HITS and lt < HurtProxy.T_HITS + StrikeData.STRIKE_IDS.size() * 4:
+			if lt >= HurtProxy.T_HITS and lt < HurtProxy.T_BH_VAR:
 				na += 1  # strike x zone the simulation never produces (generic zone reaction used)
 				continue
 			missing.append("%s:%d" % [HurtProxy.ARCH_IDS[t / HurtProxy.TRACKS], t % HurtProxy.TRACKS])
@@ -224,13 +225,14 @@ func _bake_direct(ai: int) -> void:
 				if hd.is_empty():
 					continue
 				var zi: int = 3 if hd.blocked else HurtProxy.HIT_ZONES.find(hd.zone)
-				var tr := base + HurtProxy.T_HITS + si * 4 + zi
+				var tr := base + HurtProxy.hits_track(si, zi, 0)
 				if _direct.has(tr):
 					continue
 				if hd.blocked:
 					a.block = 1.0
 					_run(v, a, 1.0)
-				_put(tr, _hit_track2(v, a, hd, guard if hd.blocked else stance), HIT_RATE)
+				for hv in HurtProxy.HIT_VARS:
+					_put(tr + hv, _hit_track2(v, a, hd, guard if hd.blocked else stance, hv), HIT_RATE)
 				a.block = 0.0
 				_run(v, a, 1.0)
 	# Body hurt with its hit (HitReactions crossfades the hit into the doubled-over posture),
@@ -242,17 +244,22 @@ func _bake_direct(ai: int) -> void:
 			var hd2 := bk.duplicate()
 			hd2.zone = &"body"
 			hd2.side = -0.6 if bv < 2 else 0.6
-			_put(base + HurtProxy.T_BH_VAR + bv, _episode_mean(v, a, hd2, nb, REC_RATE, 1 if bv == 0 else 2), REC_RATE)
+			for hv in HurtProxy.HIT_VARS:
+				_put(base + HurtProxy.T_BH_VAR + bv * HurtProxy.HIT_VARS + hv,
+						_episode_mean(v, a, hd2, nb, REC_RATE, 1 if bv == 0 else 2, hv), REC_RATE)
 		# Body-shot stun: stunned minus plain, same body hit.
 		var hd3 := bk.duplicate()
 		hd3.zone = &"body"
 		var ns := int(HurtProxy.STUN_TRACK * HIT_RATE) + 1
-		var with_st := _episode_mean(v, a, hd3, ns, HIT_RATE, 3)
-		var plain := _episode_mean(v, a, hd3, ns, HIT_RATE, 0)
-		var dl: Array = []
-		for k in ns:
-			dl.append(_sub(with_st[k], plain[k]))
-		_put(base + HurtProxy.T_STUN, dl, HIT_RATE)
+		for hv in HurtProxy.HIT_VARS:
+			var plain := _episode_mean(v, a, hd3, ns, HIT_RATE, 0, hv)
+			for li in HurtProxy.STUN_LENS.size():
+				_stun_len = HurtProxy.STUN_LENS[li]
+				var with_st := _episode_mean(v, a, hd3, ns, HIT_RATE, 3, hv)
+				var dl: Array = []
+				for k in ns:
+					dl.append(_sub(with_st[k], plain[k]))
+				_put(base + HurtProxy.T_STUN + li * HurtProxy.HIT_VARS + hv, dl, HIT_RATE)
 	v.free()
 
 
@@ -284,11 +291,12 @@ func _sim_hit(sid: StringName, body: bool, did: StringName, block: bool) -> Dict
 
 
 ## Strike-specific hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT2_END,
-## mean of HitReactions' three render-side variants.
-func _hit_track2(v: FighterVisual, a: CombatAnimState, hd: Dictionary, rest: PackedVector3Array) -> Array:
+## HitReactions variant `variant` (the proxy picks it with HurtProxy.hit_var).
+func _hit_track2(v: FighterVisual, a: CombatAnimState, hd: Dictionary, rest: PackedVector3Array,
+		variant: int) -> Array:
 	var st: float = maxf(0.05, hd.strength)
 	var n := int(HurtProxy.HIT2_END * HIT_RATE) + 1
-	var mean := _episode_mean(v, a, hd, n, HIT_RATE, 0)
+	var mean := _episode_mean(v, a, hd, n, HIT_RATE, 0, variant)
 	var out: Array = []
 	for pose: PackedVector3Array in mean:
 		out.append(_sub(pose, rest, 1.0 / st))
@@ -300,16 +308,18 @@ func _hit_track2(v: FighterVisual, a: CombatAnimState, hd: Dictionary, rest: Pac
 ## Simulation-side fields follow the simulation: hit memory HIT_MEMORY, hitstun counting down,
 ## body_hurt = clamp(remaining / 0.3), stun = clamp(remaining / 0.12), stun_time = elapsed.
 func _episode_mean(v: FighterVisual, a: CombatAnimState, hd: Dictionary, n: int, rate: float,
-		extra: int) -> Array:
+		extra: int, variant := -1) -> Array:
 	var mean: Array = []
 	for k in n:
 		var z := PackedVector3Array()
 		z.resize(HurtProxy.COUNT)
 		mean.append(z)
-	var hr: Variant = v.animator.get("hit_reactions")
-	for variant in 3:
-		if hr != null and "_count" in hr:
-			hr.set("_count", variant)
+	var vars: Array = [0, 1, 2] if variant < 0 else [variant]
+	var wv := 1.0 / vars.size()
+	for vi: int in vars:
+		# HitReactions: variant = posmod(hit_seq + int(str * 7) + (side < 0), 3).
+		var st0 := clampf(maxf(0.05, float(hd.strength)), 0.0, 1.0)
+		a.hit_seq = posmod(vi - int(st0 * 7.0) - (1 if float(hd.side) < 0.0 else 0), 3)
 		a.hit_zone = hd.zone
 		a.hit_strength = maxf(0.05, float(hd.strength))
 		a.hit_side = hd.side
@@ -335,7 +345,7 @@ func _episode_mean(v: FighterVisual, a: CombatAnimState, hd: Dictionary, n: int,
 			var p := _body(v)
 			var m: PackedVector3Array = mean[k]
 			for i in HurtProxy.COUNT:
-				m[i] += p[i] / 3.0
+				m[i] += p[i] * wv
 			mean[k] = m
 		_episode_fields(a, -1, 0.0, 0.0)
 		_run(v, a, 1.5)
@@ -361,9 +371,9 @@ static func _episode_fields(a: CombatAnimState, extra: int, age: float, hs0: flo
 		a.hit_zone = &""
 	a.hitstun = maxf(0.0, hs0 - age)
 	a.body_hurt = clampf(maxf(0.0, DamageSystem.BODY_HURT_TIME - age) / 0.3, 0.0, 1.0) if extra == 1 or extra == 2 else 0.0
-	var stun_rem := maxf(0.0, STUN_LEN - age) if extra == 3 else 0.0
+	var stun_rem := maxf(0.0, _stun_len - age) if extra == 3 else 0.0
 	a.stun = clampf(stun_rem / 0.12, 0.0, 1.0)
-	a.stun_time = STUN_LEN - stun_rem if stun_rem > 0.0 else 0.0
+	a.stun_time = _stun_len - stun_rem if stun_rem > 0.0 else 0.0
 
 
 ## Strike time (strike_time_scale 1) at phase-normalised time u (0..3).
@@ -434,7 +444,8 @@ func _record(sc: HurtScenarios, settled_only := false) -> void:
 		if tr < 0:
 			continue
 		var static_track := (tr >= HurtProxy.T_HOLD and tr < HurtProxy.T_TAKEDOWN) \
-				or (tr >= HurtProxy.T_LIE and tr < HurtProxy.T_GETUP) or tr == HurtProxy.T_FLAT
+				or (tr >= HurtProxy.T_LIE and tr < HurtProxy.T_GETUP) or tr == HurtProxy.T_FLAT \
+				or tr >= HurtProxy.T_FACE_KO + 2
 		var idx := 0
 		if static_track:
 			if tr < HurtProxy.T_TAKEDOWN and tr >= HurtProxy.T_HOLD:
@@ -477,19 +488,21 @@ func _case(red_id: StringName, blue_id: StringName, seconds: float, setup: Calla
 
 
 func _bake_recorded(red_id: StringName, blue_id: StringName) -> void:
-	# Falls, lying and get-ups (blue): back / front x side, and KO falls.
-	for kind in 3:
+	# Falls, lying and get-ups (blue): back / front x side, KO falls (kind 1 back, 3 face down).
+	for kind in 4:
 		for sb in 3:
 			var side := float(sb - 1)
-			_case(red_id, blue_id, 5.2 if kind != 1 else 3.0, func(sc: HurtScenarios) -> void:
+			if kind == 3 and sb == 1:
+				continue  # face-down KO: two side bins
+			_case(red_id, blue_id, 5.2 if kind == 0 or kind == 2 else 3.0, func(sc: HurtScenarios) -> void:
 				var s := sc.blue.combat
 				s.down_state = &"falling"
 				s.down_timer = 0.0
 				s.prev_down_timer = 0.0
 				s.down_duration = DamageSystem.DOWN_BASE
-				s.fall_kind = &"front" if kind == 2 else &"back"
+				s.fall_kind = &"front" if kind >= 2 else &"back"
 				s.fall_side = side
-				s.ko = kind == 1
+				s.ko = kind == 1 or kind == 3
 				s.knockdowns = 1,
 				func(_sc: HurtScenarios, _t: float) -> void: pass)
 	# Grapple holds, both fighters on top / in control.

@@ -158,10 +158,10 @@ func _guard_hand(p: FighterPose, side: int, fwd := 0.16) -> void:
 	_put(p, FighterPose.ELBOW_L + side, turn * Vector3(GUARD_POLE.x if side == 0 else -GUARD_POLE.x, GUARD_POLE.y, GUARD_POLE.z))
 
 
-## Guard hand during strikes: 11 cm further out than the chin spot and the elbow pole
-## forward of the ribs (in the turned chest frame), so the forearm stays in front of the
-## chest (raw self-penetration fore/chest, striker: cross 0.11 -> 0.03, rear hook 0.135 ->
-## 0.053, uppercut 0.135 -> 0.037 m).
+## Guard hand during strikes: at the chin spot (GUARD_FWD 0: further out broke the
+## guard-at-jaw checks of test_anim_strikes), elbow pole forward of the ribs and the offset
+## turned with the chest (GUARD_TURN of its yaw), so the forearm stays in front of the chest
+## instead of the chest turning into it.
 const GUARD_FWD := 0.0
 const GUARD_POLE := Vector3(0.7, -0.8, 0.9)
 ## Share of the chest turn the guard follows (the head turns less than the chest).

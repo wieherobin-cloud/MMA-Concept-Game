@@ -30,9 +30,11 @@ const SEQS: Array[StringName] = [&"footwork", &"combo", &"kicks", &"hits", &"kno
 		&"legs", &"bodydown", &"react_head", &"react_body", &"react_misc",
 		&"facedown", &"sidecurl"]
 const LENGTH := { &"footwork": 9.0, &"combo": 8.0, &"kicks": 8.0, &"hits": 9.0, &"knockdown": 9.0, &"ko": 6.5,
-		&"grapple": 26.0, &"legs": 9.5, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6,
+		&"grapple": 26.0, &"legs": 10.8, &"bodydown": 8.0, &"react_head": 7.6, &"react_body": 7.6, &"react_misc": 7.6,
 		&"facedown": 5.5, &"sidecurl": 7.5 }
 const FRAMES := 24
+## Sequences that need more key frames than FRAMES (legs: kicks, fall, lying and get-up).
+const FRAMES_SEQ := { &"legs": 36 }
 const OUT_DIR := "res://build/loops"
 
 var seq: StringName = &"combo"
@@ -235,7 +237,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	arena.update_visual(_t)
 	# Key frames (see _schedule_shots).
-	if _shots.size() > 0 and _t >= _shots[0] and _frames.size() + _pending < FRAMES:
+	if _shots.size() > 0 and _t >= _shots[0] and _frames.size() + _pending < int(FRAMES_SEQ.get(seq, FRAMES)):
 		while _shots.size() > 0 and _t >= _shots[0]:
 			_shots.remove_at(0)
 		_pending += 1

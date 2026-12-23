@@ -38,6 +38,14 @@ const CARRY := 0.16
 const MAX_AGE := 1.0
 ## Counters and heavy hits: every channel x this.
 const COUNTER_MUL := 1.35
+## Readability at broadcast distance (QA of AI fights): head reactions x HEAD_GAIN with a hold
+## of HEAD_HOLD s at the peak; body punches fold deeper and stay folded for BODY_HOLD s; leg
+## kicks buckle the knee and leave a short limp (weight off the leg, on its toes).
+const HEAD_GAIN := 1.4
+const HEAD_HOLD := 0.07
+const BODY_FOLD := 0.36
+const BODY_HOLD := 0.12
+const LEG_GAIN := 1.35
 
 ## Output delta pose (valid until the next evaluate()).
 var delta := FighterPose.new()
@@ -232,10 +240,10 @@ func _head(t: float, d: FighterPose) -> void:
 	var k := _amp(0.7, 0.7)
 	# Per strike: snap back, head turn, neck tilt, torso back, torso turn, hips back,
 	# hips sideways, chin lift (uppercut), duration.
-	var snap := 0.3
+	var snap := 0.36
 	var turn := 0.12
 	var tilt := 0.06
-	var t_back := 0.06
+	var t_back := 0.08
 	var t_turn := 0.04
 	var h_back := 0.015
 	var h_side := 0.0
@@ -265,10 +273,14 @@ func _head(t: float, d: FighterPose) -> void:
 	var vt := 1.0 if _var == 0 else (1.3 if _var == 1 else 0.9)
 	var heavy := clampf((k - 1.05) / 0.5, 0.0, 1.0)
 	dur *= 1.0 + 0.35 * heavy
-	var a_h := 0.045 + 0.02 * heavy
-	var e_head := _env(t, a_h, 0.03, dur)
-	var e_torso := _env(t - 0.02, 0.06, 0.04, dur * 1.1)
-	var e_hips := _env(t - 0.035, 0.08, 0.05, dur * 1.25)
+	# Broadcast readability: a bigger snap with a short hold at the peak (the head stays
+	# knocked back for a beat before it comes back); heavy shots and counters hold longer.
+	k *= HEAD_GAIN + 0.15 * heavy
+	var hold := HEAD_HOLD + 0.06 * heavy
+	var a_h := 0.05 + 0.04 * heavy
+	var e_head := _env(t, a_h, hold, dur)
+	var e_torso := _env(t - 0.02, 0.07 + 0.05 * heavy, hold + 0.01, dur * 1.1)
+	var e_hips := _env(t - 0.035, 0.09 + 0.06 * heavy, hold + 0.02, dur * 1.25)
 	# Guard reflex: hands back up and tighter as hitstun runs out, then relax.
 	var e_guard := _env(t - _hs0 * 0.6, 0.1, 0.12, 0.3)
 	# Chin tucks after the snap ("eyes back on the opponent").
@@ -309,15 +321,21 @@ func _body_punch(t: float, d: FighterPose) -> void:
 		sgn = 0.2 if sgn >= 0.0 else -0.2
 	var k := _amp(0.75, 0.7)
 	var dur := 0.42 + 0.15 * _str
-	var e_torso := _env(t, 0.095, 0.05, dur)
-	var e_hips := _env(t - 0.02, 0.1, 0.06, dur * 1.15)
+	var hold := BODY_HOLD + 0.08 * _str
+	# Heavier folds take a little longer to reach the bottom (no pop).
+	var heavy := clampf((k - 1.05) / 0.5, 0.0, 1.0)
+	var e_torso := _env(t, 0.12 + 0.07 * heavy, hold, dur)
+	var e_hips := _env(t - 0.02, 0.12 + 0.07 * heavy, hold + 0.01, dur * 1.15)
 	# Arm attack 0.15 s: at 0.1 s the forearm dropped 0.076 m/frame (with the torso fold).
 	var e_arm := _env(t - 0.03, 0.15, 0.1, dur)
 	var e_guard := _env(t - _hs0 * 0.7, 0.1, 0.1, 0.3)
-	var fold := 0.26 * (1.15 if _var == 2 else 1.0)
+	var fold := BODY_FOLD * (1.15 if _var == 2 else 1.0)
 	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(fold * k * e_torso, sgn * 0.12 * k * e_torso, -sgn * 0.17 * k * e_torso)
 	d.v[FighterPose.ADD_HIP_ROT] += Vector3(0.07 * k * e_hips, sgn * 0.04 * k * e_hips, 0.0)
-	d.v[FighterPose.ADD_HIP_POS] += Vector3(sgn * 0.012 * k, -0.035 * k, -0.045 * k) * e_hips
+	d.v[FighterPose.ADD_HIP_POS] += Vector3(sgn * 0.012 * k, -0.055 * k, -0.06 * k) * e_hips
+	# Knees give under the fold (doubled over, not just bent at the waist).
+	d.v[FighterPose.KNEE_L] += Vector3(-0.12 * k, 0.0, 0.0) * e_hips
+	d.v[FighterPose.KNEE_R] += Vector3(0.12 * k, 0.0, 0.0) * e_hips
 	d.v[FighterPose.NECK_ROT] += Vector3(0.14 * k * e_torso, 0.0, 0.0)
 	d.v[FighterPose.MISC] += Vector3(-0.2 * e_torso, 0.0, 0.0)
 	# Forced exhale: shoulders round forwards and drop.
@@ -386,15 +404,23 @@ func _legs(t: float, d: FighterPose) -> void:
 	var outside := (_side >= 0.0) == (leg == 0)
 	var k := _amp(0.7, 0.8) * (1.0 + 0.5 * _limp)
 	var dur := 0.5 + 0.15 * k
-	var e := _env(t, 0.07, 0.05, dur)
-	var e_hips := _env(t - 0.02, 0.08, 0.06, dur * 1.15)
+	# Buckle: held at the bottom for a beat (readable at broadcast distance).
+	var e := _env(t, 0.08, 0.1, dur)
+	var e_hips := _env(t - 0.02, 0.09, 0.11, dur * 1.15)
+	var kb := k * LEG_GAIN
+	# Limp: after the buckle the weight stays off the leg, which is on its toes, then
+	# comes back (ends before the hit memory fades at 0.8 s).
+	var e_limp := _env(t - 0.14, 0.12, 0.22, 0.3)
+	d.v[FighterPose.ADD_HIP_POS] += Vector3(-out_dir * 0.03, -0.025, 0.0) * minf(k, 1.3) * e_limp
+	d.v[FighterPose.FOOT_L_ROT + leg] += Vector3(0.22 * minf(k, 1.3) * e_limp, 0.0, 0.0)
+	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.0, 0.0, out_dir * 0.05 * minf(k, 1.3) * e_limp)
 	# Knee driven in (outside kick) or out (inside kick), and down.
 	var push := -out_dir if outside else out_dir
 	d.v[FighterPose.KNEE_L + leg] += Vector3(push * 0.42, -0.25, 0.0) * k * e
-	d.v[FighterPose.FOOT_L_ROT + leg] += Vector3(0.18 * k * e, 0.0, 0.0)
+	d.v[FighterPose.FOOT_L_ROT + leg] += Vector3(0.26 * kb * e, 0.0, 0.0)
 	# Weight off that leg: hips over the other one, the kicked side drops.
-	d.v[FighterPose.ADD_HIP_POS] += Vector3(-out_dir * 0.035 * k, -0.06 * k, -0.015 * k) * e_hips
-	d.v[FighterPose.ADD_HIP_ROT] += Vector3(0.04 * k, 0.0, -out_dir * 0.11 * k) * e_hips
+	d.v[FighterPose.ADD_HIP_POS] += Vector3(-out_dir * 0.035 * k, -0.06 * kb, -0.015 * k) * e_hips
+	d.v[FighterPose.ADD_HIP_ROT] += Vector3(0.04 * k, 0.0, -out_dir * 0.11 * kb) * e_hips
 	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.07 * k, 0.0, out_dir * 0.09 * k) * e_hips
 	d.v[FighterPose.NECK_ROT] += Vector3(0.08 * k * e_hips, 0.0, 0.0)
 	# Hard kick: the foot is swept (lifted and pushed the way of the kick, then set back

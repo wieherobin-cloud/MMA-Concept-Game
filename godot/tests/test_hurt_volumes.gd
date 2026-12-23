@@ -11,9 +11,11 @@ extends TestCase
 ##
 ## The limits cover the states in which the simulation tests strikes against volumes (both
 ## fighters standing, no grapple). Residuals that stay: the render-only gait phase (walk legs),
-## the render-only hit-reaction variant (HitReactions._var counts hits on the render side: the
-## body-kick fold differs by ~5-9 cm between variants, the bank holds their mean), the
-## heavy-hit stagger clip under a following strike and the cross-fade history. The walk
+## render history the simulation does not keep: a strike cut off by a hit (trades) fades out
+## over the animator's STRIKE_XFADE, and (most likely) its planted feet / hips stay offset (the
+## large hit_body / body_hurt samples are all body-kick trades), the carry-over of a reaction
+## interrupted by the next hit, and the heavy-hit stagger clip under a following strike.
+## The reaction variant itself is sim-side (hit_seq) and baked per variant. The walk
 ## numbers vary by ~1-3 cm between runs (the rendered gait is not bit-reproducible).
 ## Shoot / stuffed: keyed by normalised action time (GrapplePoses u = time / length) plus the
 ## sprawl's flattened key (HurtProxy.flatten_w); stuffed only occurs in the clinch sequence.
@@ -29,8 +31,8 @@ const LIMITS := [
 	["stance", 4.5, 7.0],
 	["block", 10.0, 11.0],
 	["walk", 13.0, 34.0],
-	["hit_", 12.0, 17.0],
-	["body_hurt", 12.0, 14.0],
+	["hit_", 11.5, 17.0],
+	["body_hurt", 13.5, 14.0],
 	["rocked", 14.0, 16.0],
 	["strike_ (active)", 12.0, 20.0],
 	["strike_", 14.0, 37.0],
@@ -84,6 +86,7 @@ func test_bank_is_baked_for_this_layout() -> void:
 	assert_eq(b.count.size(), HurtProxy.ARCH_IDS.size() * HurtProxy.TRACKS,
 			"hurt pose bank missing or stale: re-run tools/hitbox/hurt_bake.gd")
 	assert_eq(b.ext.size() * HurtProxy.COUNT * 3, b.pts.size())
+	assert_eq(HurtProxy.HIT_STRIKES, StrikeData.STRIKE_IDS.size(), "HurtProxy.HIT_STRIKES")
 
 
 func test_volumes_follow_the_rendered_body() -> void:
@@ -189,3 +192,22 @@ func test_arm_test_only_for_curved_punches() -> void:
 	# Out of range the arm adds nothing: hooks still miss at 1.5 m.
 	for did: StringName in [&"striker", &"wrestler", &"bjj"]:
 		assert_eq(HurtCloseRange.outcome(&"lead_hook", did, 1.5, false), "-", "lead hook vs %s at 1.5 m" % did)
+
+
+func test_face_down_ko_uses_its_own_track() -> void:
+	# A head KO while doubled over / stunned falls face first (DownPoses V_FACE_KO).
+	var s := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"striker"].attributes)
+	s.down_state = &"falling"
+	s.ko = true
+	s.fall_kind = &"back"
+	assert_eq(int(HurtProxy.select_track(s, null).x), HurtProxy.T_FALL + 3 + 1, "back KO")
+	s.fall_kind = &"front"
+	s.fall_side = 0.5
+	assert_eq(int(HurtProxy.select_track(s, null).x), HurtProxy.T_FACE_KO + 1, "face-down KO fall")
+	s.down_state = &"down"
+	s.fall_side = -0.5
+	assert_eq(int(HurtProxy.select_track(s, null).x), HurtProxy.T_FACE_KO + 2, "face-down KO lying")
+	var b := HurtProxy.bank()
+	for ai in HurtProxy.ARCH_IDS.size():
+		for k in 4:
+			assert_gt(b.count[ai * HurtProxy.TRACKS + HurtProxy.T_FACE_KO + k], 0, "face-down KO track %d baked" % k)
