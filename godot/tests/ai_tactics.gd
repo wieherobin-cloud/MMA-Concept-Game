@@ -40,8 +40,9 @@ class Bot:
 		match kind:
 			&"block": c.block = true
 			&"jab": if d < 1.35: c.strike = &"jab"
-			&"mash": if d < 1.35 and t >= next: next = t + 0.12; c.strike = [&"jab",&"cross",&"lead_hook",&"rear_hook",&"uppercut",&"head_kick",&"body_kick",&"leg_kick"][rng.randi()%8]
+			&"mash": if d < 1.35 and t >= next: next = t + 0.12; c.strike = [&"jab",&"cross",&"lead_hook",&"rear_hook",&"uppercut",&"head_kick",&"body_kick",&"leg_kick",&"superman",&"elbow",&"front_kick",&"spin_kick"][rng.randi()%12]
 			&"hook": if d < 1.15: c.strike = &"rear_hook"
+			&"superman", &"elbow", &"front_kick", &"spin_kick": if d < AIStyles.reach(kind, false): c.strike = kind
 			&"kick": if d < 1.4 and me.combat.stamina > 30: c.strike = &"head_kick"
 			&"legkick": if d < 1.4 and me.combat.stamina > 25: c.strike = &"leg_kick"
 			&"combo": if d < 1.2 and t >= next and me.combat.stamina > 30: next = t + 0.25; c.strike = [&"jab",&"cross",&"lead_hook"][int(t*4)%3]

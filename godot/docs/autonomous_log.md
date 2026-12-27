@@ -71,3 +71,13 @@
 - Ausgewichene Schläge bringen den Angreifer aus dem Gleichgewicht, der Konter macht x1,6 Schaden.
 - Kopf reagiert sofort beim Einschlag (Cross nach 0,1 s: 4 -> 12 cm, Kopfkick 5 -> 21 cm), der Bildstopp beginnt 2 Schritte nach dem Kontakt. Hitboxen neu gebacken.
 - Neu: tests/ai_tactics.gd und tests/test_standup.gd. Tests 284/0, Smoke 38/38.
+
+## 27.12.2026, Stand Runde 3: Schwächen, Wucht, neue Schläge, Tempo
+- Neue Schläge mit eigenen Animationen: Superman Punch, Ellbogen, Frontkick, Drehkick (R1 + Taste, Tastatur H / P / B / Komma).
+- Rhythmus: Seitenwechsel verkettet schneller, langes Hämmern wird schwächer und teurer. Wildes Hämmern gewinnt auf Normal 4 %, auf Hard 0 %. Nur Superman Punch gewinnt 0 %.
+- Ausweichen und Kontern gewinnt auf Normal 83 %, auf Hard 66 % (24 Kämpfe je Taktik).
+- Kämpfe im Stand dauern länger: Striker gegen Wrestler im Schnitt ca. 104 s.
+- Hitboxen: Wackeln und Trefferreaktionen drehen jetzt mit dem ganzen Oberkörper mit (Körper-Jab nach Konter 20 -> unter 10 cm). Stolperschritt mitten im eigenen Tritt entfernt.
+- Smoke „both AIs fight“ beobachtet 25 statt 15 s, weil Hard seltener zuschlägt; weiterhin mindestens 6 Treffer.
+- Offen: Wrestler gegen BJJ 73–77 % (Ziel 55–65), BJJ-Schwierigkeitsstufen liegen zu nah beieinander (Normal gegen Easy ca. 48 %). Kommt mit Schritt 2 (Boden).
+- Tests 320/0, Smoke 38/38.

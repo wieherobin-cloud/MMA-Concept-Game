@@ -54,6 +54,12 @@ const HEAVY_DAMAGE := 9.0
 const EVADE_COUNTER_MUL := 1.6
 const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
+## Head health lost per damage of a standing strike: the stun and the daze (rocked, knockdown)
+## come from the full damage, the slow wear is lower, so stand-up fights last.
+const HEAD_WEAR := 0.6
+## Loss of lunge speed per repeat of the strike (StrikeSystem stale) and at zero stamina.
+const LUNGE_STALE := 0.18
+const LUNGE_FATIGUE := 0.6
 ## Damage giving hit strength 1 for the animation.
 const STRENGTH_REF := 20.0
 ## Lateral distance (m) of the strike origin giving hit_side +-1.
@@ -98,6 +104,8 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	grapple.pre_step(dt, a, b)
 	_pre_fighter(dt, a, 0)
 	_pre_fighter(dt, b, 1)
+	_lunge(a, b)
+	_lunge(b, a)
 
 
 func post_step(dt: float, a: Variant, b: Variant) -> void:
@@ -174,6 +182,26 @@ func _route_evade(cmd: CombatCommands, opponent: int) -> void:
 		cmd.grapple = cmd.evade_grapple
 	cmd.evade = &""
 	cmd.evade_grapple = &""
+
+
+## Strikes that carry the body forward (StrikeData lunge): keeps the forward speed up until
+## the strike is over or the target is close enough.
+func _lunge(c: Variant, opp: Variant) -> void:
+	var s: FighterCombatState = c.combat
+	if s.strike == &"" or s.phase == &"recovery" or s.has_hit:
+		return
+	# A tired or predictable leap is shorter.
+	var v: float = float(s.def.get("lunge", 0.0)) * (1.0 - LUNGE_STALE * s.stale) \
+			* (1.0 - LUNGE_FATIGUE * StaminaSystem.fatigue_level(s.stamina))
+	if v <= 0.0 or s.elapsed < StrikeData.LUNGE_FROM * float(s.def.startup) * s.time_scale:
+		return
+	var mv: FighterMovement = c.movement
+	if Vector2(opp.movement.x - mv.x, opp.movement.z - mv.z).length() < float(s.def.to.z) - 0.05:
+		return
+	var add := v - mv.local_forward_speed()
+	if add > 0.0:
+		mv.vx += sin(mv.yaw) * add
+		mv.vz += cos(mv.yaw) * add
 
 
 func _pre_fighter(dt: float, c: Variant, index: int) -> void:
@@ -257,8 +285,9 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var body := s.level == &"body"
 	var am: FighterMovement = att.movement
 	var att_height: float = att.height_scale
-	var p0 := StrikeSystem.strike_sphere_position(def, body, pa, am, att_height)
-	var p1 := StrikeSystem.strike_sphere_position(def, body, pb, am, att_height)
+	var gap := Vector2(dfd.movement.x - am.x, dfd.movement.z - am.z).length()
+	var p0 := StrikeSystem.strike_sphere_position(def, body, pa, am, att_height, gap)
+	var p1 := StrikeSystem.strike_sphere_position(def, body, pb, am, att_height, gap)
 
 	var def_zone: StringName = def.zone
 	var target: StringName
@@ -320,7 +349,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var base_damage: float = def.damage
 	var damage := base_damage * level_mul * fallback_mul * FighterAttributes.attribute_modifier(power) \
 			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
-			* StrikeSystem.momentum_damage_factor(s.momentum) * StrikeSystem.stale_damage_factor(s.stale)
+			* StrikeSystem.momentum_damage_factor(s.momentum) * StrikeSystem.stale_damage_factor(s.stale) \
+			* StrikeSystem.rhythm_damage_factor(s)
 	var full_damage := damage
 	var stamina_damage := 0.0
 	if blocked:
@@ -351,7 +381,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var body_before := h.body
 	var leg := -1
 	if zone == &"head":
-		h.head = maxf(0.0, h.head - damage)
+		h.head = maxf(0.0, h.head - damage * HEAD_WEAR)
 	elif zone == &"body":
 		h.body = maxf(0.0, h.body - damage)
 	elif part == HitDetection.PART_LEG_L:
@@ -379,7 +409,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		ds.last_hit_seq += 1
 
 	# Knockback along the attacker's facing.
-	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength) \
+	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength) * float(def.get("knockback", 1.0)) \
 			* (1.0 + MOMENTUM_KNOCKBACK * maxf(s.momentum, 0.0))
 	dm.vx += sin(am.yaw) * kb
 	dm.vz += cos(am.yaw) * kb

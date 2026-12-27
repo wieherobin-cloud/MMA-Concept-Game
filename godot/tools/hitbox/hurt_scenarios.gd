@@ -13,7 +13,7 @@ extends RefCounted
 
 const DT := 1.0 / 60.0
 const SEQS: Array[StringName] = [&"stand", &"strikes", &"damage", &"knockdown", &"grapple", &"clinch", &"ground", &"ko", &"ai"]
-const LENGTH := { &"stand": 7.0, &"strikes": 17.0, &"damage": 9.0, &"knockdown": 11.0, &"grapple": 16.0, &"clinch": 8.0,
+const LENGTH := { &"stand": 7.0, &"strikes": 25.0, &"damage": 9.0, &"knockdown": 11.0, &"grapple": 16.0, &"clinch": 8.0,
 		&"ground": 19.0, &"ko": 5.0, &"ai": 40.0 }
 
 var red: Fighter
@@ -172,15 +172,16 @@ func _script(r: Fighter, b: Fighter) -> void:
 			# second half into a raised guard.
 			var list: Array[StringName] = StrikeData.STRIKE_IDS
 			var k := int(t / 1.0)
-			var guard := k >= 8
-			var idx := k % 8
+			var n := list.size()
+			var guard := k >= n
+			var idx := k % n
 			var att := r if (idx % 2 == 0) else b
 			var dfd := b if att == r else r
 			dfd.commands.block = guard
 			for half in 2:
 				var at := k * 1.0 + 0.2 + half * 0.45
 				if _at(at):
-					var id := list[(k + half) % 8]
+					var id := list[(k + half) % n]
 					var body := half == 1 and bool(StrikeData.STRIKES[id].can_target_body)
 					_strike(att, id, body)
 			# Keep the distance.

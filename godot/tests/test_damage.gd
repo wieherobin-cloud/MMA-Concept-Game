@@ -102,7 +102,7 @@ func test_daze_recovers_after_delay() -> void:
 func test_knockdown_sequence_and_rocked_on_getting_up() -> void:
 	var s := _state()
 	var h := HealthZones.new()
-	s.daze = 39.0
+	s.daze = 48.0
 	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 12.0, false, 100.0), &"knockdown")
 	assert_true(DamageSystem.incapacitated(s))
 	_step_for(s, h, DamageSystem.FALL_TIME)
@@ -120,7 +120,7 @@ func test_knockdown_sequence_and_rocked_on_getting_up() -> void:
 func test_big_shot_or_empty_head_is_ko() -> void:
 	var s := _state()
 	var h := HealthZones.new()
-	s.daze = 45.0
+	s.daze = 58.0
 	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 20.0, true, 100.0), &"ko")
 	assert_true(s.ko)
 	_step_for(s, h, 10.0)
@@ -134,7 +134,7 @@ func test_third_knockdown_is_tko() -> void:
 	var s := _state()
 	var h := HealthZones.new()
 	s.knockdowns = 2
-	s.daze = 37.0  # above the knockdown threshold (36.5), below KO (56.5)
+	s.daze = 46.0  # above the knockdown threshold (45.6), below KO (71.2)
 	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 2.0, false, 100.0), &"tko")
 	assert_true(s.ko)
 
@@ -142,17 +142,17 @@ func test_third_knockdown_is_tko() -> void:
 func test_flash_knockdown_falls_forward_with_the_same_times() -> void:
 	var s := _state()
 	var h := HealthZones.new()
-	s.daze = 39.0
+	s.daze = 48.0
 	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 12.0, false, 100.0, false, &"uppercut"), &"knockdown")
 	assert_eq(s.fall_kind, &"front", "an uppercut drops him forward")
 	var s2 := _state()
-	s2.daze = 39.0
+	s2.daze = 48.0
 	assert_eq(DamageSystem.on_clean_hit(s2, h, &"head", -1, 12.0, false, 100.0, false, &"lead_hook"), &"knockdown")
 	assert_eq(s2.fall_kind, &"back")
 	assert_eq(s.down_duration, s2.down_duration, "same down time")
 	assert_eq(s.daze, s2.daze, "gets up just as hurt")
 	var s3 := _state()
-	s3.daze = 37.0
+	s3.daze = 46.0
 	assert_eq(DamageSystem.flash_kind(&"cross", true), &"front", "a counter too")
 	assert_eq(DamageSystem.flash_kind(&"", true), &"back", "no grapple strikes")
 	assert_eq(DamageSystem.flash_kind(&"lead_hook", true), &"back", "a counter hook falls back")

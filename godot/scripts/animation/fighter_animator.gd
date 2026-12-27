@@ -342,7 +342,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	_lean += (Vector2(clampf(loco_forward / 3.0, -1, 1), clampf(loco_right / 3.0, -1, 1)) - _lean) * k_move
 
 	var striking := anim != null and anim.strike != &""
-	var kicking: bool = striking and StrikeData.STRIKES[anim.strike].kind == &"kick"
+	# Leaping strikes take the legs like a kick.
+	var kicking: bool = striking and (StrikeData.STRIKES[anim.strike].kind == &"kick" or bool(StrikeData.STRIKES[anim.strike].get("airborne", false)))
 	var ke := 1.0 - exp(-20.0 * dt)
 	_strike_env += ((1.0 if striking else 0.0) - _strike_env) * ke
 	_kick_env += ((1.0 if kicking else 0.0) - _kick_env) * ke
@@ -1082,9 +1083,9 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	elif time >= t_s + t_a:
 		t_torso = maxf(t_s + t_a, time - TORSO_LAG)
 	var ret := Vector2(KICK_RETURN, KICK_RECHAMBER)
-	if id == &"head_kick":
+	if id == &"head_kick" or id == &"spin_kick":
 		ret = KICK_RETURN_HEAD
-	elif id == &"body_kick":
+	elif id == &"body_kick" or id == &"front_kick":
 		ret = KICK_RETURN_BODY
 	var wl := _strike_weights(time, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
 	var wt := _strike_weights(t_torso, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
@@ -1110,13 +1111,15 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	var ch := (FighterPose.FOOT_L if is_kick else FighterPose.HAND_L) + keys.side
 	if wl.z > 0.0:
 		out.v[ch] += keys.arc * wl.z
-	if is_kick:
+	if is_kick and def.path == &"kick":
 		# Striking surface: the foot is pointed (plantar flexion) so the instep / shin, not
 		# the toes, meets the target, and turned about the shin so the instep faces it.
 		# Rotation only (about the ankle): the ankle path and the hit are unchanged.
 		var turn := kick_turn_head if anim.strike == &"head_kick" else kick_turn
 		out.v[FighterPose.FOOT_L_ROT + keys.side] += Vector3(kick_plantar, 0.0, turn * (1.0 if keys.side == 0 else -1.0)) * wl.y
-	if not is_kick:
+	if def.get("airborne", false):
+		pass  # both feet are in the air: straight from the keys
+	elif not is_kick:
 		# The reach assist's foot step goes through the step planner (_locomotion): a real
 		# step, lifted and then planted in the world, instead of the feet gliding over the
 		# mat with the strike weights. Only the horizontal part; heights stay in the keys.
@@ -1155,6 +1158,8 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 		# Curved paths (hooks, uppercut, kicks) can still cut into the target on the way:
 		# back the goal out along the strike direction until it is clear.
 		var goal: Vector3 = lib.stance.v[ch] + out.v[ch]
+		if def.limb == &"elbow_r":
+			goal = lib.to_model(def.from).lerp(tgt, wl.y) + contact_shift
 		var r_e := (0.075 if is_kick else 0.055) / _height
 		var back := 0.0
 		while back < 0.4 and _touch(goal - _c_dir * back, r_e, _c_mask) < 0.0:
@@ -1163,10 +1168,28 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 			out.v[ch] -= _c_dir * back
 			contact_shift -= _c_dir * back
 		# The body does not lunge as far either.
-		out.v[FighterPose.HIP_POS] += Vector3(contact_shift.x, 0.0, contact_shift.z) * 0.4
+		out.v[FighterPose.HIP_POS] += Vector3(contact_shift.x, 0.0, contact_shift.z) * StrikeData.contact_hip(def)
+		if StrikeData.straight_kick(def):
+			out.v[FighterPose.FOOT_L + 1 - keys.side] += Vector3(contact_shift.x, 0.0, contact_shift.z) * StrikeData.contact_hip(def)
+	if keys.spin:
+		_spin_hands(out, keys, time >= t_s + t_a, wt)
 	if xw < 1.0:
 		for i in n:
 			out.v[i] = from.v[i].lerp(out.v[i], xw)
+
+
+## Spinning strikes: the guard is carried round by the chest (blended in the chest's frame; a
+## straight blend of the goals would take the gloves through the body).
+func _spin_hands(out: FighterPose, keys: PoseLibrary.StrikeKeys, back: bool, w: Vector3) -> void:
+	var st := lib.stance
+	var ch := rig.fk_chest(st.v[FighterPose.HIP_POS] + out.v[FighterPose.HIP_POS],
+			st.v[FighterPose.HIP_ROT] + out.v[FighterPose.HIP_ROT], st.v[FighterPose.SPINE_ROT] + out.v[FighterPose.SPINE_ROT])
+	var a := 3 if back else 1
+	for s in 2:
+		var h: Vector3 = keys.hand_c[0][s] * (1.0 - w.x - w.y) + keys.hand_c[a][s] * w.x + keys.hand_c[2][s] * w.y
+		var pl: Vector3 = keys.pole_c[0][s] * (1.0 - w.x - w.y) + keys.pole_c[a][s] * w.x + keys.pole_c[2][s] * w.y
+		out.v[FighterPose.HAND_L + s] = ch * h - st.v[FighterPose.HAND_L + s]
+		out.v[FighterPose.ELBOW_L + s] = ch.basis * pl - st.v[FighterPose.ELBOW_L + s]
 
 
 func _clips_wanted() -> bool:
@@ -1382,7 +1405,8 @@ func _damage(p: FighterPose, a: CombatAnimState) -> void:
 		# the hips lurch over it.
 		var cyc := fmod(t, 2.3)
 		if cyc < 0.45:
-			var w := sin(PI * cyc / 0.45)
+			# Not in the middle of his own strike (a kicker cannot lift the other foot).
+			var w := sin(PI * cyc / 0.45) * (1.0 - 0.8 * _strike_env)
 			var foot := int(t / 2.3) % 2
 			var sgn := 1.0 if foot == 0 else -1.0
 			p.v[FighterPose.FOOT_L + foot] += Vector3(0.0, 0.07 * w * r, 0.0)

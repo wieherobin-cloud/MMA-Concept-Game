@@ -28,6 +28,18 @@ func _step(f: Fight) -> Array[CombatEvent]:
 	return f.sys.events
 
 
+## One fixed step with movement (lunges, knockback).
+func _step_moving(f: Fight) -> void:
+	f.sys.pre_step(DT, f.a, f.b)
+	var still := MoveIntent.new()
+	var ma: FighterMovement = f.a.movement
+	var mb: FighterMovement = f.b.movement
+	ma.step(DT, still, mb.x, mb.z, f.a.modifiers)
+	mb.step(DT, still, ma.x, ma.z, f.b.modifiers)
+	FighterMovement.separate_fighters(ma, mb)
+	f.sys.post_step(DT, f.a, f.b)
+
+
 ## Run steps, collecting copies of all events.
 func _run(f: Fight, steps: int) -> Array[CombatEvent]:
 	var all: Array[CombatEvent] = []
@@ -98,20 +110,80 @@ func test_buffers_strike_in_recovery_and_cancels_early() -> void:
 	_step(f)
 	while a.combat.phase != &"recovery":
 		_step(f)
-	a.commands.strike = &"cross"
+	a.commands.strike = &"lead_hook"
 	_step(f)
 	assert_eq(a.combat.strike, &"jab")
-	assert_eq(a.combat.queued, &"cross")
+	assert_eq(a.combat.queued, &"lead_hook")
 	var prev_elapsed := a.combat.elapsed
 	while a.combat.strike == &"jab":
 		prev_elapsed = a.combat.elapsed
 		_step(f)
-	assert_eq(a.combat.strike, &"cross")
+	assert_eq(a.combat.strike, &"lead_hook")
 	var ts := 0.95
 	var total: float = (jab.startup + jab.active + jab.recovery) * ts
 	# Cancelled early: the jab never reached its natural end.
 	assert_lt(prev_elapsed + DT, total)
 	assert_le(total - (prev_elapsed + DT), jab.cancel_window * ts + 1e-9)
+
+
+## Rhythm: the other side of the body flows (earlier cancel), the same side is slower and weaker.
+func test_weight_transfer_between_strikes() -> void:
+	var starts := {}
+	for next: StringName in [&"cross", &"lead_hook"]:
+		var f := _setup(3)
+		f.a.commands.strike = &"jab"
+		_step(f)
+		f.a.commands.strike = next
+		var n := 0
+		while f.a.combat.strike != next and n < 60:
+			f.a.commands.strike = next
+			_step(f)
+			n += 1
+		starts[next] = n
+		assert_eq(f.a.combat.stuck, next == &"lead_hook")
+	assert_lt(starts[&"cross"], starts[&"lead_hook"], "alternating sides chains faster")
+
+
+## Mashing: strikes beyond BURST_FREE without a pause cost more and lose power; a pause resets.
+func test_long_bursts_tire_and_weaken() -> void:
+	var s: FighterCombatState = _setup(3).a.combat
+	s.burst = StrikeSystem.BURST_FREE
+	assert_eq(StrikeSystem.rhythm_damage_factor(s), 1.0)
+	s.burst = StrikeSystem.BURST_FREE + 3
+	assert_lt(StrikeSystem.rhythm_damage_factor(s), 0.8)
+	var f := _setup(3)
+	f.a.combat.burst = 9
+	for i in 30:
+		_step(f)
+	assert_eq(f.a.combat.burst, 0, "a pause clears the burst")
+
+
+## A head kick at an opponent nearer than its reach lands on the head, not on the body.
+func test_close_head_kick_hits_the_head() -> void:
+	for d: float in [0.72, 0.85, 1.0, 1.2]:
+		var f := _setup(d)
+		f.a.commands.strike = &"head_kick"
+		for i in 60:
+			_step(f)
+		assert_eq(f.b.combat.last_hit_zone, &"head", "head kick at %.2f m" % d)
+
+
+## The special strikes: the superman punch closes the distance, the front kick shoves away.
+func test_special_strikes() -> void:
+	var f := _setup(1.9)
+	f.a.commands.strike = &"superman"
+	for i in 40:
+		_step_moving(f)
+	assert_eq(f.b.combat.last_hit_zone, &"head", "superman punch reaches from 1.9 m")
+	var push := {}
+	for id: StringName in [&"front_kick", &"body_kick"]:
+		var g := _setup(1.1)
+		g.a.commands.strike = id
+		for i in 60:
+			_step_moving(g)
+		assert_eq(g.b.combat.last_hit_zone, &"body")
+		push[id] = g.b.movement.z - g.a.movement.z
+	assert_gt(push[&"front_kick"], push[&"body_kick"], "the push kick makes room")
 
 
 func test_buffer_expires_and_cannot_start_in_hitstun() -> void:
@@ -268,7 +340,7 @@ func test_jab_hits_head_at_close_range_with_event() -> void:
 	assert_eq(e.zone, &"head")
 	var expected := 4.0 * FighterAttributes.attribute_modifier(88) * _striker_def(&"head")
 	assert_close(e.damage, expected, 6)
-	assert_close(f.b.health.head, 100.0 - expected, 6)
+	assert_close(f.b.health.head, 100.0 - expected * CombatSystem.HEAD_WEAR, 5)
 	# Impact on b's head zone (head capsule HEAD_R or neck capsule NECK_R): on its surface, or
 	# at the glove centre line where that passes inside the volume (HitDetection._write_impact),
 	# on the attacker's side.

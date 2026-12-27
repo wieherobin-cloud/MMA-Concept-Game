@@ -511,6 +511,16 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
   every further one is weaker, slower, dearer and stuns less. Quick clean hits stun shorter each
   time (`CombatSystem.CHAIN_STUN`), except heavy hits and rocked fighters. The AI reads
   repeated strikes (`AIStyles` `read`) and answers inside its counter window.
+- **Rhythm** (`StrikeSystem` BURST_* / FLOW_* / STUCK_*): alternating sides chains faster, the
+  same side twice is slower and weaker (not the jab). Long bursts tire and weaken until a short
+  rest. A missed strike (not the jab) recovers longer.
+- **Special strikes**: `superman`, `elbow`, `front_kick`, `spin_kick` in `StrikeData`. A leap
+  (`lunge`) gets shorter with fatigue and repetition (`CombatSystem.LUNGE_*`).
+- **Fight length**: `CombatSystem.HEAD_WEAR` lowers the lasting head damage of standing strikes;
+  stun and daze still come from the full damage.
+- **Reactions under a strike** (`HurtProxy._hit_rot`): the baked wobble and hit deltas turn with
+  the whole torso (yaw and lean) of the strike pose, as the animator's joint rotations do.
+- **Camera punch-in** (`CameraController.punch`): a short zoom on heavy hits, drawing only.
 - **Slipped striker**: `off_balance` until OFF_BALANCE s after the strike (no strike, guard or
   evade); the counter does EVADE_COUNTER_MUL damage.
 - **Player tactics**: `tests/ai_tactics.gd` plays simple tactics against the AI. Run it after

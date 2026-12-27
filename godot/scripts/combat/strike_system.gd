@@ -65,6 +65,38 @@ const STALE_TIME := 0.06
 const STALE_MAX := 4
 
 
+## Long bursts: strikes thrown without a pause of BURST_REST s. After BURST_FREE of them each
+## further one costs more, is slower and weaker: a combination, then breathe.
+const BURST_FREE := 4
+const BURST_MAX := 5
+const BURST_REST := 0.35
+const BURST_COST := 0.3
+const BURST_TIME := 0.04
+const BURST_DAMAGE := 0.09
+## Weight transfer inside a burst. A strike from the other side of the body than the last one
+## (jab, cross, lead hook ...) flows: it may start earlier in the recovery. A power strike from
+## the side the weight is already on (cross, rear hook) is slower and weaker.
+const FLOW_CANCEL := 1.6
+const STUCK_TIME := 1.15
+const STUCK_DAMAGE := 0.85
+## Combo cancel after a power strike that hit nothing: x this (off balance).
+const MISS_CANCEL := 0.4
+
+
+## Body side of a strike: 0 left (lead), 1 right (rear).
+static func strike_side(def: Dictionary) -> int:
+	return 0 if def.limb == &"hand_l" or def.limb == &"foot_l" else 1
+
+
+static func burst_over(n: int) -> int:
+	return clampi(n - BURST_FREE, 0, BURST_MAX)
+
+
+## Damage factor of the current strike from its burst and weight transfer.
+static func rhythm_damage_factor(s: FighterCombatState) -> float:
+	return (1.0 - BURST_DAMAGE * burst_over(s.burst)) * (STUCK_DAMAGE if s.stuck else 1.0)
+
+
 static func stale_damage_factor(n: int) -> float:
 	return maxf(STALE_DAMAGE_MIN, 1.0 - STALE_DAMAGE * n)
 
@@ -93,10 +125,14 @@ static func strike_move_mul(s: FighterCombatState) -> float:
 
 
 ## World-space hit-sphere centre of a strike at active progress p (0..1).
+## `target_dist` (centre to centre, m): a head kick at an opponent nearer than its reach folds and
+## lands on the head (FighterAnimator does the same) instead of passing in front of the face.
 static func strike_sphere_position(def: Dictionary, body_level: bool, p: float, m: FighterMovement,
-		height_scale: float) -> Vector3:
+		height_scale: float, target_dist: float = INF) -> Vector3:
 	var from: Vector3 = def.from
 	var to: Vector3 = def.to
+	if def.kind == &"kick" and def.zone == &"head" and target_dist < to.z:
+		to = Vector3(0.0, to.y, target_dist)
 	var lx := from.x + (to.x - from.x) * p
 	var ly := from.y + (to.y - from.y) * p
 	var lz := from.z + (to.z - from.z) * p
@@ -124,12 +160,20 @@ static func start_strike(s: FighterCombatState, id: StringName, body_level: bool
 	s.repeat_age = 0.0
 	s.stale = clampi(s.repeat_count - REPEAT_FREE, 0, STALE_MAX)
 	s.time_scale *= 1.0 + STALE_TIME * s.stale
+	# Rhythm: length of the burst and weight transfer from the last strike.
+	var side := strike_side(def)
+	s.burst += 1
+	s.stuck = s.burst > 1 and side == s.last_side and id != &"jab"
+	s.last_side = side
+	s.rest = 0.0
+	s.time_scale *= (1.0 + BURST_TIME * burst_over(s.burst)) * (STUCK_TIME if s.stuck else 1.0)
 	s.evade_counter = s.counter_window > 0.0
 	if s.evade_counter:
 		s.counter_window = 0.0
 		s.time_scale *= EvadeSystem.COUNTER_TIME_MUL
 	var st := s.stamina - StaminaSystem.strike_stamina_cost(def, s.attributes.stamina) \
-			* (1.0 + FORWARD_COST * maxf(s.momentum, 0.0)) * (1.0 + STALE_COST * s.stale)
+			* (1.0 + FORWARD_COST * maxf(s.momentum, 0.0)) * (1.0 + STALE_COST * s.stale) \
+			* (1.0 + BURST_COST * burst_over(s.burst))
 	s.stamina = 0.0 if st < 0.0 else st
 	s.regen_delay = StaminaSystem.REGEN_DELAY
 
@@ -157,6 +201,10 @@ static func can_start_queued(s: FighterCombatState) -> bool:
 	var cancel_window: float = def.cancel_window
 	if cancel_window <= 0.0 or s.phase != &"recovery":
 		return false
+	if s.queued != &"" and strike_side(StrikeData.STRIKES[s.queued]) != strike_side(def):
+		cancel_window *= FLOW_CANCEL
+	if not s.has_hit and def.id != &"jab":
+		cancel_window *= MISS_CANCEL
 	var total := StrikeData.strike_duration(def, s.time_scale)
 	return total - s.elapsed <= cancel_window * s.time_scale + 1e-9
 
@@ -175,6 +223,9 @@ static func step_strike_machine(s: FighterCombatState, dt: float, cmd: CombatCom
 	s.off_balance = maxf(0.0, s.off_balance - dt)
 	if s.strike == &"":
 		s.repeat_age += dt
+		s.rest += dt
+		if s.rest > BURST_REST:
+			s.burst = 0
 		if s.repeat_age > REPEAT_FORGET:
 			s.repeat_id = &""
 			s.repeat_count = 0

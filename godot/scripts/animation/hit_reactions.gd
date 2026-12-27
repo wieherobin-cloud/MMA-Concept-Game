@@ -43,7 +43,7 @@ const COUNTER_MUL := 1.35
 ## kicks buckle the knee and leave a short limp (weight off the leg, on its toes).
 const HEAD_GAIN := 1.4
 const HEAD_HOLD := 0.07
-const BODY_FOLD := 0.36
+const BODY_FOLD := 0.44
 const BODY_HOLD := 0.12
 const LEG_GAIN := 1.35
 
@@ -210,8 +210,12 @@ func _blow_side() -> float:
 	match _strike:
 		&"lead_hook":
 			return -1.0
-		&"rear_hook", &"head_kick", &"body_kick", &"leg_kick":
+		&"rear_hook", &"elbow", &"head_kick", &"body_kick", &"leg_kick":
 			return 1.0 if absf(_side) < 0.35 else signf(_side)
+		&"front_kick", &"spin_kick":
+			# Down the middle with the right leg: always folds the same way (the tiny lateral
+			# offset must not decide the side).
+			return 1.0
 	return _side
 
 
@@ -262,10 +266,12 @@ func _head(t: float, d: FighterPose) -> void:
 	var shrug := 0.0
 	match _strike:
 		&"cross":
-			snap = 0.42; turn = 0.16; tilt = 0.1; t_back = 0.13; t_turn = 0.08; h_back = 0.04; dur = 0.42
-		&"lead_hook", &"rear_hook":
-			snap = 0.08; turn = 0.48; tilt = 0.28; t_back = 0.03; t_turn = 0.2; h_back = 0.01
-			h_side = 0.04; dur = 0.48; shrug = 0.1
+			snap = 0.52; turn = 0.2; tilt = 0.12; t_back = 0.2; t_turn = 0.12; h_back = 0.06; dur = 0.42
+		&"superman":
+			snap = 0.58; turn = 0.2; tilt = 0.12; t_back = 0.24; t_turn = 0.06; h_back = 0.08; dur = 0.32
+		&"lead_hook", &"rear_hook", &"elbow":
+			snap = 0.1; turn = 0.58; tilt = 0.34; t_back = 0.05; t_turn = 0.28; h_back = 0.02
+			h_side = 0.06; dur = 0.48; shrug = 0.1
 			if _strike == &"rear_hook":
 				k *= 1.1
 		&"uppercut":
@@ -375,10 +381,16 @@ func _body_delayed(t: float, d: FighterPose) -> void:
 	var k := _amp(0.75, 0.7)
 	if _liver:
 		k = maxf(k, 1.15)
+	# Kicks down the middle fold him forward, not sideways.
+	var lat := 0.0 if _strike == &"front_kick" or _strike == &"spin_kick" else 1.0
 	# 1. Impact: pushed away from the kick, short crunch around it.
 	var e1 := _env(t, 0.06, 0.03, 0.22)
-	d.v[FighterPose.ADD_HIP_POS] += Vector3(-sgn * 0.04 * k, -0.01 * k, -0.015 * k) * e1
-	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.1 * k, 0.0, -sgn * 0.1 * k) * e1
+	d.v[FighterPose.ADD_HIP_POS] += Vector3(-sgn * 0.04 * k * lat, -0.01 * k, -0.015 * k) * e1
+	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.1 * k, 0.0, -sgn * 0.1 * k * lat) * e1
+	if _strike == &"front_kick" or _strike == &"spin_kick":
+		# Straight kick: the hips are shoved back under the folding torso.
+		d.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.01, -0.07) * k * e1
+		d.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.12 * k, 0.0, 0.0) * e1
 	var hs := 1 if sgn < 0.0 else 0
 	d.v[FighterPose.HAND_L + hs] += Vector3(0.0, -0.05, -0.02) * k * e1
 	# 2. Delayed pain.
@@ -387,9 +399,9 @@ func _body_delayed(t: float, d: FighterPose) -> void:
 	var e2 := _env(t - tp, 0.2 if _liver else 0.17, hold, 0.38)
 	var e_arm := _env(t - tp - 0.03, 0.24 if _liver else 0.17, hold, 0.38)
 	var e_knee := _env(t - tp + 0.02, 0.14, hold, 0.4)
-	var fold := 0.36 * (1.12 if _var == 2 else 1.0)
-	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(fold * k, sgn * 0.22 * k, -sgn * 0.2 * k) * e2
-	d.v[FighterPose.ADD_HIP_ROT] += Vector3(0.1 * k, sgn * 0.1 * k, -sgn * 0.03 * k) * e2
+	var fold := 0.39 * (1.12 if _var == 2 else 1.0)
+	d.v[FighterPose.ADD_SPINE_ROT] += Vector3(fold * k, sgn * 0.22 * k * lat, -sgn * 0.2 * k * lat) * e2
+	d.v[FighterPose.ADD_HIP_ROT] += Vector3(0.1 * k, sgn * 0.1 * k * lat, -sgn * 0.03 * k * lat) * e2
 	d.v[FighterPose.ADD_HIP_POS] += Vector3(sgn * 0.01 * k, -0.075 * k, -0.05 * k) * e_knee
 	d.v[FighterPose.KNEE_L] += Vector3(-0.16 * k, 0.0, 0.0) * e_knee
 	d.v[FighterPose.KNEE_R] += Vector3(0.16 * k, 0.0, 0.0) * e_knee

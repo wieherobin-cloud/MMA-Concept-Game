@@ -188,7 +188,7 @@ func _run() -> void:
 	await _steps(3)
 	_check("F2 starts AI vs AI", _game.ai_red != null)
 	hits0 = _game.combat_stats.hits
-	await _steps(900)
+	await _steps(1500)  # Hard picks its shots: ~5 hits per 15 s against a BJJ fighter
 	await _shot("game_ai_duel.png")
 	_check("both AIs fight", _game.combat_stats.hits - hits0 >= 6, "hits %d" % (_game.combat_stats.hits - hits0))
 	await _tap(KEY_F2)

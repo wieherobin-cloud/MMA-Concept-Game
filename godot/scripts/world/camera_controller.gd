@@ -184,6 +184,12 @@ var _lift_vel := 0.0
 var _initialised := false
 var _real_time := 0.0
 var _shake := 0.0
+## Zoom punch of a heavy hit (0..1, eases in fast and out slowly) and its target.
+var _zoom := 0.0
+var _zoom_to := 0.0
+const ZOOM_DEG := 3.2
+const ZOOM_IN := 40.0
+const ZOOM_OUT := 5.0
 var _shake_time := 0.0
 var _sep := 2.0
 
@@ -221,6 +227,8 @@ func _init() -> void:
 func reset() -> void:
 	_initialised = false
 	_shake = 0.0
+	_zoom = 0.0
+	_zoom_to = 0.0
 	_finish_active = false
 	_finish_captured = false
 	_basis_blending = false
@@ -230,6 +238,11 @@ func reset() -> void:
 ## Add an impact shake (0..1). Strengths add up and are capped; decays exponentially.
 func shake(strength: float) -> void:
 	_shake = minf(1.0, _shake + maxf(0.0, strength))
+
+
+## Short zoom towards the fighters on a heavy hit (0..1).
+func punch(strength: float) -> void:
+	_zoom_to = maxf(_zoom_to, clampf(strength, 0.0, 1.0))
 
 
 ## Grapple framing. Call every frame before update_camera().
@@ -406,7 +419,9 @@ func update_camera(dt: float, a: Vector3, b: Vector3) -> void:
 	p.y = maxf(p.y, min_height_at(p.x, p.z))
 	_pos = p
 	_initialised = true
-	fov = _fov
+	_zoom += (_zoom_to - _zoom) * (1.0 - exp(-ZOOM_IN * rdt))
+	_zoom_to *= exp(-ZOOM_OUT * rdt)
+	fov = _fov - ZOOM_DEG * _zoom
 
 	_update_basis(rdt)
 

@@ -80,6 +80,17 @@ func test_strike_edges_with_l1() -> void:
 	assert_eq(p.strike, &"")
 
 
+func test_run_button_gives_the_special_strikes() -> void:
+	var expect := {SQ: &"elbow", TRI: &"superman", X: &"front_kick", O: &"spin_kick"}
+	for b: int in expect:
+		var p := _pad()
+		_b(p, R1 | b)
+		assert_eq(p.strike, expect[b])
+		var q := _pad()
+		_b(q, R1 | L1 | b)
+		assert_false(PadInput.SPECIALS.values().has(q.strike), "L1 keeps its own strikes")
+
+
 func test_triggers_and_fast() -> void:
 	var p := _pad()
 	p.poll_raw(0, 0, 0, 0, 0.3, 0.3, 0)
@@ -172,7 +183,7 @@ func test_not_connected_clears_everything() -> void:
 	assert_false(p.connected())
 	p.poll_raw(0.8, -0.8, 0, -0.9, 0.9, 0.9, SQ | R1 | PadInput.BIT_OPTIONS)
 	assert_ne(p.move, Vector2.ZERO)
-	assert_eq(p.strike, &"jab")
+	assert_eq(p.strike, &"elbow")
 	p.poll()
 	assert_eq(p.move, Vector2.ZERO)
 	assert_false(p.fast)

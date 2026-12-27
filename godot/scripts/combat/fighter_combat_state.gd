@@ -76,6 +76,12 @@ var repeat_count: int = 0
 var repeat_age: float = 0.0
 ## Staleness (0, 1, 2 ...) of the current strike, fixed at its start.
 var stale: int = 0
+## Rhythm (StrikeSystem): strikes since the last pause, seconds without a strike, side of the
+## last strike (0 left, 1 right, -1 none), and whether this one started from the wrong side.
+var burst: int = 0
+var rest: float = 0.0
+var last_side: int = -1
+var stuck: bool = false
 ## Clean hits taken in quick succession: each one stuns shorter (CombatSystem.CHAIN_STUN).
 var stun_chain: int = 0
 ## Seconds left off balance after a strike was slipped: no strike, guard or evade.
@@ -198,6 +204,10 @@ func reset() -> void:
 	repeat_count = 0
 	repeat_age = 0.0
 	stale = 0
+	burst = 0
+	rest = 0.0
+	last_side = -1
+	stuck = false
 	stun_chain = 0
 	off_balance = 0.0
 	guard = 0.0

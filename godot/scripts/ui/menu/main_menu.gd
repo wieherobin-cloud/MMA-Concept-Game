@@ -47,6 +47,7 @@ const CONTROLS_P1: Array = [
 	["MOVE", "[W][A][S][D]"], ["MOVE FAST", "hold [Shift]"],
 	["JAB / CROSS", "[J]  [K]"], ["LEAD / REAR HOOK", "[U]  [I]"], ["UPPERCUT", "[O]"],
 	["LEG / BODY / HEAD KICK", "[N]  [M]  [L]"],
+	["ELBOW / SUPERMAN", "[H]  [P]"], ["FRONT / SPINNING KICK", "[B]  [,]"],
 	["BLOCK", "hold [Space]"], ["BODY SHOTS", "hold [Q]"], ["HEAD MOVEMENT", "[C] + direction"],
 	["CLINCH", "[E]"], ["TAKEDOWN / SPRAWL", "[F]"], ["ADVANCE / ESCAPE / HANDS", "[G]"],
 ]
@@ -54,6 +55,7 @@ const CONTROLS_P2: Array = [
 	["MOVE", "[↑][←][↓][→]"], ["MOVE FAST", "hold [R Ctrl]"],
 	["JAB / CROSS", "Num [1]  [2]"], ["LEAD / REAR HOOK", "Num [4]  [5]"], ["UPPERCUT", "Num [6]"],
 	["LEG / BODY / HEAD KICK", "Num [7]  [8]  [9]"],
+	["ELBOW / SUPERMAN", "[R Ctrl] + Num [1]  [2]"], ["FRONT / SPINNING KICK", "[R Ctrl] + Num [7]  [8]"],
 	["BLOCK", "hold Num [0]"], ["BODY SHOTS", "hold Num [.]"], ["HEAD MOVEMENT", "Num [+] + direction"],
 	["CLINCH", "Num [/]"], ["TAKEDOWN / SPRAWL", "Num [*]"], ["ADVANCE / ESCAPE / HANDS", "Num [-]"],
 ]
@@ -61,6 +63,7 @@ const CONTROLS_PAD: Array = [
 	["MOVE", "[L-STICK]"], ["MOVE FAST", "hold [R1]"],
 	["JAB / CROSS", "{sq}  {tri}"], ["LEAD / REAR HOOK", "[L1] + {sq}  {tri}"], ["UPPERCUT", "[L1] + {x}"],
 	["LEG / BODY / HEAD KICK", "{x}  {o}  [L1] + {o}"],
+	["ELBOW / SUPERMAN", "[R1] + {sq}  {tri}"], ["FRONT / SPINNING KICK", "[R1] + {x}  {o}"],
 	["BLOCK", "hold [R2]"], ["BODY SHOTS", "hold [L2]"],
 	["DUCK / LEAN BACK", "[R-STICK] flick ← →"], ["SLIP", "hold [R2] + [R-STICK] flick"],
 	["CLINCH", "[R-STICK] flick ↑"], ["TAKEDOWN / SPRAWL", "[R-STICK] flick ↓"],

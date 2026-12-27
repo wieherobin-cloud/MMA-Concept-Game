@@ -3,6 +3,7 @@ extends Node
 ## blue evades it. One row per case, one column per COL_STEP simulation steps, side-on, saved to
 ## godot/build/qa/evade.png; the hit-stop of a clean hit is measured and printed.
 ##   Godot.exe --path godot res://tools/qa/qa_evade.tscn -- --nomenu
+## With --qa-strikes: the special strikes and a close head kick instead (build/qa/strikes.png).
 
 const TW := 300
 const TH := 260
@@ -11,6 +12,12 @@ const COL_STEP := 5
 const CASES := [[&"cross", &"slip_l"], [&"cross", &"slip_r"], [&"lead_hook", &"duck"],
 		[&"jab", &"lean"], [&"cross", &""], [&"head_kick", &""]]
 
+## [strike, evade, distance]
+const STRIKE_CASES := [[&"superman", &"", 1.9], [&"elbow", &"", 0.8], [&"front_kick", &"", 1.25],
+		[&"spin_kick", &"", 1.3], [&"head_kick", &"", 0.75], [&"cross", &"", 1.0]]
+
+var cases: Array = CASES
+var out_name := "evade"
 var game: Game
 var _vp: SubViewport
 var _cam: Camera3D
@@ -34,11 +41,16 @@ func _ready() -> void:
 
 
 func _run() -> void:
-	var sheet := Image.create(TW * COLS, TH * CASES.size(), false, Image.FORMAT_RGB8)
-	for row in CASES.size():
-		var strike: StringName = CASES[row][0]
-		var evade: StringName = CASES[row][1]
+	if OS.get_cmdline_user_args().has("--qa-strikes"):
+		cases = STRIKE_CASES
+		out_name = "strikes"
+	var sheet := Image.create(TW * COLS, TH * cases.size(), false, Image.FORMAT_RGB8)
+	for row in cases.size():
+		var strike: StringName = cases[row][0]
+		var evade: StringName = cases[row][1]
 		var d := 1.25 if evade == &"lean" or strike == &"head_kick" else 0.95
+		if (cases[row] as Array).size() > 2:
+			d = cases[row][2]
 		game.reset_fight()
 		game.red.movement.reset(-d / 2.0, 0.0, PI / 2.0)
 		game.blue.movement.reset(d / 2.0, 0.0, -PI / 2.0)
@@ -61,8 +73,8 @@ func _run() -> void:
 				var img := _vp.get_texture().get_image()
 				img.convert(Image.FORMAT_RGB8)
 				sheet.blit_rect(img, Rect2i(0, 0, TW, TH), Vector2i(TW * (i / COL_STEP), TH * row))
-		print("%s against %s: hit %s, frozen steps %d, counter window %.2f" % [evade, strike, hit, frozen,
-				game.blue.combat.counter_window])
+		print("%s against %s: hit %s, frozen steps %d, counter window %.2f, zone %s" % [evade, strike, hit, frozen,
+				game.blue.combat.counter_window, game.blue.combat.last_hit_zone])
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://build/qa"))
-	sheet.save_png(ProjectSettings.globalize_path("res://build/qa/evade.png"))
+	sheet.save_png(ProjectSettings.globalize_path("res://build/qa/%s.png" % out_name))
 	get_tree().quit()

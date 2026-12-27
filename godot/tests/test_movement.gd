@@ -17,11 +17,11 @@ func _run(m: FighterMovement, steps: int, intent: MoveIntent, tx: float = 0.0, t
 		m.step(DT, intent, tx, tz)
 
 
-func test_accelerates_at_8_to_2_mps_not_instantly() -> void:
+func test_accelerates_not_instantly() -> void:
 	var m := FighterMovement.new()
 	m.reset(0, 0, 0)
 	_run(m, 1, _fwd(m))
-	assert_close(m.speed(), 8.0 * DT, 5)
+	assert_close(m.speed(), FighterMovement.ACCELERATION * DT, 5)
 	_run(m, 30, _fwd(m))
 	assert_close(m.speed(), FighterMovement.FORWARD_SPEED, 5)
 
@@ -30,13 +30,13 @@ func test_direction_dependent_top_speeds() -> void:
 	var back := FighterMovement.new()
 	back.reset(0, 0, 0)
 	_run(back, 60, _intent(0, -1))
-	assert_close(back.speed(), 1.7, 5)
-	assert_close(back.local_forward_speed(), -1.7, 5)
+	assert_close(back.speed(), FighterMovement.BACKWARD_SPEED, 5)
+	assert_close(back.local_forward_speed(), -FighterMovement.BACKWARD_SPEED, 5)
 
 	var lat := FighterMovement.new()
 	lat.reset(0, 0, 0)
 	_run(lat, 60, _intent(1, 0))
-	assert_close(lat.speed(), 1.8, 3)
+	assert_close(lat.speed(), FighterMovement.LATERAL_SPEED, 3)
 
 	var fast := FighterMovement.new()
 	fast.reset(0, 0, 0)
@@ -44,12 +44,12 @@ func test_direction_dependent_top_speeds() -> void:
 	assert_close(fast.speed(), 3.2, 5)
 
 
-func test_decelerates_at_10_when_released() -> void:
+func test_decelerates_when_released() -> void:
 	var m := FighterMovement.new()
 	m.reset(0, 0, 0)
 	_run(m, 60, _fwd(m))
 	_run(m, 1, _intent(0, 0))
-	assert_close(m.speed(), 2.0 - 10.0 * DT, 5)
+	assert_close(m.speed(), FighterMovement.FORWARD_SPEED - FighterMovement.DECELERATION * DT, 5)
 	_run(m, 20, _intent(0, 0))
 	assert_eq(m.speed(), 0.0)
 
@@ -71,7 +71,7 @@ func test_applies_speed_modifiers() -> void:
 	mods.speed_mul = 0.8
 	for i in 60:
 		m.step(DT, _fwd(m), 0, 100, mods)
-	assert_close(m.speed(), 1.6, 5)
+	assert_close(m.speed(), 0.8 * FighterMovement.FORWARD_SPEED, 5)
 
 
 func test_keeps_fighters_inside_octagon_and_apart() -> void:

@@ -10,11 +10,11 @@ extends RefCounted
 ##
 ## Pure math, no per-step allocations.
 
-const FORWARD_SPEED := 2.0
-const BACKWARD_SPEED := 1.7
-const LATERAL_SPEED := 1.8
+const FORWARD_SPEED := 2.2
+const BACKWARD_SPEED := 1.8
+const LATERAL_SPEED := 2.0
 const FAST_SPEED := 3.2
-const ACCELERATION := 8.0
+const ACCELERATION := 11.0
 const DECELERATION := 10.0
 ## 360 deg/s.
 const MAX_TURN_RATE := TAU

@@ -401,6 +401,10 @@ func _throw(cmd: CombatCommands, id: StringName, body: bool) -> void:
 	cmd.body_level = body
 
 
+## Chance (x read) to attack into a strike it has read instead of defending.
+const READ_ATTACK := 0.45
+
+
 ## React to the opponent's strikes as it perceives them.
 ## Made a strike miss: answer inside the counter window.
 func _counter_window(s: FighterCombatState, d: float) -> void:
@@ -434,7 +438,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 			_block_timer = 0.0
 			_evade_timer = 0.0
 			if s.strike == &"" and state != &"defend" and not DamageSystem.incapacitated(s) \
-					and _rng.randf() < float(params.counter):
+					and _rng.randf() < maxf(float(params.counter), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
 				var k := _rng.randi() % _counter_combos.size()
 				var c: StringName = (style.counters as Array)[k]
 				if d <= AIStyles.reach(c, false):
@@ -461,6 +465,12 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	# A strike repeated over and over is read, not only reacted to.
 	var habit := clampi(os.repeat_count - StrikeSystem.REPEAT_FREE, 0, 3) if os.repeat_id == st else 0
 	var read := float(params.read) * habit / 3.0
+	if habit >= 2 and _rng.randf() < read * READ_ATTACK:
+		# Read it completely: does not cover up but beats him to it.
+		if state == &"outside":
+			_pick_combo(style.combos)
+			_set_state(&"engage")
+		return
 	block_p = lerpf(block_p, 0.5, read) if habit > 0 else block_p
 	evade_p = lerpf(evade_p, 0.5, read) if habit > 0 else evade_p
 	if st == &"leg_kick":
@@ -483,7 +493,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 
 
 func _slip_for(def: Dictionary) -> StringName:
-	if def.path == &"hook" or def.kind == &"kick":
+	if def.path == &"hook" or def.path == &"elbow" or def.kind == &"kick":
 		return &"duck"
 	if def.path == &"uppercut":
 		return &"lean"

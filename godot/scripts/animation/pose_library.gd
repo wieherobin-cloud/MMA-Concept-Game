@@ -47,6 +47,11 @@ class StrikeKeys:
 	var target_body := Vector3.ZERO
 	var side := 0
 	var is_kick := false
+	## Spinning strike: the guard hands turn with the chest (chest-local goals of the stance,
+	## wind-up, extension and re-chamber, [key][hand]); hand + elbow pole.
+	var spin := false
+	var hand_c: Array = []
+	var pole_c: Array = []
 
 var style: Dictionary
 var height := 1.0
@@ -185,7 +190,19 @@ func _build_strike(id: StringName) -> StrikeKeys:
 	k.side = 0 if (def.limb == &"hand_l" or def.limb == &"foot_l") else 1
 	k.target = to_model(def.to)
 	if k.is_kick:
-		_build_kick(id, k)
+		match def.path:
+			&"front":
+				_build_front_kick(k)
+			&"spin":
+				_build_spin_kick(k)
+			_:
+				_build_kick(id, k)
+		return k
+	if def.path == &"elbow":
+		_build_elbow(k)
+		return k
+	if def.get("airborne", false):
+		_build_superman(k)
 		return k
 	k.windup.assign(_punch_windup(id, k))
 	k.extend = FighterPose.new()
@@ -340,6 +357,189 @@ func _punch_windup(id: StringName, k: StrikeKeys) -> FighterPose:
 	_put(p, ch, _val(stance, ch).lerp(from, wf))
 	_guard_hand(p, 1 - k.side, 0.16)
 	return p
+
+
+## Leaping cross. Wind-up: the rear knee comes up (fakes a kick) while the lead leg loads.
+## Extension: the rear leg kicks back, both feet are off the mat, the whole body is behind the
+## rear hand.
+func _build_superman(k: StrikeKeys) -> void:
+	var chin: float = style.chin
+	var w := k.windup
+	w.assign(stance)
+	_add(w, FighterPose.HIP_POS, Vector3(0.02, -0.04, 0.05))
+	_add(w, FighterPose.HIP_ROT, Vector3(0.05, 0.3, 0.0))
+	_add(w, FighterPose.SPINE_ROT, Vector3(0.08, -0.3, 0.05))
+	_put(w, FighterPose.FOOT_R, rig.fk_hip(w, 1) + Vector3(0.0, -0.42, 0.12))
+	_put(w, FighterPose.KNEE_R, Vector3(0.0, 0.5, 1.0))
+	_put(w, FighterPose.FOOT_R_ROT, Vector3(0.5, 0.0, 0.0))
+	_put(w, FighterPose.MISC, Vector3(0.9, 0.0, 0.5))
+	_add(w, FighterPose.HAND_R, Vector3(-0.05, 0.02, -0.06))
+	_put(w, FighterPose.ELBOW_R, Vector3(-0.7, -0.7, -0.4))
+	_guard_hand(w, 0, 0.18)
+	var p := k.extend
+	p.assign(stance)
+	_add(p, FighterPose.HIP_POS, Vector3(0.0, 0.07, 0.12))
+	_add(p, FighterPose.HIP_ROT, Vector3(0.22, 0.85, 0.0))
+	_add(p, FighterPose.SPINE_ROT, Vector3(0.12, 0.5, -0.06))
+	_put(p, FighterPose.NECK_ROT, Vector3(chin + 0.1, -0.08, 0.0))
+	_put(p, FighterPose.CLAV_R, Vector3(0.45, 0.5, 0.0))
+	_put(p, FighterPose.ELBOW_R, Vector3(-0.6, -1.0, -0.2))
+	_put(p, FighterPose.WRIST_R, Vector3(1.25, 0.0, 0.0))
+	_reach_assist(p, k.target, 1, false, 0.98, 0.0, 0.0)
+	_put(p, FighterPose.HAND_R, k.target)
+	var hip: Vector3 = _val(p, FighterPose.HIP_POS)
+	_put(p, FighterPose.FOOT_R, hip + Vector3(-0.12, -0.5, -0.62))
+	_put(p, FighterPose.KNEE_R, Vector3(-0.1, -1.0, 0.5))
+	_put(p, FighterPose.FOOT_R_ROT, Vector3(0.7, 0.0, 0.0))
+	_put(p, FighterPose.FOOT_L, hip + Vector3(0.1, -0.76, 0.1))
+	_put(p, FighterPose.KNEE_L, Vector3(0.0, 0.0, 1.0))
+	_put(p, FighterPose.FOOT_L_ROT, Vector3(0.45, 0.0, 0.0))
+	_put(p, FighterPose.MISC, Vector3(0.9, 0.0, 0.85))
+	_guard_hand(p, 0, 0.15)
+
+
+## Rear elbow across the target: hips and shoulders turn through, the forearm is folded back to
+## the chest and the point of the elbow lands on the strike's target.
+func _build_elbow(k: StrikeKeys) -> void:
+	var chin: float = style.chin
+	var w := k.windup
+	w.assign(stance)
+	_add(w, FighterPose.HIP_ROT, Vector3(0.0, -0.15, 0.0))
+	_add(w, FighterPose.SPINE_ROT, Vector3(0.0, -0.15, 0.06))
+	_add(w, FighterPose.HIP_POS, Vector3(0.0, -0.03, -0.01))
+	_put(w, FighterPose.ELBOW_R, Vector3(-1.0, 0.3, -0.2))
+	_add(w, FighterPose.HAND_R, Vector3(0.0, -0.02, 0.0))
+	_guard_hand(w, 0, 0.16)
+	var p := k.extend
+	p.assign(stance)
+	_add(p, FighterPose.HIP_ROT, Vector3(0.05, 0.85, 0.0))
+	_add(p, FighterPose.SPINE_ROT, Vector3(0.12, 0.6, -0.08))
+	_add(p, FighterPose.HIP_POS, Vector3(0.0, -0.03, 0.1))
+	_put(p, FighterPose.NECK_ROT, Vector3(chin + 0.1, -0.1, 0.0))
+	_put(p, FighterPose.CLAV_R, Vector3(0.4, 0.5, 0.0))
+	_put(p, FighterPose.FOOT_R_ROT, Vector3(0.6, -0.05, 0.0))
+	_add(p, FighterPose.FOOT_R, Vector3(0.0, 0.045, 0.0))
+	_put(p, FighterPose.TOES, Vector3(0.0, -0.55, 0.0))
+	_put(p, FighterPose.KNEE_R, Vector3(0.4, 0.0, 1.0))
+	# Pelvis so that the shoulder is exactly an upper arm away from the target.
+	var l1 := rig.arm_l1[1]
+	var total := Vector3.ZERO
+	for _i in 6:
+		var d := k.target - rig.fk_shoulder(p, 1)
+		var shift := d.normalized() * (d.length() - l1)
+		_add(p, FighterPose.HIP_POS, shift)
+		total += shift
+	_add(p, FighterPose.FOOT_L, Vector3(total.x, 0.0, total.z) * 0.8)
+	_add(p, FighterPose.FOOT_R, Vector3(total.x, 0.0, total.z) * 0.5)
+	# Forearm folded back across the chest; the elbow pole points at the target.
+	var sh := rig.fk_shoulder(p, 1)
+	var hand := k.target + Vector3(0.72, -0.05, -0.55).normalized() * rig.arm_l2[1]
+	_put(p, FighterPose.HAND_R, hand)
+	var u := (hand - sh).normalized()
+	var e := k.target - sh
+	_put(p, FighterPose.ELBOW_R, (e - u * u.dot(e)).normalized())
+	_put(p, FighterPose.WRIST_R, Vector3(0.4, 0.0, 0.0))
+	_guard_hand(p, 0, 0.15)
+
+
+## Rear-leg push kick: knee up to the chest, then the hips drive the sole straight forward.
+func _build_front_kick(k: StrikeKeys) -> void:
+	var chin: float = style.chin
+	var w := k.windup
+	w.assign(stance)
+	_add(w, FighterPose.HIP_POS, Vector3(0.04, 0.01, 0.06))
+	_add(w, FighterPose.HIP_ROT, Vector3(-0.12, 0.55, 0.0))
+	_put(w, FighterPose.SPINE_ROT, Vector3(0.1, -0.35, 0.0))
+	_put(w, FighterPose.FOOT_R, rig.fk_hip(w, 1) + Vector3(0.0, -0.24, 0.24))
+	_put(w, FighterPose.KNEE_R, Vector3(-0.1, 1.0, 0.7))
+	_put(w, FighterPose.FOOT_R_ROT, Vector3(-0.1, 0.0, 0.0))
+	_put(w, FighterPose.MISC, Vector3(0.9, 0.0, 0.9))
+	_put(w, FighterPose.FOOT_L_ROT, Vector3(0.1, 0.1, 0.0))
+	_guard_hand(w, 0, 0.17)
+	_guard_hand(w, 1, 0.13)
+	var p := k.extend
+	p.assign(stance)
+	_add(p, FighterPose.HIP_ROT, Vector3(-0.34, 0.85, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.04, -0.45, 0.0))
+	_add(p, FighterPose.HIP_POS, Vector3(0.03, 0.02, 0.14))
+	_put(p, FighterPose.NECK_ROT, Vector3(chin + 0.05, 0.0, 0.0))
+	_put(p, FighterPose.KNEE_R, Vector3(-0.15, 1.0, 0.1))
+	_put(p, FighterPose.FOOT_R_ROT, Vector3(-0.12, 0.0, 0.0))
+	_put(p, FighterPose.MISC, Vector3(0.9, 0.0, 1.0))
+	_put(p, FighterPose.FOOT_L_ROT, Vector3(0.25, 0.45, 0.0))
+	_add(p, FighterPose.FOOT_L, Vector3(0.0, 0.02, 0.0))
+	_put(p, FighterPose.TOES, Vector3(-0.35, 0.0, 0.0))
+	_put(p, FighterPose.KNEE_L, Vector3(0.3, 0.0, 1.0))
+	_reach_assist(p, k.target, 1, true, 0.97, 0.0, 0.0)
+	var shift := _val(p, FighterPose.HIP_POS) - _val(stance, FighterPose.HIP_POS)
+	_add(p, FighterPose.FOOT_L, Vector3(shift.x * 0.6, 0.0, shift.z * 0.6))
+	_put(p, FighterPose.FOOT_R, k.target)
+	# Rear arm drops for balance, lead glove at the chin.
+	var ch := rig.fk_chest(_val(p, FighterPose.HIP_POS), _val(p, FighterPose.HIP_ROT), _val(p, FighterPose.SPINE_ROT))
+	_put(p, FighterPose.HAND_R, ch.origin + ch.basis * Vector3(-0.3, -0.25, 0.05))
+	_put(p, FighterPose.ELBOW_R, ch.basis * Vector3(-0.6, -0.3, -1.0))
+	_guard_hand(p, 0, 0.14)
+	k.retract = FighterPose.new()
+	k.retract.lerp_poses(stance, w, 0.8)
+	k.arc = Vector3(0.0, 0.04, 0.0)
+
+
+## Spinning back kick, turning over the right shoulder: the lead foot steps across, the back
+## turns to the target, the head looks over the shoulder, then the rear leg drives straight back
+## with the heel while the torso leans away.
+func _build_spin_kick(k: StrikeKeys) -> void:
+	k.spin = true
+	var w := k.windup
+	w.assign(stance)
+	_add(w, FighterPose.HIP_POS, Vector3(-0.02, -0.03, 0.12))
+	_put(w, FighterPose.HIP_ROT, Vector3(0.2, -2.35, 0.0))
+	_put(w, FighterPose.SPINE_ROT, Vector3(0.2, -0.4, 0.0))
+	_put(w, FighterPose.NECK_ROT, Vector3(0.05, -1.2, 0.0))
+	_put(w, FighterPose.FOOT_L, Vector3(-0.1, ANKLE_Y + 0.02, 0.2))
+	_put(w, FighterPose.FOOT_L_ROT, Vector3(0.22, -1.9, 0.0))
+	_put(w, FighterPose.KNEE_L, Vector3(-0.8, 0.0, -0.3))
+	_put(w, FighterPose.FOOT_R, rig.fk_hip(w, 1) + Vector3(-0.02, -0.52, -0.02))
+	_put(w, FighterPose.KNEE_R, Vector3(-0.75, 0.1, -0.5))
+	_put(w, FighterPose.FOOT_R_ROT, Vector3(-0.1, 0.0, 0.0))
+	_put(w, FighterPose.MISC, Vector3(0.75, 0.0, 0.9))
+	_put(w, FighterPose.TOES, Vector3(-0.3, 0.0, 0.0))
+	var p := k.extend
+	p.assign(w)
+	_put(p, FighterPose.HIP_ROT, Vector3(0.62, -3.35, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.3, 0.25, 0.0))
+	_put(p, FighterPose.NECK_ROT, Vector3(0.0, -1.6, 0.0))
+	_add(p, FighterPose.HIP_POS, Vector3(0.02, 0.05, 0.08))
+	_put(p, FighterPose.FOOT_L_ROT, Vector3(0.22, -3.0, 0.0))
+	_put(p, FighterPose.KNEE_L, Vector3(-0.15, 0.0, -1.0))
+	_put(p, FighterPose.KNEE_R, Vector3(-0.8, -0.8, -0.3))
+	_put(p, FighterPose.FOOT_R_ROT, Vector3(-0.15, 0.0, 0.0))
+	_put(p, FighterPose.MISC, Vector3(0.75, 0.0, 1.0))
+	_reach_assist(p, k.target, 1, true, 0.96, 0.0, 0.0)
+	var shift := _val(p, FighterPose.HIP_POS) - _val(w, FighterPose.HIP_POS)
+	_add(p, FighterPose.FOOT_L, Vector3(shift.x * 0.5, 0.0, shift.z * 0.6))
+	_put(p, FighterPose.FOOT_R, k.target)
+	k.retract = FighterPose.new()
+	k.retract.lerp_poses(stance, w, 0.8)
+	k.arc = Vector3(0.0, 0.03, 0.0)
+	# Hands: the stance guard relative to the chest, tight in the turn.
+	for key: FighterPose in [stance, w, p, k.retract]:
+		var hs: Array[Vector3] = []
+		var ps: Array[Vector3] = []
+		var st := rig.fk_chest(_val(stance, FighterPose.HIP_POS), _val(stance, FighterPose.HIP_ROT), _val(stance, FighterPose.SPINE_ROT))
+		var inv := st.affine_inverse()
+		for s in 2:
+			var h: Vector3 = inv * _val(stance, FighterPose.HAND_L + s)
+			if key != stance:
+				h += Vector3(0.0, -0.06, -0.04)
+			hs.append(h)
+			ps.append(inv.basis * _val(stance, FighterPose.ELBOW_L + s))
+		k.hand_c.append(hs)
+		k.pole_c.append(ps)
+		if key != stance:
+			var ch := rig.fk_chest(_val(key, FighterPose.HIP_POS), _val(key, FighterPose.HIP_ROT), _val(key, FighterPose.SPINE_ROT))
+			for s in 2:
+				_put(key, FighterPose.HAND_L + s, ch * hs[s])
+				_put(key, FighterPose.ELBOW_L + s, ch.basis * ps[s])
 
 
 func _build_kick(id: StringName, k: StrikeKeys) -> void:

@@ -25,8 +25,8 @@ const REGEN_DELAY := 0.6
 const GUARD_REGEN_MUL := 0.4
 ## Drain per second while moving fast; no regen while draining.
 const FAST_MOVE_DRAIN := 3.0
-## Horizontal speed (m/s) above which the fighter counts as moving fast (normal top speed is 2.0).
-const FAST_MOVE_SPEED := 2.1
+## Horizontal speed (m/s) above which the fighter counts as moving fast (normal top speed is 2.2).
+const FAST_MOVE_SPEED := 2.4
 ## Defender stamina loss on a clean body hit, x health damage.
 const BODY_HIT_DRAIN := 0.8
 

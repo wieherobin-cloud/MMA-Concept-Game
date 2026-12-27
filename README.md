@@ -46,6 +46,8 @@ QWERTZ and AZERTY.
 | Lead hook / rear hook | U / I | Numpad 4 / 5 |
 | Uppercut | O | Numpad 6 |
 | Leg kick / body kick / head kick | N / M / L | Numpad 7 / 8 / 9 |
+| Elbow / superman punch | H / P | hold Right Ctrl + Numpad 1 / 2 |
+| Front kick / spinning kick | B / , | hold Right Ctrl + Numpad 7 / 8 |
 | Block | hold Space | hold Numpad 0 |
 | Punches to the body | hold Q | hold Numpad . |
 | Head movement (alone: slip; towards the opponent: duck; away: lean back) | C (+ direction) | Numpad + (+ direction) |
@@ -71,6 +73,7 @@ it is pushed, buttons are combined with the keys.
 | Jab / cross | □ / △ |
 | Leg kick / body kick | ✕ / ○ |
 | Lead hook / rear hook / uppercut / head kick | hold L1 + □ / △ / ✕ / ○ |
+| Elbow / superman punch / front kick / spinning kick | hold R1 + □ / △ / ✕ / ○ |
 | Block | hold R2 |
 | Punches to the body | hold L2 |
 | Clinch | flick the right stick up |
@@ -110,7 +113,7 @@ Without an opponent AI, the damage numbers are only checked against an opponent 
 
 **Phase 4 – AI opponent** ([`ai_controller.gd`](godot/scripts/ai/ai_controller.gd), data in [`ai_styles.gd`](godot/scripts/ai/ai_styles.gd)):
 - **Same input as a player:** the AI writes the same commands as a player's keys (movement, strikes, guard), so it follows every combat rule.
-- **Perception:** it sees what the opponent does late (0.36 / 0.26 / 0.14 s on Easy / Normal / Hard) and misjudges distance by up to 22 / 12 / 0 cm.
+- **Perception:** it sees what the opponent does late (0.45 / 0.26 / 0.16 s on Easy / Normal / Hard) and misjudges distance by up to 22 / 12 / 4 cm.
 - **Attack:** it keeps its distance, steps in and throws combinations weighted by its style, then steps back out. It goes for the finish when the opponent is rocked or doubled over.
 - **Defence:** it blocks strikes it sees coming or steps out of them, and steps out of leg kicks, which cannot be blocked. It counters blocked or missed strikes, backs off and covers up when hurt, keeps a stamina reserve and steers away from the fence.
 - **Styles:**
@@ -120,9 +123,9 @@ Without an opponent AI, the damage numbers are only checked against an opponent 
 - **Difficulty:** Easy, Normal and Hard also differ in block and counter chance, how often it attacks, combination length and how readily it goes for the finish.
 - **Determinism:** all randomness comes from a seeded generator, so the same seed gives the same fight.
 
-AI-vs-AI results (`tests/ai_league.gd`, 20 fights per pairing, at most 180 s, a fight without a finish goes to the fighter with more health left):
-- **Difficulty** (averaged over both corners): Hard beats Normal in 73–78 % of fights, Normal beats Easy in 68–90 %, and Hard beats Easy in 95–100 %.
-- **Pace:** striker and wrestler fights end by KO or TKO after about 40–90 s. BJJ fights at Normal and Hard take about 100–115 s; with an Easy BJJ fighter, only 15–50 % end inside the limit.
+AI-vs-AI results (`tests/ai_league.gd`, 30 fights per pairing, at most 180 s, a fight without a finish goes to the fighter with more health left):
+- **Difficulty** (averaged over both corners; striker / wrestler / BJJ): Hard beats Normal in 72 / 92 / 55 % of fights, Normal beats Easy in 85 / 85 / 48 %, and Hard beats Easy in 95 / 97 / 72 %. The BJJ levels are still too close together.
+- **Pace:** striker against wrestler takes about 105 s and almost always ends inside the limit. BJJ fights take about 125–165 s, and many go to points.
 - **Fairness:** over 100 fights of identical fighters, red won 47 % and 54 %, so neither corner has an advantage.
 - **Archetypes:** in pure stand-up the striker wins clearly (about 95 % against wrestler and BJJ), and BJJ beats the wrestler. The wrestler's and BJJ fighter's strengths are wrestling and grappling, which came with Phase 5; the matchups have to be measured and balanced again.
 

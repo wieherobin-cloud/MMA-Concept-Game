@@ -207,7 +207,7 @@ const LAYOUT := {
 
 const _PUNCH_MAP := {
 	&"jab": &"g_punch", &"cross": &"g_punch", &"uppercut": &"g_punch",
-	&"lead_hook": &"g_elbow", &"rear_hook": &"g_elbow",
+	&"lead_hook": &"g_elbow", &"rear_hook": &"g_elbow", &"elbow": &"g_elbow", &"superman": &"g_punch",
 }
 
 

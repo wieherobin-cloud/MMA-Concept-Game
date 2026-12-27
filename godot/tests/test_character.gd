@@ -20,7 +20,9 @@ static func effector_local(v: FighterVisual, limb: StringName) -> Vector3:
 	var sk := v.skeleton
 	var rig := v.rig
 	var p: Vector3
-	if limb == &"hand_l" or limb == &"hand_r":
+	if limb == &"elbow_r":
+		p = pose_global(sk, rig.b_lower[1]).origin
+	elif limb == &"hand_l" or limb == &"hand_r":
 		var s := 0 if limb == &"hand_l" else 1
 		var g := pose_global(sk, rig.b_hand[s])
 		p = g * Vector3(0.0, FighterRig.FIST_OFFSET, 0.0)

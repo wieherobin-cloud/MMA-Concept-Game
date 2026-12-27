@@ -59,6 +59,12 @@ var _prev_buttons := 0
 var _flick_armed := true
 
 
+## With the run button held (R1; player 2 on the keyboard: right Ctrl): the special strikes.
+const SPECIALS := {
+	&"jab": &"elbow", &"cross": &"superman", &"leg_kick": &"front_kick", &"body_kick": &"spin_kick",
+}
+
+
 func _init(dev: int = 0) -> void:
 	device = dev
 
@@ -111,6 +117,8 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 		strike = &"uppercut" if mod else &"leg_kick"
 	elif (pressed & BIT_CIRCLE) != 0:
 		strike = &"head_kick" if mod else &"body_kick"
+	if fast and not mod:
+		strike = SPECIALS.get(strike, strike)
 
 	reset_pressed = (pressed & BIT_OPTIONS) != 0
 	help_pressed = (pressed & BIT_TOUCHPAD) != 0

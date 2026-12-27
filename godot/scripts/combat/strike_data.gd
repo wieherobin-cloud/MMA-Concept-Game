@@ -22,6 +22,10 @@ extends RefCounted
 ## - move_speed_mul: movement speed multiplier while throwing
 ## - cancel_window: last part of recovery (s) during which a buffered next strike may start
 ##   early (combo cancel); 0 = no cancel
+## - optional: knockback (multiplier, default 1); lunge (m/s the body is carried forward from
+##   LUNGE_FROM of the startup until the strike lands or the target is in reach); airborne
+##   (both feet leave the mat, FighterAnimator)
+## - limb &"elbow_r": the hit sphere is the elbow, not the glove
 ##
 ## Initial tuning. Reach (`to` z) is measured from the fighter's centre; two fighters at the
 ## 0.68 m minimum separation are well inside punch range, the striker's preferred range
@@ -30,7 +34,15 @@ extends RefCounted
 
 const STRIKE_IDS: Array[StringName] = [
 	&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut", &"leg_kick", &"body_kick", &"head_kick",
+	&"superman", &"elbow", &"front_kick", &"spin_kick",
 ]
+
+## How far the hips follow when the contact stops a strike short: straight kicks keep the leg
+## long and stay back, everything else folds the limb.
+const CONTACT_HIP := 0.4
+const CONTACT_HIP_STRAIGHT := 0.55
+## Share of the startup after which a lunge begins.
+const LUNGE_FROM := 0.35
 
 const STRIKES := {
 	&"jab": {
@@ -89,7 +101,51 @@ const STRIKES := {
 		zone = &"head", can_target_body = false, body_drop = 0.0,
 		damage = 20.0, stamina_cost = 14.0, hitstun = 0.45, blockstun = 0.3, move_speed_mul = 0.15, cancel_window = 0.0,
 	},
+	# Leaping cross: closes the distance, slow and open when it misses.
+	&"superman": {
+		id = &"superman", name = "Superman punch", kind = &"punch", limb = &"hand_r", path = &"straight",
+		startup = 0.32, active = 0.07, recovery = 0.42,
+		from = Vector3(-0.14, 1.55, 0.45), to = Vector3(0.0, 1.62, 1.12), hit_radius = 0.1,
+		zone = &"head", can_target_body = false, body_drop = 0.0,
+		damage = 14.0, stamina_cost = 10.0, hitstun = 0.36, blockstun = 0.24, move_speed_mul = 0.6, cancel_window = 0.0,
+		knockback = 1.5, lunge = 3.4, airborne = true,
+	},
+	# Rear elbow: very short, fast and heavy.
+	&"elbow": {
+		id = &"elbow", name = "Elbow", kind = &"punch", limb = &"elbow_r", path = &"elbow",
+		startup = 0.14, active = 0.07, recovery = 0.3,
+		from = Vector3(-0.36, 1.5, 0.3), to = Vector3(-0.02, 1.58, 0.62), hit_radius = 0.09,
+		zone = &"head", can_target_body = false, body_drop = 0.0,
+		damage = 12.0, stamina_cost = 6.0, hitstun = 0.3, blockstun = 0.18, move_speed_mul = 0.45, cancel_window = 0.1,
+	},
+	# Push kick to the body: little damage, long, shoves the opponent out of range.
+	&"front_kick": {
+		id = &"front_kick", name = "Front kick", kind = &"kick", limb = &"foot_r", path = &"front",
+		startup = 0.24, active = 0.08, recovery = 0.36,
+		from = Vector3(-0.12, 0.95, 0.55), to = Vector3(-0.03, 1.12, 1.22), hit_radius = 0.11,
+		zone = &"body", can_target_body = false, body_drop = 0.0,
+		damage = 8.0, stamina_cost = 7.5, hitstun = 0.3, blockstun = 0.2, move_speed_mul = 0.3, cancel_window = 0.0,
+		knockback = 4.0,
+	},
+	# Spinning back kick to the body: long wind-up, the back is turned, brutal when it lands.
+	&"spin_kick": {
+		id = &"spin_kick", name = "Spinning back kick", kind = &"kick", limb = &"foot_r", path = &"spin",
+		startup = 0.44, active = 0.08, recovery = 0.52,
+		from = Vector3(0.0, 0.98, 0.5), to = Vector3(0.0, 1.12, 1.2), hit_radius = 0.12,
+		zone = &"body", can_target_body = false, body_drop = 0.0,
+		damage = 19.0, stamina_cost = 14.0, hitstun = 0.42, blockstun = 0.3, move_speed_mul = 0.2, cancel_window = 0.0,
+		knockback = 2.2, lunge = 0.6,
+	},
 }
+
+
+static func contact_hip(def: Dictionary) -> float:
+	return CONTACT_HIP_STRAIGHT if straight_kick(def) else CONTACT_HIP
+
+
+## Front and spinning back kick: the support foot steps with the hips.
+static func straight_kick(def: Dictionary) -> bool:
+	return def.path == &"front" or def.path == &"spin"
 
 
 ## Definition of a strike id (read-only Dictionary).

@@ -48,9 +48,9 @@ const LEVELS: Array[Dictionary] = [
 		sprawl = 0.55, choke_presses = 5.0, ground_think = 0.38, grapple = 1.0, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
 		ground_floor = 25.0 },
-	{ reaction = 0.14, think = 0.1, block = 0.8, evade = 0.45, slip = 0.65, read = 1.0, counter = 0.8, range_error = 0.0,
-		aggression = 1.15, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
-		sprawl = 0.85, choke_presses = 7.0, ground_think = 0.22, grapple = 0.9, cover_hurt = 0.95,
+	{ reaction = 0.16, think = 0.16, block = 0.6, evade = 0.34, slip = 0.6, read = 1.0, counter = 0.5, range_error = 0.04,
+		aggression = 1.0, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
+		sprawl = 0.95, choke_presses = 7.0, ground_think = 0.22, grapple = 0.9, cover_hurt = 0.95,
 		ground_block = 0.6, back_guard = 0.9, ground_iq = 1.0, ground_reserve = 0.3,
 		ground_floor = 35.0 },
 ]
@@ -64,6 +64,7 @@ const CHOKE_FATIGUE_MIN := 0.5
 const REACH := {
 	&"jab": 1.24, &"cross": 1.30, &"lead_hook": 1.06, &"rear_hook": 1.06, &"uppercut": 1.00,
 	&"leg_kick": 1.22, &"body_kick": 1.42, &"head_kick": 1.42,
+	&"superman": 1.9, &"elbow": 0.88, &"front_kick": 1.45, &"spin_kick": 1.5,
 }
 const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_hook": 1.10 }
 
@@ -115,11 +116,14 @@ const STYLES := {
 			{ w = 1.5, s = [&"jab", &"leg_kick"], b = [false, false] },
 			{ w = 1.2, s = [&"body_kick"], b = [false] },
 			{ w = 0.8, s = [&"head_kick"], b = [false] },
+			{ w = 0.8, s = [&"superman"], b = [false] },
+			{ w = 1.0, s = [&"front_kick"], b = [false] },
+			{ w = 0.6, s = [&"spin_kick"], b = [false] },
 		],
 		finishers = [
 			{ w = 3.0, s = [&"cross", &"lead_hook", &"rear_hook"], b = [false, false, false] },
 			{ w = 2.0, s = [&"head_kick"], b = [false] },
-			{ w = 2.0, s = [&"jab", &"cross", &"uppercut"], b = [false, false, false] },
+			{ w = 2.0, s = [&"cross", &"lead_hook", &"uppercut"], b = [false, false, false] },
 		],
 		counters = [&"cross", &"lead_hook"],
 	},
@@ -140,6 +144,8 @@ const STYLES := {
 			{ w = 1.5, s = [&"uppercut", &"lead_hook"], b = [false, false] },
 			{ w = 1.5, s = [&"jab", &"cross", &"lead_hook", &"rear_hook"], b = [false, true, false, false] },
 			{ w = 0.8, s = [&"leg_kick"], b = [false] },
+			{ w = 1.0, s = [&"lead_hook", &"elbow"], b = [false, false] },
+			{ w = 0.5, s = [&"superman"], b = [false] },
 		],
 		finishers = [
 			{ w = 3.0, s = [&"rear_hook", &"lead_hook", &"rear_hook"], b = [false, false, false] },
@@ -164,6 +170,8 @@ const STYLES := {
 			{ w = 1.0, s = [&"body_kick"], b = [false] },
 			{ w = 2.0, s = [&"jab", &"cross", &"lead_hook"], b = [false, false, false] },
 			{ w = 1.5, s = [&"cross", &"lead_hook"], b = [false, false] },
+			{ w = 1.2, s = [&"front_kick"], b = [false] },
+			{ w = 0.8, s = [&"lead_hook", &"elbow"], b = [false, false] },
 		],
 		finishers = [
 			{ w = 2.0, s = [&"cross", &"lead_hook"], b = [false, false] },

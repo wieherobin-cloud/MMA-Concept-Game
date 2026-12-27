@@ -236,7 +236,7 @@ static func impact_for(strike: StringName, zone: StringName, damage: float, coun
 
 
 static func _is_kick(strike: StringName) -> bool:
-	return strike == &"leg_kick" or strike == &"body_kick" or strike == &"head_kick"
+	return StrikeData.STRIKES.has(strike) and StrikeData.STRIKES[strike].kind == &"kick"
 
 
 ## positions: [fighter a, fighter b] floor positions (optional; e.position is the fallback).

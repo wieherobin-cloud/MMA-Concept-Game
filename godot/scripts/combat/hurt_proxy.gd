@@ -76,32 +76,32 @@ const T_ROCKED := 3
 const T_STRIKE := 4
 ## Hit reaction DELTAS (pose - stance): + zone * 3 + side bin (zone head / body / legs; side
 ## -1, 0, +1); time = hit age (s).
-const T_HIT := 20
+const T_HIT := T_STRIKE + HIT_STRIKES * 2
 ## Blocked hit reaction delta (pose - guard pose), time = hit age.
-const T_HIT_BLOCKED := 29
+const T_HIT_BLOCKED := T_HIT + 9
 ## Down tracks: + kind * 3 + side bin (kind 0 back, 1 KO, 2 front; side -1, 0, +1).
-const T_FALL := 30
-const T_LIE := 39
-const T_GETUP := 48
+const T_FALL := T_HIT + 10
+const T_LIE := T_HIT + 19
+const T_GETUP := T_HIT + 28
 ## Grapple hold poses: + state index (HOLD_STATES) * 2 + role (0 top / control, 1 bottom / held).
-const T_HOLD := 57
+const T_HOLD := T_HIT + 37
 ## Takedown: + variant (0 shoot, 1 trip, 2 dive) * 2 + role; time = grapple time (s).
-const T_TAKEDOWN := 69
-const T_STANDUP := 75
+const T_TAKEDOWN := T_HIT + 49
+const T_STANDUP := T_HIT + 55
 ## Standing grapple actions (FREE_ACTIONS), time = action time (s).
-const T_ACTION := 77
+const T_ACTION := T_HIT + 57
 ## Walking: mean pose DELTA over the gait cycle at WALK_REF m/s, + direction (0 forward,
 ## 1 back, 2 left, 3 right); scaled by the local velocity (the foot swing itself is render phase).
-const T_WALK := 83
+const T_WALK := T_HIT + 63
 const WALK_REF := 2.0
 ## Strike-specific hit reactions (HitReactions): + (strike index * 4 + zone (HIT_ZONES; 3 =
 ## blocked)) * HIT_VARS + variant (hit_var); deltas per unit strength over ages 0..HIT2_END.
 ## Fallback: the T_HIT / T_HIT_BLOCKED tracks.
-const T_HITS := 87
+const T_HITS := T_HIT + 67
 ## HitReactions variants (posmod(hit_seq + int(strength * 7) + (side < 0), 3)), baked apart.
 const HIT_VARS := 3
 ## StrikeData.STRIKE_IDS.size() (checked by test_hurt_volumes).
-const HIT_STRIKES := 8
+const HIT_STRIKES := 12
 const HIT2_END := 1.0
 ## HitReactions.COUNTER_MUL.
 const HIT_COUNTER_MUL := 1.35
@@ -139,6 +139,9 @@ static var _arch_cache: Dictionary = {}
 var body := PackedVector3Array()
 var _tmp := PackedVector3Array()
 var _hit_rot := Basis.IDENTITY
+## Kicking leg of a straight kick as baked: knee pole, thigh and shin length (_fold_knee).
+var _pole := Vector3.ZERO
+var _leg_len := Vector2.ZERO
 
 
 func _init() -> void:
@@ -309,6 +312,8 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		var tr_s := base + T_STRIKE + si * 2 + lvl
 		var u := strike_phase_time(s.def, s.time_scale, s.elapsed)
 		_sample(b, tr_s, u, body)
+		if StrikeData.straight_kick(s.def):
+			_store_leg()
 		if opp != null and s.g_state == &"" and not b.ext.is_empty():
 			_apply_contact(c, opp, s, lvl == 1 and bool(s.def.can_target_body), _sample_ext(b, tr_s, u))
 	else:
@@ -316,6 +321,12 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		if s.guard > 0.001:
 			_sample(b, base + T_BLOCK, 0.0, _tmp)
 			_mix(_tmp, clampf(s.guard, 0.0, 1.0))
+	# During the own strike the wobble and the reactions act on the turned and leaning torso
+	# (the animator adds them to the strike pose's joint rotations): turn the baked deltas with it.
+	_hit_rot = Basis.IDENTITY
+	if s.strike != &"" and s.def.path != &"kick" and b.count[base + T_STANCE] > 0:
+		_sample(b, base + T_STANCE, 0.0, _tmp)
+		_hit_rot = _torso_frame(body) * _torso_frame(_tmp).transposed()
 	# Walking lean and mean stride (not while a kick takes the legs).
 	var m: FighterMovement = c.movement
 	if b.count.size() > base + T_WALK + 3 and not (s.strike != &"" and s.def.kind == &"kick"):
@@ -355,14 +366,6 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		htr = base + hits_track(hs, zi, hit_var(s)) if zi >= 0 else -1
 		if htr >= 0 and b.count[htr] <= 0:
 			htr = -1
-	# During the own strike the reaction acts on the turned torso (the animator adds it to
-	# the strike pose's joint rotations): turn the baked delta with the chest's yaw change.
-	_hit_rot = Basis.IDENTITY
-	if s.strike != &"" and s.def.kind == &"punch" and b.count[base + T_STANCE] > 0:
-		_sample(b, base + T_STANCE, 0.0, _tmp)
-		var c0 := _tmp[P_CHEST_R] - _tmp[P_CHEST_L]
-		var c1 := body[P_CHEST_R] - body[P_CHEST_L]
-		_hit_rot = Basis(Vector3.UP, atan2(-c1.z, c1.x) - atan2(-c0.z, c0.x))
 	if bh_full:
 		pass
 	elif htr >= 0:
@@ -380,6 +383,8 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 				var t0 := base + T_HIT + z * 3
 				_add_track(b, t0 + int(sb.x), s.last_hit_age, st * (1.0 - sb.z))
 				_add_track(b, t0 + int(sb.y), s.last_hit_age, st * sb.z)
+	if s.strike != &"" and StrikeData.straight_kick(s.def):
+		_fold_knee()
 	return true
 
 
@@ -449,6 +454,39 @@ func _mix(q: PackedVector3Array, w: float) -> void:
 		body[k] = body[k].lerp(q[k], w)
 
 
+## Orthonormal frame of the torso: x along the shoulders, y from the hips to the chest.
+static func _torso_frame(p: PackedVector3Array) -> Basis:
+	var up := (p[P_CHEST_L] + p[P_CHEST_R] - p[P_HIP_L] - p[P_HIP_R]).normalized()
+	var x := p[P_CHEST_L] - p[P_CHEST_R]
+	x = (x - up * up.dot(x)).normalized()
+	return Basis(x, up, x.cross(up))
+
+
+## Knee pole and lengths of the kicking (right) leg as baked, before contact and reactions.
+func _store_leg() -> void:
+	var r := body[P_HIP_R]
+	var u := (body[P_ANKLE_R] - r).normalized()
+	var k := body[P_KNEE_R] - r
+	_pole = k - u * u.dot(k)
+	_leg_len = Vector2(k.length(), body[P_KNEE_R].distance_to(body[P_ANKLE_R]))
+
+
+## A straight kick stopped short, or thrown with the hips displaced by a reaction, folds at the
+## knee: same two-bone solution as the rig (the ankle is an absolute goal).
+func _fold_knee() -> void:
+	var r := body[P_HIP_R]
+	var to := body[P_ANKLE_R] - r
+	var l1 := _leg_len.x
+	var l2 := _leg_len.y
+	var d := clampf(to.length(), absf(l1 - l2) + 0.01, l1 + l2 - 0.001)
+	var u := to.normalized()
+	var pole := _pole - u * u.dot(_pole)
+	if pole.length_squared() < 1e-6:
+		return
+	var ca := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	body[P_KNEE_R] = r + (u * ca + pole.normalized() * sqrt(1.0 - ca * ca)) * l1
+
+
 ## body += track(t) x w (delta tracks).
 func _add_track(b: HurtPoseBank, track: int, t: float, w: float, turn := false) -> void:
 	if w < 1e-4 or b.count[track] <= 0:
@@ -468,7 +506,8 @@ func _add_delta(b: HurtPoseBank, track_a: int, track_b: int, w: float) -> void:
 	for k in COUNT:
 		var ja := oa + k * 3
 		var jb := ob + k * 3
-		body[k] += Vector3(d[ja] - d[jb], d[ja + 1] - d[jb + 1], d[ja + 2] - d[jb + 2]) * w
+		var v := Vector3(d[ja] - d[jb], d[ja + 1] - d[jb + 1], d[ja + 2] - d[jb + 2])
+		body[k] += (_hit_rot * v if k < P_HIP_L else v) * w
 
 
 # --- Visual contact stop of a strike (mirror of FighterAnimator._build_strike / _contact_point) --
@@ -485,8 +524,7 @@ const VOL_HEAD := 1
 const VOL_TORSO := 2
 const VOL_LEGS := 4
 const VOL_GLOVES := 8
-## Hip share of the contact correction (FighterAnimator: HIP_POS += contact_shift.xz * 0.4).
-const CONTACT_HIP := 0.4
+
 ## FighterAnimator.STRIKE_XFADE.
 const STRIKE_XFADE := 0.08
 
@@ -526,7 +564,8 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 	var side := 0 if (s.def.limb == &"hand_l" or s.def.limb == &"foot_l") else 1
 	var kick: bool = s.def.kind == &"kick"
 	# The animator backs its actual effector goal out of the target: the baked glove / ankle.
-	var eff := body[(P_ANKLE_L if kick else P_FIST_L) + side * 3]
+	var elbow: bool = s.def.limb == &"elbow_r"
+	var eff := body[(P_ANKLE_L if kick else (P_EL_L if elbow else P_FIST_L)) + side * 3]
 	var cs := strike_contact(s.def, body_lvl, wl, h, op, oyaw, opp.height_scale, opp.combat.guard, eff)
 	# The strike layer (contact included) cross-fades in over STRIKE_XFADE from its start.
 	cs *= _smooth(s.elapsed / STRIKE_XFADE)
@@ -534,7 +573,7 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 		cs *= 1.0 - EvadeSystem.weight(opp.combat.evade_time)
 	if cs == Vector3.ZERO:
 		return
-	var hip := Vector3(cs.x, 0.0, cs.z) * CONTACT_HIP
+	var hip := Vector3(cs.x, 0.0, cs.z) * StrikeData.contact_hip(s.def)
 	for k in COUNT:
 		var w := 1.0
 		if k == P_ANKLE_L or k == P_ANKLE_R or k == P_FIST_L or k == P_FIST_R:
@@ -543,11 +582,14 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 			w = 0.5
 		body[k] += hip * w
 	if kick:
+		if StrikeData.straight_kick(s.def):
+			body[P_ANKLE_L + (1 - side) * 3] += hip
+			body[P_KNEE_L + (1 - side) * 3] += hip * 0.5
 		body[P_ANKLE_L + side * 3] += cs
 		body[P_KNEE_L + side * 3] += cs * 0.5
 	else:
 		body[P_FIST_L + side * 3] += cs
-		body[P_EL_L + side * 3] += cs * 0.5
+		body[P_EL_L + side * 3] += cs * (1.0 if elbow else 0.5)
 
 
 ## Contact correction (model space of the striker, height scale 1 units) of a strike at

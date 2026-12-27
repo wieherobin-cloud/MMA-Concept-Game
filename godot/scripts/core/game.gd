@@ -22,9 +22,11 @@ const DEMO_REMATCH_DELAY := 4.0
 ## meanwhile are kept.
 ## The freeze starts this many steps after the contact, with the head already snapping away.
 const HITSTOP_DELAY := 2
-const HITSTOP_DAMAGE := 18.0
+## Hits from this damage on zoom the camera in for a moment.
+const PUNCH_IN_DAMAGE := 8.0
+const HITSTOP_DAMAGE := 16.0
 const HITSTOP_MIN := 1.0
-const HITSTOP_MAX := 6.0
+const HITSTOP_MAX := 7.0
 const HITSTOP_HURT := 7
 const HITSTOP_KNOCKDOWN := 9
 ## Tremble of the fighter who was hit during the freeze (m).
@@ -34,6 +36,8 @@ const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
 	&"strike_rear_hook": &"rear_hook", &"strike_uppercut": &"uppercut",
 	&"strike_leg_kick": &"leg_kick", &"strike_body_kick": &"body_kick", &"strike_head_kick": &"head_kick",
+	&"strike_superman": &"superman", &"strike_elbow": &"elbow",
+	&"strike_front_kick": &"front_kick", &"strike_spin_kick": &"spin_kick",
 }
 ## Phase 5: grapple keys (edges) -> CombatCommands.grapple.
 const PLAYER_GRAPPLE := {
@@ -317,7 +321,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if p2_manual:
 			for action: StringName in P2_STRIKES:
 				if event.is_action_pressed(action):
-					blue.commands.strike = P2_STRIKES[action]
+					var id: StringName = P2_STRIKES[action]
+					if Input.is_action_pressed(&"p2_move_fast"):
+						id = PadInput.SPECIALS.get(id, id)
+					blue.commands.strike = id
 					return
 
 
@@ -489,7 +496,9 @@ func _on_combat_event(e: CombatEvent) -> void:
 	match e.type:
 		&"hit":
 			combat_stats.hits += 1
-			camera.shake(clampf(e.damage / 20.0, 0.1, 1.0))
+			camera.shake(clampf(e.damage / 16.0, 0.1, 1.0))
+			if e.damage >= PUNCH_IN_DAMAGE:
+				camera.punch(e.damage / 18.0)
 			_crowd_hype = minf(1.0, _crowd_hype + e.damage / 25.0)
 			hud.show_combat_event(e, att.corner)
 			_rumble_hit(e)
