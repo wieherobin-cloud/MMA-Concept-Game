@@ -79,22 +79,74 @@ const ADVANCE_TO := {
 const ESCAPE_TO := {
 	&"half_guard": &"guard", &"side_control": &"guard", &"mount": &"half_guard", &"back": &"guard",
 }
-const ADVANCE_TIME := 0.7
-const ESCAPE_TIME := 0.8
-const SWEEP_TIME := 0.7
-const GETUP_TIME := 1.0
+## Base lengths of the transitions (skill and tiredness: GrappleSystem.transition_time).
+const ADVANCE_TIME := 1.0
+const ESCAPE_TIME := 1.0
+const SWEEP_TIME := 1.0
+const GETUP_TIME := 1.1
 ## Top disengages (always succeeds).
 const DISENGAGE_TIME := 0.5
-## advance: 0.45 + (att(ground_control) - opp) x 0.8 + 0.15 if the bottom covers up - 0.1 in guard.
-const ADVANCE_BASE := 0.45
-const ADVANCE_MUL := 0.8
-const ADVANCE_COVER_BONUS := 0.15
+
+# --- The position duel ------------------------------------------------------------
+# A transition (advance, escape, sweep, get-up) goes in a direction the opponent can see and
+# block by holding the same direction (CombatCommands.deny). See the contract, section 3.
+## Directions of CombatCommands.grapple_dir / deny: as seen on the screen, the same for both.
+const LEFT := &"left"
+const RIGHT := &"right"
+const UP := &"up"
+const DOWN := &"down"
+## Transitions and their base length. advance / escape go left or right (the fighter's
+## choice), a get-up goes up and a sweep down.
+const TRANSITIONS := {
+	&"advance": ADVANCE_TIME, &"escape": ESCAPE_TIME, &"sweep": SWEEP_TIME, &"getup": GETUP_TIME,
+}
+## Length x (1.5 - 0.6 x skill), up to 25 % longer when tired (StaminaSystem.fatigue_level).
+const SKILL_TIME_BASE := 1.5
+const SKILL_TIME_MUL := 0.6
+const FATIGUE_TIME := 0.25
+## A block stops the transition from DENY_FROM seconds after its start (it visibly begins)
+## until DENY_UNTIL of its length, once it has been held for DENY_HOLD seconds.
+const DENY_FROM := 0.25
+const DENY_UNTIL := 0.72
+const DENY_HOLD := 0.1
+## Holding a block costs stamina per second, stopping a transition with it costs this much
+## (nothing when it was timed: taken up after the transition started). Too tired: no block.
+const DENY_DRAIN := 3.0
+const DENY_COST := 2.0
+const DENY_MIN_STAMINA := 3.0
+## The blocked fighter: extra stamina, and off balance (no action, no block, no cover) for
+## this long after a normal block, a timed block and a transition that was held by strength.
+const DENIED_COST := 4.0
+const DENIED_TIME := 0.5
+const COUNTERED_TIME := 0.75
+const HELD_TIME := 0.45
+## After a timed block: this long the blocker's own next transition is a counter: free,
+## faster and harder to hold.
+const COUNTER_WINDOW := 0.9
+const COUNTER_TIME_MUL := 0.7
+const COUNTER_BONUS := 0.2
+## Transition against a block held in the wrong direction / while the opponent strikes.
+const WRONG_SIDE_BONUS := 0.15
+const BUSY_BONUS := 0.1
+## A press during the own transition follows up at once when it goes through: a little faster
+## than a fresh one, for some extra stamina.
+const CHAIN_TIME_MUL := 0.85
+const CHAIN_COST := 2.0
+## A press during the own strike or while off balance is kept this long.
+const PRESS_BUFFER := 0.25
+
+# Chance that an unblocked transition gets through, decided at DENY_UNTIL. Skill on top =
+# att(ground_control), on the bottom = the mean of ground_control and submission_attack.
+## advance: 0.72 + (top skill - bottom skill) x 0.5 + 0.1 if the bottom covers up - 0.1 in guard.
+const ADVANCE_BASE := 0.72
+const ADVANCE_MUL := 0.5
+const ADVANCE_COVER_BONUS := 0.1
 const ADVANCE_GUARD_PENALTY := 0.1
 ## Taking the back (mount -> back) is a submission skill:
 ## + BACK_TAKE_SUB_MUL x (att(submission_attack) - SINK_SKILL_REF).
 const BACK_TAKE_SUB_MUL := 1.0
-## escape: 0.35 + (att(ground_control) - opp) x 0.8 - POSITION_HOLD[state].
-const ESCAPE_BASE := 0.35
+## escape: 0.62 + (bottom skill - top skill) x 0.5 - POSITION_HOLD[state].
+const ESCAPE_BASE := 0.62
 const ESCAPE_MUL := 0.5
 const POSITION_HOLD := {
 	&"half_guard": 0.0, &"side_control": 0.05, &"mount": 0.15, &"back": 0.2,
@@ -105,23 +157,23 @@ const BACK_HOLD_SUB_MUL := 0.15
 ## Escapes never drop below this, so a weaker fighter under a strong top still
 ## gets out now and then instead of being held until the finish.
 const ESCAPE_MIN := 0.1
-## sweep: 0.25 + (att(ground_control) - opp) x 0.6 + 0.1 from guard.
-const SWEEP_BASE := 0.25
-const SWEEP_MUL := 0.45
+## sweep: 0.5 + (bottom skill - top skill) x 0.5 + 0.1 from guard.
+const SWEEP_BASE := 0.5
+const SWEEP_MUL := 0.5
 const SWEEP_GUARD_BONUS := 0.1
 ## Where the new top lands after a sweep from guard / from half guard.
 const SWEEP_TO := {&"guard": &"half_guard", &"half_guard": &"guard"}
 ## After a successful sweep neither fighter can start a sweep for this long (no sweep loops).
 const SWEEP_COOLDOWN := 2.0
-## getup: 0.5 + (att(takedown_defense) - opp.att(ground_control)) x 0.6.
-const GETUP_BASE := 0.5
-const GETUP_MUL := 0.6
+## getup: 0.6 + (att(takedown_defense) - opp.att(ground_control)) x 0.5.
+const GETUP_BASE := 0.6
+const GETUP_MUL := 0.5
 ## Getting up under a submission specialist risks the back:
 ## - GETUP_SUB_MUL x (att(top submission_attack) - SINK_SKILL_REF).
 const GETUP_SUB_MUL := 0.3
-## Stamina for a position action: actor / the other fighter.
-const ACTION_COST := 6.0
-const SCRAMBLE_COST := 2.0
+## Stamina for a position action: actor / the other fighter (without stopping his recovery).
+const ACTION_COST := 8.0
+const SCRAMBLE_COST := 1.0
 const STANDUP_TIME := 0.8
 ## Centre distance after a stand-up.
 const STANDUP_DISTANCE := 1.0
@@ -188,6 +240,8 @@ const CHOKE_BREAK_COST := 10.0
 # --- Fight end / layout ---------------------------------------------------------
 ## After a finish in a grapple state, the winner stands up after this long.
 const POST_FIGHT_STANDUP_DELAY := 1.5
+## ...and takes his time (STANDUP_TIME is for two fighters getting up into the next exchange).
+const POST_FIGHT_STANDUP_TIME := 1.3
 ## Distance (m) the winner stands from the loser after a finish on the ground.
 const POST_FIGHT_DISTANCE := 1.0
 const LAYOUT_RATE := 10.0
@@ -209,6 +263,10 @@ const _PUNCH_MAP := {
 	&"jab": &"g_punch", &"cross": &"g_punch", &"uppercut": &"g_punch",
 	&"lead_hook": &"g_elbow", &"rear_hook": &"g_elbow", &"elbow": &"g_elbow", &"superman": &"g_punch",
 }
+
+
+static func is_transition(action: StringName) -> bool:
+	return action == &"advance" or action == &"escape" or action == &"sweep" or action == &"getup"
 
 
 static func is_ground_state(state: StringName) -> bool:

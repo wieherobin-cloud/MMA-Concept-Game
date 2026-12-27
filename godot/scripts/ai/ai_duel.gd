@@ -54,6 +54,11 @@ var sprawls := PackedInt32Array([0, 0])
 var sweeps := PackedInt32Array([0, 0])
 var chokes := PackedInt32Array([0, 0])
 var submissions := PackedInt32Array([0, 0])
+## The position duel, per fighter: transitions of the opponent blocked, of these timed (counter
+## window), and transitions of his own that went through.
+var blocks := PackedInt32Array([0, 0])
+var timed_blocks := PackedInt32Array([0, 0])
+var transitions := PackedInt32Array([0, 0])
 ## Seconds spent in any grapple state / on the ground.
 var grapple_time := 0.0
 var ground_time := 0.0
@@ -105,6 +110,13 @@ func step() -> void:
 			sprawls[1 - e.attacker] += 1  # attacker = the shooter
 		elif e.type == &"sweep":
 			sweeps[e.attacker] += 1
+			transitions[e.attacker] += 1
+		elif e.type == &"position":
+			transitions[e.attacker] += 1
+		elif e.type == &"denied":
+			blocks[e.attacker] += 1
+			if e.counter:
+				timed_blocks[e.attacker] += 1
 		elif e.type == &"choke":
 			chokes[e.attacker] += 1
 		elif e.type == &"submission":

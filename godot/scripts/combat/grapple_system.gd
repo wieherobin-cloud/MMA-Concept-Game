@@ -10,10 +10,15 @@ extends RefCounted
 ## and asks it for movement modifiers (apply_modifiers), the guard (guard_override) and
 ## whether standing strikes are locked (locks_strikes).
 ##
-## Each fighter has one timed action slot (contract section 5). Position actions (advance,
-## escape, sweep, getup) are rolled when they start and the outcome is revealed at their end
-## (`action_ok_of`); a finished action stays visible for that one step. Strikes land when
-## their time crosses `windup`.
+## Each fighter has one timed action slot (contract section 5); a finished action stays visible
+## for that one step. Strikes land when their time crosses `windup`.
+##
+## The position duel: a transition (advance, escape, sweep, getup) goes in a direction. The
+## opponent stops it by holding the same direction in time (_deny), a timed block opens a
+## counter window for him; a wrong direction helps the transition. Unblocked, it is decided at
+## DENY_UNTIL of its length from a number drawn at its start; the rest of it cannot be stopped.
+## The outcome is shown at the end (`action_ok_of`). A press during the own transition follows
+## up when it goes through.
 ##
 ## Deterministic: every roll comes from the seeded RandomNumberGenerator (reset(seed)).
 ## Test hook: force_roll >= 0 replaces the random number (0 = always succeeds, 0.99 = always
@@ -76,8 +81,24 @@ var _act_prev := PackedFloat64Array([0.0, 0.0])
 var _act_len := PackedFloat64Array([0.0, 0.0])
 var _act_ok: Array[bool] = [false, false]
 var _act_done: Array[bool] = [false, false]
-## Pre-rolled outcome of a position action.
-var _act_pending: Array[bool] = [false, false]
+## Transitions: direction, the number drawn at the start (compared with the chance when it is
+## decided), decided and through, and what happened meanwhile (see _transition_chance).
+var _act_dir: Array[StringName] = [&"", &""]
+var _act_roll := PackedFloat64Array([0.0, 0.0])
+var _act_through: Array[bool] = [false, false]
+var _act_wrong: Array[bool] = [false, false]
+var _act_busy: Array[bool] = [false, false]
+var _act_counter: Array[bool] = [false, false]
+## Direction each fighter blocks right now and for how long, seconds off balance, seconds left
+## of the counter window.
+var _deny: Array[StringName] = [&"", &""]
+var _deny_time := PackedFloat64Array([0.0, 0.0])
+var _recover := PackedFloat64Array([0.0, 0.0])
+var _counter := PackedFloat64Array([0.0, 0.0])
+## Press kept for later (follow-up of the own transition, or PRESS_BUFFER).
+var _buf: Array[StringName] = [&"", &""]
+var _buf_dir: Array[StringName] = [&"", &""]
+var _buf_left := PackedFloat64Array([0.0, 0.0])
 ## shoot / trip: the opponent sprawled; choke_sink: the bottom blocked; strikes: landed.
 var _act_flag: Array[bool] = [false, false]
 var _break_cd := PackedFloat64Array([0.0, 0.0])
@@ -146,6 +167,7 @@ func reset(seed: int) -> void:
 		_clear_action(i)
 		_break_cd[i] = 0.0
 		_sweep_cd[i] = 0.0
+		_reset_duel(i)
 
 
 # ------------------------------------------------------------------------------
@@ -182,6 +204,25 @@ func action_ok_of(i: int) -> bool:
 	return _act_ok[i]
 
 
+## Direction of fighter i's running transition, &"" for none.
+func dir_of(i: int) -> StringName:
+	return _act_dir[i] if not _act_done[i] else &""
+
+
+## Direction fighter i blocks right now, &"" for none.
+func deny_of(i: int) -> StringName:
+	return _deny[i]
+
+
+## Seconds left of fighter i's counter window / off balance.
+func counter_of(i: int) -> float:
+	return _counter[i]
+
+
+func recover_of(i: int) -> float:
+	return _recover[i]
+
+
 ## Fighter i runs a shoot right now (a clean standing hit stuffs it).
 func is_shooting(i: int) -> bool:
 	return _act[i] == &"shoot" and not _act_done[i]
@@ -206,8 +247,10 @@ func guard_override(i: int, block_held: bool) -> int:
 		return 0 if id != &"" else -1
 	if not GrappleData.is_ground_state(state) or i == top:
 		return 0
-	if id == &"escape" or id == &"sweep" or id == &"getup" or id == &"g_up_punch":
+	if GrappleData.is_transition(id) or id == &"g_up_punch":
 		return 0
+	if not choke_active and (_recover[i] > 0.0 or _deny[i] != &""):
+		return 0  # off balance, or the hands are busy holding him
 	return 1 if block_held else 0
 
 
@@ -277,10 +320,31 @@ static func takedown_chance(me: Dictionary, opp: Dictionary, opp_hurt: bool, opp
 	return c
 
 
+## Skill 0..1 in the position duel: control on top, guard work and scrambling on the bottom.
+static func top_skill(attrs: Dictionary) -> float:
+	return att(attrs, &"ground_control")
+
+
+static func bottom_skill(attrs: Dictionary) -> float:
+	return 0.5 * (att(attrs, &"ground_control") + att(attrs, &"submission_attack"))
+
+
+## Length of a transition at full pace: skilled fighters are quicker, tired ones slower.
+static func transition_time(id: StringName, attrs: Dictionary, stamina: float) -> float:
+	var skill := bottom_skill(attrs)
+	if id == &"advance":
+		skill = top_skill(attrs)
+	elif id == &"getup":
+		skill = att(attrs, &"takedown_defense")
+	return float(GrappleData.TRANSITIONS[id]) \
+			* (GrappleData.SKILL_TIME_BASE - GrappleData.SKILL_TIME_MUL * skill) \
+			* (1.0 + GrappleData.FATIGUE_TIME * StaminaSystem.fatigue_level(stamina))
+
+
 static func advance_chance(me: Dictionary, opp: Dictionary, bottom_covers: bool, in_guard: bool,
 		to_back: bool = false) -> float:
 	var c := GrappleData.ADVANCE_BASE \
-			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ADVANCE_MUL
+			+ (top_skill(me) - bottom_skill(opp)) * GrappleData.ADVANCE_MUL
 	if to_back:
 		c += (att(me, &"submission_attack") - GrappleData.SINK_SKILL_REF) * GrappleData.BACK_TAKE_SUB_MUL
 	if bottom_covers:
@@ -295,13 +359,13 @@ static func escape_chance(me: Dictionary, opp: Dictionary, st: StringName) -> fl
 	if st == &"back":
 		hold += GrappleData.BACK_HOLD_SUB_MUL * att(opp, &"submission_attack")
 	return maxf(GrappleData.ESCAPE_BASE \
-			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.ESCAPE_MUL - hold,
+			+ (bottom_skill(me) - top_skill(opp)) * GrappleData.ESCAPE_MUL - hold,
 			GrappleData.ESCAPE_MIN)
 
 
 static func sweep_chance(me: Dictionary, opp: Dictionary, in_guard: bool) -> float:
 	var c := GrappleData.SWEEP_BASE \
-			+ (att(me, &"ground_control") - att(opp, &"ground_control")) * GrappleData.SWEEP_MUL
+			+ (bottom_skill(me) - top_skill(opp)) * GrappleData.SWEEP_MUL
 	return c + GrappleData.SWEEP_GUARD_BONUS if in_guard else c
 
 
@@ -361,6 +425,9 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 			_break_cd[i] = maxf(0.0, _break_cd[i] - dt)
 		if _sweep_cd[i] > 0.0:
 			_sweep_cd[i] = maxf(0.0, _sweep_cd[i] - dt)
+		_recover[i] = maxf(0.0, _recover[i] - dt)
+		_counter[i] = maxf(0.0, _counter[i] - dt)
+		_buf_left[i] = maxf(0.0, _buf_left[i] - dt)
 	# The bottom blocking at any time during the sink makes it harder.
 	if state == &"back" and _act[top] == &"choke_sink":
 		var bc: CombatCommands = _c[1 - top].commands
@@ -373,6 +440,10 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	var g1 := cb.grapple
 	ca.grapple = &""
 	cb.grapple = &""
+	var d0 := ca.grapple_dir
+	var d1 := cb.grapple_dir
+	ca.grapple_dir = &""
+	cb.grapple_dir = &""
 	for i in 2:
 		_was_shooting[i] = is_shooting(i)
 		_was_tripping[i] = _act[i] == &"trip" and not _act_done[i]
@@ -385,11 +456,28 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 			g1 = &""
 		else:
 			g0 = &""
-	_commands(0, g0)
-	_commands(1, g1)
+	_commands(0, g0, d0)
+	_commands(1, g1, d1)
+	for i in 2:
+		_update_deny(i, dt)
 
 
-func _commands(i: int, g: StringName) -> void:
+## Blocked direction of this step. Only a fighter with free hands and some stamina can block.
+func _update_deny(i: int, dt: float) -> void:
+	var d: StringName = &""
+	var s: FighterCombatState = _c[i].combat
+	var cmd: CombatCommands = _c[i].commands
+	if cmd.deny != &"" and GrappleData.is_ground_state(state) and not fight_over and not choke_active \
+			and (_act[i] == &"" or _act_done[i]) and _recover[i] <= 0.0 \
+			and s.stamina >= GrappleData.DENY_MIN_STAMINA and not DamageSystem.incapacitated(s):
+		d = cmd.deny
+	_deny_time[i] = _deny_time[i] + dt if d != &"" and d == _deny[i] else dt
+	_deny[i] = d
+	if d != &"":
+		_spend(s, GrappleData.DENY_DRAIN * dt)
+
+
+func _commands(i: int, g: StringName, dir: StringName) -> void:
 	var me: Variant = _c[i]
 	var cmd: CombatCommands = me.commands
 	var s: FighterCombatState = me.combat
@@ -415,13 +503,22 @@ func _commands(i: int, g: StringName) -> void:
 		return
 	# Doubled over: no actions, except fighting the hands of a locked choke.
 	if s.body_hurt > 0.0 and not (choke_active and i != top):
+		_buf[i] = &""
 		return
+	var follow_up := false
+	if g == &"" and _buf[i] != &"" and _act[i] == &"" and _recover[i] <= 0.0:
+		# The kept press starts now: the follow-up of a transition, or one pressed too early.
+		if _buf_left[i] > 0.0:
+			g = _buf[i]
+			dir = _buf_dir[i]
+			follow_up = is_inf(_buf_left[i])
+		_buf[i] = &""
 	if g == &"" and strike == &"":
 		return
 	if state == &"clinch":
 		_clinch_command(i, g, strike)
 	elif GrappleData.is_ground_state(state):
-		_ground_command(i, g, strike, cmd.body_level)
+		_ground_command(i, g, strike, cmd.body_level, dir, follow_up)
 
 
 ## Standing (free) commands. Returns true if an action started.
@@ -497,7 +594,8 @@ func _clinch_command(i: int, g: StringName, strike: StringName) -> void:
 		_start_strike(i, GrappleData.map_strike(state, role_of(i), strike))
 
 
-func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool) -> void:
+func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool, dir: StringName,
+		follow_up: bool) -> void:
 	var me: Variant = _c[i]
 	var opp: Variant = _c[1 - i]
 	var s: FighterCombatState = me.combat
@@ -511,25 +609,23 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 			_spend(s, GrappleData.HAND_FIGHT_COST)
 			_start(i, &"hand_fight", GrappleData.HAND_FIGHT_TIME, _dt)
 		return
-	if _act[i] != &"":
+	if _act[i] != &"" or _recover[i] > 0.0:
+		_keep_press(i, g, dir)
 		return
 	if is_top:
 		if choke_active:
 			return
 		if g == &"clinch":
-			_start_position(i, &"standup", GrappleData.DISENGAGE_TIME, true)
+			_start_position(i, &"standup", GrappleData.DISENGAGE_TIME)
 		elif g == &"advance":
 			if state == &"back":
 				if choke_cooldown > 0.0:
 					return
-				_start_position(i, &"choke_sink", sink_time(me.attributes), false)
+				_start_position(i, &"choke_sink", sink_time(me.attributes))
 				var bc: CombatCommands = opp.commands
 				_act_flag[i] = bc.block
 			else:
-				var covers := os.guard >= GrappleData.COVER_THRESHOLD
-				_start_position(i, &"advance", GrappleData.ADVANCE_TIME,
-						_roll(advance_chance(me.attributes, opp.attributes, covers, state == &"guard",
-								state == &"mount")))
+				_start_transition(i, &"advance", dir, follow_up)
 		elif g == &"" and strike != &"":
 			var id := GrappleData.map_strike(state, &"top", strike)
 			if id != &"" and body_level and StrikeData.STRIKES[strike].kind == &"punch":
@@ -539,27 +635,136 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	# Bottom.
 	if g == &"clinch":
 		if state == &"guard":
-			_start_position(i, &"getup", GrappleData.GETUP_TIME,
-					_roll(getup_chance(me.attributes, opp.attributes)))
+			_start_transition(i, &"getup", GrappleData.UP, follow_up)
 	elif g == &"takedown":
 		if (state == &"guard" or state == &"half_guard") and _sweep_cd[i] <= 0.0:
-			_start_position(i, &"sweep", GrappleData.SWEEP_TIME,
-					_roll(sweep_chance(me.attributes, opp.attributes, state == &"guard")))
+			_start_transition(i, &"sweep", GrappleData.DOWN, follow_up)
 	elif g == &"advance":
 		if GrappleData.ESCAPE_TO.has(state):
-			_start_position(i, &"escape", GrappleData.ESCAPE_TIME,
-					_roll(escape_chance(me.attributes, opp.attributes, state)))
+			_start_transition(i, &"escape", dir, follow_up)
 	elif strike != &"":
 		_start_strike(i, GrappleData.map_strike(state, &"bottom", strike))
 
 
-func _start_position(i: int, id: StringName, length: float, ok: bool) -> void:
+## Stand up from the top, or the choke attempt (no direction, not part of the position duel).
+func _start_position(i: int, id: StringName, length: float) -> void:
 	_start(i, id, length, _dt)
-	_act_pending[i] = ok
+	_spend(_c[i].combat, GrappleData.ACTION_COST)
+	_scramble(1 - i)
+
+
+## Starts a transition in direction `dir` (&"": the system picks left or right).
+func _start_transition(i: int, id: StringName, dir: StringName, follow_up: bool) -> void:
 	var s: FighterCombatState = _c[i].combat
-	var os: FighterCombatState = _c[1 - i].combat
-	_spend(s, GrappleData.ACTION_COST)
-	_spend(os, GrappleData.SCRAMBLE_COST)
+	var cmd: CombatCommands = _c[i].commands
+	var counter := _counter[i] > 0.0
+	var length := transition_time(id, _c[i].attributes, s.stamina) / clampf(cmd.grapple_pace, 0.5, 1.0)
+	if counter:
+		length *= GrappleData.COUNTER_TIME_MUL
+	elif follow_up:
+		length *= GrappleData.CHAIN_TIME_MUL
+	_start(i, id, length, _dt)
+	if dir == &"":
+		dir = GrappleData.LEFT if _rng.randf() < 0.5 else GrappleData.RIGHT
+	_act_dir[i] = dir
+	_act_roll[i] = force_roll if force_roll >= 0.0 else _rng.randf()
+	_act_counter[i] = counter
+	_counter[i] = 0.0
+	if not counter:
+		_spend(s, GrappleData.ACTION_COST + (GrappleData.CHAIN_COST if follow_up else 0.0))
+	_scramble(1 - i)
+
+
+func _scramble(i: int) -> void:
+	var s: FighterCombatState = _c[i].combat
+	s.stamina = maxf(0.0, s.stamina - GrappleData.SCRAMBLE_COST)
+
+
+## A press that cannot start now: during the own transition it is the follow-up (kept until
+## the transition is over), otherwise it is kept for a moment.
+func _keep_press(i: int, g: StringName, dir: StringName) -> void:
+	if g == &"":
+		return
+	var own := GrappleData.is_transition(_act[i]) and not _act_done[i]
+	_buf_left[i] = INF if own else GrappleData.PRESS_BUFFER
+	_buf[i] = g
+	_buf_dir[i] = dir
+
+
+## Chance that fighter i's running transition gets through if nobody blocks it.
+func _transition_chance(i: int) -> float:
+	var me: Dictionary = _c[i].attributes
+	var opp: Dictionary = _c[1 - i].attributes
+	var c := 0.0
+	match _act[i]:
+		&"advance":
+			var os: FighterCombatState = _c[1 - i].combat
+			c = advance_chance(me, opp, os.guard >= GrappleData.COVER_THRESHOLD, state == &"guard", state == &"mount")
+		&"escape":
+			c = escape_chance(me, opp, state)
+		&"sweep":
+			c = sweep_chance(me, opp, state == &"guard")
+		&"getup":
+			c = getup_chance(me, opp)
+	if _act_wrong[i]:
+		c += GrappleData.WRONG_SIDE_BONUS
+	if _act_busy[i]:
+		c += GrappleData.BUSY_BONUS
+	if _act_counter[i]:
+		c += GrappleData.COUNTER_BONUS
+	return clampf(c, GrappleData.CHANCE_MIN, GrappleData.CHANCE_MAX)
+
+
+## One step of the position duel for fighter i's transition: blocked, held, or through.
+func _step_transition(i: int) -> void:
+	if not GrappleData.is_transition(_act[i]) or _act_done[i] or _act_through[i]:
+		return
+	var j := 1 - i
+	var t := _act_time[i]
+	if GrappleData.STRIKES.has(_act[j]) and not _act_done[j]:
+		_act_busy[i] = true
+	if _deny[j] != &"" and _deny_time[j] >= GrappleData.DENY_HOLD - 1e-9 and t >= GrappleData.DENY_FROM - 1e-9:
+		if _deny[j] == _act_dir[i]:
+			_stop_transition(i, true)
+			return
+		_act_wrong[i] = true
+	if t < GrappleData.DENY_UNTIL * _act_len[i] - 1e-9:
+		return
+	last_chance = _transition_chance(i)
+	if _act_roll[i] < last_chance:
+		_act_through[i] = true
+	else:
+		_stop_transition(i, false)
+
+
+## The transition ends without effect: blocked by the opponent, or held by strength.
+func _stop_transition(i: int, denied: bool) -> void:
+	var j := 1 - i
+	var timed := denied and _deny_time[j] <= _act_time[i] + 1e-9
+	var id := _act[i]
+	_finish(i, false)
+	_buf[i] = &""
+	_recover[i] = GrappleData.HELD_TIME
+	if not denied:
+		_emit(&"held", j, id)
+		return
+	_recover[i] = GrappleData.COUNTERED_TIME if timed else GrappleData.DENIED_TIME
+	_spend(_c[i].combat, GrappleData.DENIED_COST)
+	if timed:
+		_counter[j] = GrappleData.COUNTER_WINDOW
+	else:
+		_spend(_c[j].combat, GrappleData.DENY_COST)
+	_emit(&"denied", j, id).counter = timed
+
+
+func _reset_duel(i: int) -> void:
+	_deny[i] = &""
+	_deny_time[i] = 0.0
+	_recover[i] = 0.0
+	_counter[i] = 0.0
+	_buf[i] = &""
+	_buf_dir[i] = &""
+	_buf_left[i] = 0.0
 
 
 func _start_strike(i: int, id: StringName) -> void:
@@ -588,6 +793,8 @@ func post_step(dt: float, a: Variant, b: Variant) -> void:
 				_lunge(i, dt)
 	elif state == &"clinch" and (DamageSystem.is_down(sa) or DamageSystem.is_down(sb)):
 		_set_state(&"", -1)
+	_step_transition(0)
+	_step_transition(1)
 	if _flip:
 		_resolve_action(1)
 		_resolve_action(0)
@@ -660,20 +867,20 @@ func _resolve_action(i: int) -> void:
 				_emit(&"clinch_break", i, &"")
 				_separate()
 		&"advance":
-			var ok4 := _act_pending[i]
+			var ok4 := _act_through[i]
 			_finish(i, ok4)
 			if ok4 and GrappleData.ADVANCE_TO.has(state):
 				_set_state(GrappleData.ADVANCE_TO[state], top)
 				_emit(&"position", i, state)
 		&"escape":
-			var ok5 := _act_pending[i] and not choke_active
+			var ok5 := _act_through[i] and not choke_active
 			_finish(i, ok5)
 			if ok5 and GrappleData.ESCAPE_TO.has(state):
 				s.ground_hurt = 0
 				_set_state(GrappleData.ESCAPE_TO[state], top)
 				_emit(&"position", i, state)
 		&"sweep":
-			var ok6 := _act_pending[i] and not choke_active
+			var ok6 := _act_through[i] and not choke_active
 			_finish(i, ok6)
 			if ok6:
 				s.ground_hurt = 0
@@ -686,7 +893,7 @@ func _resolve_action(i: int) -> void:
 				_set_state(GrappleData.SWEEP_TO[state], i)
 				_emit(&"sweep", i, state)
 		&"getup":
-			var ok7 := _act_pending[i] and not choke_active
+			var ok7 := _act_through[i] and not choke_active
 			_finish(i, ok7)
 			if ok7:
 				s.ground_hurt = 0
@@ -744,9 +951,9 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var dfd: Variant = _c[j]
 	var s: FighterCombatState = att_c.combat
 	var ds: FighterCombatState = dfd.combat
-	# A defender who started a successful position change is already gone.
+	# A defender whose way out can no longer be stopped is already gone.
 	var da := _act[j]
-	if (da == &"escape" or da == &"sweep" or da == &"getup") and _act_pending[j] and not choke_active:
+	if (da == &"escape" or da == &"sweep" or da == &"getup") and _act_through[j] and not choke_active:
 		return
 	var zone: StringName = d.zone
 	var base: float = d.damage
@@ -849,7 +1056,7 @@ func _step_pair(dt: float) -> void:
 				_apply_slam()
 		return
 	if state == &"standup":
-		if state_time >= GrappleData.STANDUP_TIME - 1e-9:
+		if state_time >= (GrappleData.POST_FIGHT_STANDUP_TIME if _frozen >= 0 else GrappleData.STANDUP_TIME) - 1e-9:
 			_end_standup()
 		return
 	# Ground.
@@ -915,7 +1122,8 @@ func _finish_fight(w: int, m: StringName) -> void:
 	var ws: FighterCombatState = _c[w].combat
 	ws.won = true
 	(_c[1 - w].combat as FighterCombatState).lost = true  # render only
-	# On the ground the winner first stands up (POST_FIGHT_STANDUP_DELAY + STANDUP_TIME).
+	# On the ground the winner first stands up: the celebration (CELEBRATE_DELAY into this
+	# timer) starts shortly after he is on his feet.
 	ws.celebrate_timer = -(GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.STANDUP_TIME) \
 			if on_ground() else 0.0
 	_post_fight = 0.0
@@ -925,7 +1133,8 @@ func _finish_fight(w: int, m: StringName) -> void:
 			_clear_action(i)
 
 
-## After a finish on the ground: the loser stays in their pose, the winner gets up beside them.
+## After a finish on the ground: the loser stays in their pose, the winner gets up beside them
+## (behind them from back control, off to the side of their feet from between their legs).
 func _winner_stands_up() -> void:
 	if winner < 0 or winner > 1:
 		return  # fight_over without a winner (tests): nobody stands up
@@ -937,8 +1146,15 @@ func _winner_stands_up() -> void:
 	var left_x := cos(anchor_yaw)
 	var left_z := -sin(anchor_yaw)
 	var side := 1.0 if (_px[w] - lx) * left_x + (_pz[w] - lz) * left_z >= 0.0 else -1.0
-	var p := _clamp_in_cage(lx + left_x * side * GrappleData.POST_FIGHT_DISTANCE,
-			lz + left_z * side * GrappleData.POST_FIGHT_DISTANCE, FighterMovement.BODY_RADIUS)
+	var ox := left_x * side
+	var oz := left_z * side
+	if w == top and (state == &"back" or state == &"guard" or state == &"half_guard"):
+		var fwd := -0.94 if state == &"back" else 1.0
+		var lat := 0.35 if state == &"back" else 0.6
+		ox = left_x * lat + sin(anchor_yaw) * fwd
+		oz = left_z * lat + cos(anchor_yaw) * fwd
+	var p := _clamp_in_cage(lx + ox * GrappleData.POST_FIGHT_DISTANCE,
+			lz + oz * GrappleData.POST_FIGHT_DISTANCE, FighterMovement.BODY_RADIUS)
 	_sx[w] = p.x
 	_sz[w] = p.y
 	_syaw[w] = atan2(lx - p.x, lz - p.y)
@@ -1113,6 +1329,9 @@ func _set_state(new_state: StringName, new_top: int) -> void:
 	stall_time = 0.0
 	_post_fight = 0.0
 	for i in 2:
+		# The fighter whose transition led here keeps his follow-up press.
+		if not (_act_done[i] and _act_ok[i]):
+			_reset_duel(i)
 		if not _act_done[i]:
 			_clear_action(i)
 	if new_state != &"back":
@@ -1201,6 +1420,11 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 		s.g_action_len = 0.0
 		s.g_action_ok = false
 		s.prev_g_choke = s.g_choke
+		s.g_dir = &""
+		s.g_open = false
+		s.g_deny = &""
+		s.g_counter = 0.0
+		s.g_recover = 0.0
 		return
 	s.g_state = state
 	s.g_role = role_of(i)
@@ -1213,6 +1437,11 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 	s.prev_g_action_time = _act_prev[i]
 	s.g_action_len = _act_len[i]
 	s.g_action_ok = _act_ok[i]
+	s.g_dir = dir_of(i)
+	s.g_open = s.g_dir != &"" and not _act_through[i]
+	s.g_deny = _deny[i]
+	s.g_counter = _counter[i]
+	s.g_recover = _recover[i]
 	s.g_landing = _landing if state == &"takedown" else &""
 	s.g_choke = choke
 	s.prev_g_choke = prev_choke
@@ -1237,8 +1466,17 @@ func _start(i: int, id: StringName, length: float, t0: float) -> void:
 	_act_len[i] = length
 	_act_ok[i] = false
 	_act_done[i] = false
-	_act_pending[i] = false
 	_act_flag[i] = false
+	_clear_transition(i)
+
+
+func _clear_transition(i: int) -> void:
+	_act_dir[i] = &""
+	_act_roll[i] = 0.0
+	_act_through[i] = false
+	_act_wrong[i] = false
+	_act_busy[i] = false
+	_act_counter[i] = false
 
 
 func _finish(i: int, ok: bool) -> void:
@@ -1253,8 +1491,8 @@ func _clear_action(i: int) -> void:
 	_act_len[i] = 0.0
 	_act_ok[i] = false
 	_act_done[i] = false
-	_act_pending[i] = false
 	_act_flag[i] = false
+	_clear_transition(i)
 
 
 static func _spend(s: FighterCombatState, amount: float) -> void:

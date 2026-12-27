@@ -77,6 +77,8 @@ var hints := GrappleHints.new()
 var auto_block := false
 ## PS4 / DualShock 4 pads: device 0 drives red, device 1 drives blue (when blue is manual).
 var pad1 := PadInput.new(0)
+## Player 1 used the pad last (the grapple prompts name its buttons, see PadInput.in_use).
+var _on_pad := true
 ## Phase 7: synthesized fight sounds and crowd.
 var audio: FightAudio
 var _audio_pos := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
@@ -288,6 +290,12 @@ func _on_quality_changed(q: int) -> void:
 		perf.reset_window()
 
 
+func _input(event: InputEvent) -> void:
+	# With player 2 on the keyboard, player 1 is on the pad if there is one.
+	if not (p2_manual and event is InputEventKey):
+		_on_pad = pad1.in_use(event, _on_pad)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_echo():
 		return
@@ -302,6 +310,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				# First press before the next physics step wins (no silent overwrite).
 				if red.commands.grapple == &"":
 					red.commands.grapple = PLAYER_GRAPPLE[action]
+					red.commands.grapple_dir = _key_direction(Input.get_axis(&"move_left", &"move_right"), 0.0)
 				return
 		if event.is_action_pressed(&"evade"):
 			_evade_towards(red, Input.get_axis(&"move_left", &"move_right"), Input.get_axis(&"move_down", &"move_up"), &"")
@@ -315,6 +324,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.is_action_pressed(action):
 					if blue.commands.grapple == &"":
 						blue.commands.grapple = P2_GRAPPLE[action]
+						blue.commands.grapple_dir = _key_direction(Input.get_axis(&"p2_move_left", &"p2_move_right"), 0.0)
 					return
 		# Strike keys are edges: queue the strike for the next fixed step.
 		for action: StringName in PLAYER_STRIKES:
@@ -329,6 +339,15 @@ func _unhandled_input(event: InputEvent) -> void:
 						id = PadInput.SPECIALS.get(id, id)
 					blue.commands.strike = id
 					return
+
+
+## Direction keys as CombatCommands.grapple_dir / deny (y up), &"" when none is held.
+static func _key_direction(x: float, y: float) -> StringName:
+	if x != 0.0:
+		return GrappleData.LEFT if x < 0.0 else GrappleData.RIGHT
+	if y != 0.0:
+		return GrappleData.UP if y > 0.0 else GrappleData.DOWN
+	return &""
 
 
 ## Head movement in a screen direction (ZERO: slip to the outside of the jab).
@@ -392,6 +411,7 @@ func _physics_process(dt: float) -> void:
 	else:
 		_write_intent(red, basis, px, py, Input.is_action_pressed(&"move_fast"))
 		red.commands.block = Input.is_action_pressed(&"block")
+		red.commands.deny = _key_direction(px, py) if red.commands.block else &""
 		red.commands.body_level = Input.is_action_pressed(&"body_level")
 		_apply_pad(pad1, red, basis)
 	if p2_manual:
@@ -399,6 +419,7 @@ func _physics_process(dt: float) -> void:
 		var qy := Input.get_axis(&"p2_move_down", &"p2_move_up")
 		_write_intent(blue, basis, qx, qy, Input.is_action_pressed(&"p2_move_fast"))
 		blue.commands.block = Input.is_action_pressed(&"p2_block")
+		blue.commands.deny = _key_direction(qx, qy) if blue.commands.block else &""
 		blue.commands.body_level = Input.is_action_pressed(&"p2_body_level")
 		_apply_pad(pad2, blue, basis)
 	else:
@@ -452,6 +473,8 @@ func _apply_pad(pad: PadInput, f: Fighter, basis: PackedFloat32Array) -> void:
 	if pad.move != Vector2.ZERO:
 		_write_intent(f, basis, pad.move.x, pad.move.y, pad.fast)
 	f.commands.block = f.commands.block or pad.block
+	if pad.deny != &"":
+		f.commands.deny = pad.deny
 	f.commands.body_level = f.commands.body_level or pad.body
 	_pad_edges(pad, f)
 
@@ -463,6 +486,7 @@ func _pad_edges(pad: PadInput, f: Fighter) -> void:
 		f.commands.strike = pad.strike
 	if pad.grapple != &"":
 		f.commands.grapple = pad.grapple
+		f.commands.grapple_dir = pad.grapple_dir
 	if pad.evade != Vector2.ZERO:
 		_evade_towards(f, pad.evade.x, pad.evade.y, pad.evade_grapple)
 
@@ -534,8 +558,15 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape":
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held":
 			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
+		&"denied":
+			hud.show_combat_event(e, att.corner)
+			if e.counter:
+				_crowd_hype = maxf(_crowd_hype, 0.5)
+			# Both feel the block, the one who ran into it more.
+			(pad2 if e.attacker == 0 else pad1).rumble(0.3, 0.5, 0.15)
+			(pad1 if e.attacker == 0 else pad2).rumble(0.35, 0.0, 0.1)
 		&"takedown":
 			hud.show_combat_event(e, att.corner)
 			camera.shake(0.35)
@@ -685,4 +716,7 @@ func _process(delta: float) -> void:
 	var hint: StringName = &""
 	if not ai_red and not combat.fight_over:
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
-	hud.set_hint(hint, pad1.connected())
+	hud.set_hint(hint, _on_pad and pad1.connected())
+	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over,
+			camera.unproject_position((red.position + blue.position) * 0.5 + Vector3(0.0, 0.3, 0.0)),
+			red.combat, blue.combat, (0 if ai_red else 1) | (2 if p2_manual else 0), delta)

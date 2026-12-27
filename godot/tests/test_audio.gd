@@ -4,7 +4,7 @@ extends TestCase
 
 const EVENT_TYPES := [&"hit", &"blocked", &"rocked", &"body_hurt", &"knockdown", &"ko", &"tko",
 	&"clinch", &"clinch_break", &"takedown", &"sprawl", &"stuffed", &"position", &"sweep",
-	&"standup", &"choke", &"choke_escape", &"submission"]
+	&"standup", &"choke", &"choke_escape", &"submission", &"denied", &"held"]
 const STRIKES := [&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut", &"leg_kick",
 	&"body_kick", &"head_kick", &"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee", &"short_punch"]
 const ZONES := [&"head", &"body", &"legs"]

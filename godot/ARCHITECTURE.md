@@ -122,6 +122,8 @@ events) is [`docs/phase5_grappling.md`](docs/phase5_grappling.md); every number 
 ```gdscript
 CombatCommands.grapple: StringName      # edge: &"clinch" / &"takedown" / &"advance" (&"" = none);
 #   GrappleSystem consumes it. Meaning depends on the grapple state and role.
+#   grapple_dir (side of an advance / escape) and deny (direction held with block to stop the
+#   opponent's transition): &"left" / &"right" / &"up" / &"down" as seen on the screen
 class_name GrappleData                  # const tables; static map_strike(state, role, strike_id) -> StringName
 class_name GrappleSystem extends RefCounted   # owned by CombatSystem as `combat.grapple`
 #   state: &"" / &"clinch" / &"takedown" / &"guard" / &"half_guard" / &"side_control" /
@@ -129,12 +131,16 @@ class_name GrappleSystem extends RefCounted   # owned by CombatSystem as `combat
 #   prev_state, choke, choke_active
 #   reset(seed); pre_step / post_step (called from CombatSystem); active(), on_ground(),
 #   role_of(i), action_of(i), action_time_of(i), action_len_of(i), action_ok_of(i)
+#   position duel (transitions with a direction, blocks, counters): dir_of(i), deny_of(i),
+#   counter_of(i), recover_of(i); static transition_time(...) and *_chance(...)
+#   debug_enter(state, top, a, b), force_roll, last_chance: hooks for tests and tools
 #   seeded RandomNumberGenerator: same seed, same fight
 CombatSystem.reset(a, b, seed := 0)     # also resets the grapple with that seed
 CombatSystem.method                     # &"ko" / &"tko" / &"submission"
 DamageSystem.on_clean_hit(..., grounded := false)   # grounded: knockdown -> rocked; ground TKO
 #   CombatAnimState adds grapple, grapple_role, grapple_time, grapple_prev, grapple_prev_role,
 #   grapple_action, grapple_action_time, grapple_action_len, grapple_action_ok, choke, tapped,
+#   standup_len (the winner takes longer to get up than two fighters separating),
 #   grapple_landing (during &"takedown": the state it lands in, &"guard" / &"half_guard" /
 #   &"side_control", else &""; from FighterCombatState.g_landing, so the takedown animation
 #   ends in the right ground pose).
@@ -143,7 +149,8 @@ DamageSystem.on_clean_hit(..., grounded := false)   # grounded: knockdown -> roc
 #   partner's running action). GrapplePoses uses them for partner reactions: the shooter is
 #   flattened by a sprawl, the top is lifted by bridges / hip bumps, follows a back escape.
 #   CombatEvent.type adds &"clinch", &"clinch_break", &"takedown", &"sprawl", &"stuffed",
-#   &"position", &"sweep", &"standup", &"choke", &"choke_escape", &"submission".
+#   &"position", &"sweep", &"standup", &"choke", &"choke_escape", &"submission",
+#   &"denied" (a transition was blocked; `counter` = timed) and &"held" (it failed by strength).
 ```
 
 In every grapple state GrappleSystem writes `movement.x / z / yaw` itself (absolute), so the
@@ -170,7 +177,8 @@ class_name AIDuel extends RefCounted  # headless AI-vs-AI fight (tests, tests/ai
 Grapple AI (Phase 5, `docs/phase5_grappling.md` section 8): the AI reads the grapple state
 from the per-fighter view `FighterCombatState.g_*`, so it needs no reference to the
 CombatSystem. `AIStyles.LEVELS` adds sprawl chance, choke_presses (hand-fighting presses per
-second: 3 / 5 / 7), ground_think (seconds between grapple decisions), a grapple-rate
+second: 3 / 5 / 7), ground_think (seconds between grapple decisions), deny / deny_wrong /
+chain / pace / ground_iq (blocking, follow-ups and tempo in the position duel), a grapple-rate
 multiplier and cover_hurt. `AIStyles.STYLES` adds per archetype shoot_rate, shoot_follow,
 shoot_after_hit, clinch_rate, dive / dive_hard, sprawl_mul and the tables `clinch` (break,
 trip, strikes, knees), `top` (advance weight per position, ground and pound, elbow, body,
@@ -202,7 +210,8 @@ height, look height, FOV) is a critically damped spring, no cuts. Grapple shots:
 tighter and lower, takedown drops to the ground framing, guard / half guard / side control /
 mount a low 3/4 shot from the bottom fighter's head side, back and choke a front 3/4 shot.
 `play_finish` is a push-in and orbit in real time (update_camera divides by
-`Engine.time_scale`, so the slow motion does not slow the camera). `ground_basis()` is frozen
+`Engine.time_scale`, so the slow motion does not slow the camera); after a submission the
+seated shot opens to a standing one while the winner gets up. `ground_basis()` is frozen
 while the fighters are grounded and during the finish, then blends back, so the movement
 input never flips. The camera body never enters the fence band.
 
@@ -220,8 +229,9 @@ class_name PadInput extends RefCounted  # one DualShock 4 per device; Game owns 
 #   outputs: move: Vector2, fast (R1), block (R2), body (L2), strike (edge), grapple (edge),
 #   reset_pressed (Options), help_pressed (Touchpad), demo_pressed (Share); rumble(weak, strong, s)
 #   mapping: □ jab, △ cross, ✕ leg kick, ○ body kick; L1 + □/△/✕/○ = lead hook / rear hook /
-#   uppercut / head kick; right-stick flick ↑ clinch, ↓ takedown, ←/→ advance
-#   (fires at 0.7, re-arms below 0.4); ←/→, or any direction with R2 held, also sets `evade`
+#   uppercut / head kick; right-stick flick ↑ clinch, ↓ takedown, ←/→ advance (`grapple_dir`)
+#   (fires at 0.7, re-arms below 0.4; rolled on to the other side it fires again); R2 held +
+#   stick: `deny` (held direction, from 0.5); ←/→, or any direction with R2 held, also sets `evade`
 #   (screen direction) and `evade_grapple` (the grapple meaning of the same flick); stick deadzone 0.2, trigger threshold 0.35
 #   Game: the pad adds to the keyboard (stick wins when pushed, buttons OR-ed); Options =
 #   pause when the menu exists, else rematch; hits / slams rumble the victim's pad
@@ -230,6 +240,8 @@ class_name Hud extends CanvasLayer
 #   update_combat(red, blue, now_ms: float)          # objects with health: HealthZones, stamina, max_stamina, block_weight()
 #   show_combat_event(e: CombatEvent, attacker_corner: StringName)
 #   update_grapple(state, top_corner: StringName, choke: float)  # every frame: position label + choke meter
+#   update_ground_duel(on, centre, red, blue, players, delta)  # every frame: GroundDuelView, the arrows,
+#   shields and counter ring of the position duel (centre: screen position between the fighters)
 #   set_fight_setup(red_id, blue_id, ai_level), set_pad_connected(p1, p2), set_help_visible(on), is_help_visible()
 #   signals: quality_selected(q: int), perf_toggled, auto_block_toggled(on: bool), p2_control_toggled(on: bool), reset_requested,
 #   fighter_selected(corner, id), ai_level_selected(level)
@@ -293,6 +305,8 @@ class_name GrapplePoses extends RefCounted  # Phase 5 key poses (clinch, takedow
 #   driven only by the Phase 5 CombatAnimState fields; owned by FighterAnimator (`grapples`)
 #   evaluate() -> root transform; `live` = how much of the standing layers stays on (1 standing, 0 ground)
 #   ground_layers(): small hit reactions, cover-up, rocked, KO, choke reactions. No allocations.
+#   ground strikes: trunk and shoulder wind up and drive, the glove / elbow / knee stops on the
+#   partner's body; the head of a lying fighter rests on the mat
 class_name HitReactions extends RefCounted  # owned by FighterAnimator (`hit_reactions`)
 #   setup(lib); evaluate(dt, cs: CombatAnimState, guard_w) -> FighterPose (additive delta)
 class_name BodyCollision extends RefCounted # owned by Game (`body_collision`)
@@ -308,14 +322,29 @@ two-bone IK. Standing, in order:
 2. Strike layer: key curves evaluated from the simulation's strike time (full extension
    exactly at the start of the active phase).
 3. Block layer, weighted by `anim.block` and damped while striking.
-4. Locomotion, MMA **step-drag**. The foot on the side of travel steps first (forward:
-   lead foot, back: rear foot, sideways: the outside foot); the other foot lifts when the
-   leader is `DRAG_AT` (25 %) through its swing and restores the stance. Between cycles both
-   feet are planted for `STEP_GAP`. Planted feet are pinned to the world: they move exactly
-   against the body's velocity and pivot with the yaw, so they never slide. A foot that drifts
-   further than `REACH_STEP` from its spot must step. Each step lasts a whole number of
-   frames, so touchdown lands on its planned spot. Punches can ask a reach-assist step that
-   lands by contact, and the second foot drags in after it. Stopping gives a recovery step.
+4. Locomotion, MMA **step-drag** (`_locomotion`, `_plan_steps`). The foot on the side of travel
+   steps first (forward: lead foot, back: rear foot, sideways: the outside foot), the other one
+   closes the stance after it.
+   - *Rhythm* (`_gait`): 0.15–0.21 s per step, 4 steps per second at a slow walk, 7 at normal
+     speed, 8 at a run. Faster means longer steps, with the second foot closer behind.
+   - *Plan* (`_ahead`, `_landing`): a step goes to where the body will be when the foot lands
+     (speed, acceleration, turning). It stays within the leg's reach, keeps the feet `FEET_GAP`
+     apart along the way and `MIN_WIDTH` across, and ends in the stance when he stops. What is
+     left over then is set right by one short step.
+   - *Planted feet* are pinned to the world and move exactly against the way the body really made
+     since the last frame, so they do not slide when he is pushed or held either. When the two are set
+     apart in one step (a broken clinch, faster than `SET_SPEED`) the feet stay and he steps after.
+     A foot further than `REACH_STEP` from its spot must step.
+   - *Roll* (`_roll_foot`, `_keep_feet_in_reach`): push-off over the ball of the foot, toes up before
+     the landing. The rear heel rises by just as much as the leg needs; only then the hips sink. In
+     punches the foot turns on its ball.
+   - *Body* (`_ride`): the hips tip over the standing leg, the chest turns against them, trunk and
+     guard give at every landing (a damped spring).
+   - *Takedown shot* (`_shot_step`): one deep step of the lead foot that lands where the shot ends;
+     the rear foot is pulled along on its toes. In every other hold the poses own the feet.
+   - Punches can ask a reach-assist step that lands by contact, and the second foot drags in after it.
+   - `tests/test_footwork.gd` holds all of it to numbers (slide of planted feet, steps per second, swing
+     time, distance between the feet, hip height, stopping).
 5. Idle life (bounce, breathing, guard sway; `idle_enabled = false` in tests).
 6. Hit reactions: `HitReactions.evaluate` (scripts/animation/hit_reactions.gd), driven only
    by CombatAnimState. They are strike-specific and passive: no anticipation, the onset

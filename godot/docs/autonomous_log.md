@@ -87,3 +87,15 @@
 - Easy: 12 s keine Takedowns, danach angekündigt (0,9 s), lässt nach ca. 7 s am Boden los, schlägt seltener. Normal: erster Takedown frühestens nach 5 s.
 - Tasten-Hinweise bei Takedown, Clinch, Boden und Würgegriff, für Tastatur und Controller. Zu früh gedrückte Abwehr zählt trotzdem.
 - Voreingestellter Gegner ist der Striker.
+
+## 27./28.12.2026, Schritt 2: Boden als Positionskampf, dazu neue Beinarbeit (auf Auftrag des Nutzers)
+- **Positionskampf:** Jeder Positionswechsel am Boden dauert jetzt etwa eine Sekunde und geht sichtbar in eine Richtung (Pass und Befreien links/rechts, Aufstehen hoch, Sweep runter). Der Gegner hält ihn auf, indem er Block und dieselbe Richtung hält. Rechtzeitig geblockt: Der andere kommt aus dem Gleichgewicht und es öffnet sich ein kurzes Konterfenster. Zweiter Wechsel direkt hinterher ist möglich. Steuerung: rechter Stick bzw. R2 + Stick, Tastatur G + A/D bzw. Leertaste + W/A/S/D.
+- **Anzeige:** Pfeile, Schilde und ein goldener Ring zeigen, wohin es geht, was geblockt wird und wann ein Konter offen ist. Die Tasten-Hinweise richten sich nach dem zuletzt benutzten Gerät.
+- **Bilder am Boden:** Schläge und Ellbogen holen jetzt aus dem Oberkörper aus und treffen den gezeichneten Körper (51 Varianten gemessen), der Kopf liegt auf der Matte (schwebte in der Half Guard). Würgegriff und Kampfende überarbeitet: Der Sieger lässt nach der Aufgabe los, steht auf und jubelt.
+- **Kamera am Kampfende:** Nach einer Aufgabe schnitt das Bild dem stehenden Sieger den Kopf ab. Jetzt öffnet sich die Einstellung, während er aufsteht (neuer Test, mit der alten Kamera schlägt er fehl).
+- **Beinarbeit:** Vorher trippelten die Kämpfer (12–13 Fußaufsetzer pro Sekunde), und die Füße rutschten sichtbar (im Schnitt 9 cm/s). Jetzt machen sie echte Schritte (6–7 pro Sekunde, 40–80 cm lang) mit Abdruck über den Ballen, Hüfte und Schultern gehen mit, und stehende Füße rutschen nicht mehr (unter 1 cm/s). Der Takedown-Schuss ist ein tiefer Schritt statt mehrerer kleiner. Nur Darstellung: Tempo und Regeln sind unverändert.
+- Hitboxen neu gebacken (786 Tracks), weil sich Haltung und Beine geändert haben.
+- Neue Tests: `test_ground_duel.gd`, `test_footwork.gd` (die alte Beinarbeit fällt darin durch).
+- KI-Balance auf Wunsch des Nutzers zurückgestellt. Letzter Messstand: Striker gegen Wrestler 41 %, Striker gegen BJJ 41 %, Wrestler gegen BJJ 54 %, BJJ Normal gegen Easy 100 %, Hard gegen Normal 75 %. Ein simulierter Anfänger gewinnt auf Easy 15–24 von 24, auf Normal 0–6 von 24.
+- Offen: Die Bodentechniken sind nur zu einer Seite animiert, auch wenn der Pfeil in die andere zeigt. Der Sprung von Easy zu Normal ist groß. Der Würgegriff dauert lange (im Probespiel 26 s gegen Easy); er wird mit Schritt 3 (Aufgabe-Duell) neu gebaut.
+- Tests 358/0, Smoke 38/38.

@@ -305,6 +305,47 @@ func test_submission_finish_from_back() -> void:
 	_done()
 
 
+## The winner lets go, stands up behind the loser and raises his arms: the shot follows him.
+func test_submission_finish_opens_up_for_the_standing_winner() -> void:
+	for at: Vector3 in [Vector3(-1.0, 0, 1.0), Vector3(2.6, 0, -1.8), Vector3(0, 0, -3.3)]:
+		for psi: float in [0.9, -2.2]:
+			var cam := _make()
+			var tb := _layout(&"back", at, psi)
+			for i in 90:
+				cam.set_grapple(&"back", tb[0], tb[1], psi)
+				cam.update_camera(DT, tb[0], tb[1])
+			cam.play_finish(&"submission", tb[0], tb[1])
+			# Seated for 1.5 s, 1.3 s to get up, then on his feet 1 m behind the loser.
+			var stand := tb[1] - Vector3(sin(psi), 0.0, cos(psi)) * GrappleData.POST_FIGHT_DISTANCE
+			var prev_pos := cam.base_position()
+			var prev_look := cam.base_look()
+			var ok := true
+			for i in 300:
+				var t := i * DT
+				var u := clampf((t - 1.5) / GrappleData.POST_FIGHT_STANDUP_TIME, 0.0, 1.0)
+				var w := tb[0].lerp(stand, u)
+				cam.set_grapple(&"back" if t < 1.5 else (&"standup" if u < 1.0 else &""), w, tb[1], psi)
+				cam.update_camera(DT, w, tb[1])
+				ok = ok and _check_frame(cam, prev_pos, prev_look, "sub stand f%d" % i)
+				prev_pos = cam.base_position()
+				prev_look = cam.base_look()
+				# His head is in the picture all the way up.
+				var head := w + Vector3(0, lerpf(0.95, 1.85, u), 0)
+				ok = ok and assert_head(cam, head, "%s %.1f t %.2f" % [at, psi, t])
+				if not ok:
+					break
+			assert_true(_on_screen(_screen(cam, stand + Vector3(0, 2.2, 0)), 0.02), "raised arms in frame")
+			assert_true(_on_screen(_screen(cam, tb[1] + Vector3(0, 0.2, 0)), 0.02), "loser in frame")
+			_done()
+
+
+func assert_head(cam: CameraController, head: Vector3, what: String) -> bool:
+	var s := _screen(cam, head)
+	var ok := _on_screen(s, 0.02)
+	assert_true(ok, "winner's head in frame, %s -> %s" % [what, s])
+	return ok
+
+
 func test_handheld_drift_is_subtle() -> void:
 	var cam := _make()
 	cam.handheld = true

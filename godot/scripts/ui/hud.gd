@@ -68,7 +68,12 @@ const GRAPPLE_EVENT_NAMES := {
 	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
 	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
 	&"standup": "STAND-UP", &"choke": "CHOKE LOCKED", &"choke_escape": "CHOKE ESCAPE",
-	&"evaded": "SLIPPED",
+	&"evaded": "SLIPPED", &"denied": "BLOCKED", &"held": "HELD",
+}
+## Position duel: name of the stopped transition (event `strike`) in front of "BLOCKED",
+## "COUNTERED" (blocked in time) or "HELD".
+const GRAPPLE_MOVE_NAMES := {
+	&"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP",
 }
 ## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
@@ -92,7 +97,8 @@ const HELP_RED: Array[String] = [
 	"hold [Q] body shots   hold [Space] block",
 	"[C] slip   + direction: duck / lean back",
 	"[E] clinch   [F] takedown / sprawl",
-	"[G] advance / escape / fight hands",
+	"ground: [G] + [A] [D] pass / escape   ([G] fight hands)",
+	"ground: hold [Space] + direction: block his move",
 ]
 const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
@@ -101,6 +107,7 @@ const HELP_BLUE: Array[String] = [
 	"[R Ctrl] + Num [1][2][7][8] special strikes",
 	"Num [.] body level   Num [+] slip",
 	"Num [/] clinch  [*] takedown  [-] advance",
+	"ground: hold [0] + direction: block his move",
 	"[R] reset  [F2] AI vs AI  [F3] perf  [F1] help",
 ]
 ## Controller help (PS4 / DualShock 4, see PadInput). `{sq}` `{tri}` `{x}` `{o}` become drawn
@@ -116,7 +123,8 @@ const HELP_PAD: Array[String] = [
 	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
 	"[R-STICK] flick ← → duck / lean back",
 	"hold [R2] + [R-STICK] flick: slip any way",
-	"ground: [R-STICK] ← → advance / escape / hands",
+	"ground: [R-STICK] ← → pass / escape / hands",
+	"ground: hold [R2] + [R-STICK] block his move",
 ]
 ## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
 const HINTS := {
@@ -129,9 +137,17 @@ const HINTS := {
 	&"top": ["[J] strike   [G] better position   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↑ stand up"],
 	&"top_choke": ["[G] choke   [J] strike   [E] stand up", "[R-STICK] ← → choke   {sq} strike   ↑ stand up"],
 	&"dive": ["[G] follow to the ground", "[R-STICK] ← → follow to the ground"],
+	# The position duel: hold the direction the opponent moves in / the counter window.
+	&"block_left": ["BLOCK IT!   hold [Space] + [A]", "BLOCK IT!   hold [R2] + [R-STICK] ←"],
+	&"block_right": ["BLOCK IT!   hold [Space] + [D]", "BLOCK IT!   hold [R2] + [R-STICK] →"],
+	&"block_up": ["BLOCK IT!   hold [Space] + [W]", "BLOCK IT!   hold [R2] + [R-STICK] ↑"],
+	&"block_down": ["BLOCK IT!   hold [Space] + [S]", "BLOCK IT!   hold [R2] + [R-STICK] ↓"],
+	&"counter": ["COUNTER!   [G] move now", "COUNTER!   [R-STICK] ← → move now"],
+	&"counter_guard": ["COUNTER!   [E] stand up   [F] sweep", "COUNTER!   [R-STICK] ↑ stand up   ↓ sweep"],
 }
 ## Hints that need an answer at once (red frame, pulsing).
-const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke"]
+const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke", &"block_left", &"block_right",
+	&"block_up", &"block_down", &"counter", &"counter_guard"]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
 const PAD_GLYPHS := {"sq": 0, "tri": 1, "x": 2, "o": 3}
@@ -278,6 +294,8 @@ var _hint_lines := {} # id -> [keyboard line, controller line]
 var _hint_sb: Array[StyleBoxFlat] = [] # [normal, urgent]
 var _hint: StringName = &""
 var _hint_pad := false
+## The position duel around the fighters.
+var _duel: GroundDuelView
 
 
 static func to_permille(v: float, max_v: float) -> int:
@@ -306,6 +324,11 @@ func _ready() -> void:
 	_root.theme = _theme
 	add_child(_root)
 
+	_duel = GroundDuelView.new()
+	_duel.name = "GroundDuel"
+	_duel.colors = [RED, BLUE]
+	_duel.font = _font_caps
+	_root.add_child(_duel)
 	_plates.append(_build_plate(false))
 	_plates.append(_build_plate(true))
 	_build_center_badge()
@@ -450,6 +473,14 @@ func current_hint() -> StringName:
 	return _hint
 
 
+## The position duel on the ground: arrows, shields and the counter window (GroundDuelView).
+## Call every frame; `centre` = middle of the fighters on the screen, `players` = bit 0 red,
+## bit 1 blue is played by a person.
+func update_ground_duel(on: bool, centre: Vector2, red: FighterCombatState, blue: FighterCombatState,
+		players: int, delta: float) -> void:
+	_duel.update(on, centre, red, blue, players, delta)
+
+
 ## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).
 static func grapple_label(state: StringName, top_corner: StringName) -> String:
 	var n: String = GRAPPLE_STATE_NAMES.get(state, String(state).replace("_", " ").to_upper())
@@ -536,6 +567,7 @@ func clear_events() -> void:
 		plate.next_popup = 0
 		plate.row_counter = 0
 	_active_popups = 0
+	_duel.clear()
 
 
 ## Number of popups currently showing (tests).
@@ -622,6 +654,11 @@ func _show_grapple_event(e: Object, type: StringName, attacker_corner: StringNam
 		text = GRAPPLE_STATE_NAMES.get(st, text)
 	elif type == &"clinch_break" and referee:
 		text = "BREAK"
+	elif type == &"denied" or type == &"held":
+		if type == &"denied" and bool(e.get(&"counter")):
+			text = "COUNTERED"
+		text = "%s %s" % [GRAPPLE_MOVE_NAMES.get(StringName(e.get(&"strike")), "MOVE"), text]
+	_show_duel_end(type, credit)
 	for i in 2:
 		# Line goes under the plate of the fighter it happened to (like hits); referee: both.
 		if credit < 2 and i == credit:
@@ -634,6 +671,19 @@ func _show_grapple_event(e: Object, type: StringName, attacker_corner: StringNam
 		p.tag_panel.visible = true
 		p.dmg.visible = false
 		_start_popup(p)
+
+
+## Tells the duel view how the transition behind a grapple event ended (credit: who won it).
+func _show_duel_end(type: StringName, credit: int) -> void:
+	if credit > 1:
+		return
+	match type:
+		&"denied":
+			_duel.ended(1 - credit, GroundDuelView.BLOCKED)
+		&"held":
+			_duel.ended(1 - credit, GroundDuelView.HELD)
+		&"position", &"sweep":
+			_duel.ended(credit, GroundDuelView.THROUGH)
 
 
 func _unhandled_input(event: InputEvent) -> void:

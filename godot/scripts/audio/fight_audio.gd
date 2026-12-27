@@ -213,8 +213,10 @@ func primary_sound(e: CombatEvent) -> StringName:
 			return &"slam"
 		&"sweep":
 			return &"body_fall"
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"standup", &"choke":
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"standup", &"choke", &"held":
 			return &"scramble"
+		&"denied":
+			return &"block_glove"
 	return &""
 
 
@@ -291,6 +293,12 @@ func on_combat_event(e: CombatEvent, positions: PackedVector3Array = PackedVecto
 		&"choke_escape":
 			play_at(&"scramble", mid, 0.0, 0.08)
 			crowd_shot(&"crowd_ooh", -3.0)
+		&"denied":
+			# The hands catch him; a timed block lands harder.
+			play_at(sound, mid, 1.5 if e.counter else -3.0, 0.05)
+			play_at(&"scramble", mid, -6.0, 0.08)
+		&"held":
+			play_at(sound, mid, -7.0, 0.08)
 		&"sprawl", &"stuffed":
 			play_at(&"scramble", mid, 2.0, 0.08)
 			play_at(&"gnp_thud", mid, -8.0, 0.06)

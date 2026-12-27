@@ -259,7 +259,7 @@ func test_advance_up_the_ladder_to_the_back() -> void:
 		f.a.commands.grapple = &"advance"
 		_step(f)
 		assert_eq(f.g.action_of(0), &"advance")
-		_run(f, GrappleData.ADVANCE_TIME)
+		_run(f, f.g.action_len_of(0))
 		assert_eq(f.g.state, expected)
 		_step(f)
 	var n := 0
@@ -279,8 +279,9 @@ func test_failed_advance_has_no_effect() -> void:
 	var f := _ground(&"side_control")
 	f.g.force_roll = 0.99
 	f.a.commands.grapple = &"advance"
-	_run(f, GrappleData.ADVANCE_TIME)
-	assert_eq(f.g.action_of(0), &"advance")
+	_step(f)
+	_run(f, f.g.action_len_of(0) * GrappleData.DENY_UNTIL)
+	assert_true(_has(f, &"held", 1), "too weak: held at the point where it would go through")
 	assert_true(f.g.action_ok_of(0) == false)
 	_step(f)
 	assert_eq(f.g.state, &"side_control")
@@ -292,7 +293,7 @@ func test_escape_one_rung_down() -> void:
 	f.b.commands.grapple = &"advance"
 	_step(f)
 	assert_eq(f.g.action_of(1), &"escape")
-	_run(f, GrappleData.ESCAPE_TIME - DT)
+	_run(f, f.g.action_len_of(1) - DT)
 	assert_eq(f.g.action_of(1), &"escape", "finished action visible for one step")
 	assert_eq(f.g.state, &"half_guard")
 	assert_true(f.g.action_ok_of(1), "outcome visible at the end")
@@ -306,7 +307,8 @@ func test_escape_one_rung_down() -> void:
 func test_sweep_swaps_roles() -> void:
 	var f := _ground(&"guard")
 	f.b.commands.grapple = &"takedown"
-	_run(f, GrappleData.SWEEP_TIME + DT)
+	_step(f)
+	_run(f, f.g.action_len_of(1))
 	assert_eq(f.g.state, &"half_guard")
 	assert_eq(f.g.top, 1)
 	assert_true(_has(f, &"sweep", 1))
@@ -321,7 +323,8 @@ func test_getup_and_disengage_return_to_free_at_one_metre() -> void:
 	var f := _ground(&"guard")
 	_run(f, 0.5)
 	f.b.commands.grapple = &"clinch"
-	_run(f, GrappleData.GETUP_TIME + DT)
+	_step(f)
+	_run(f, f.g.action_len_of(1))
 	assert_eq(f.g.state, &"standup")
 	assert_true(_has(f, &"standup", 1))
 	_run(f, GrappleData.STANDUP_TIME)
@@ -643,7 +646,7 @@ func test_escape_during_the_sink_does_not_erase_a_locked_choke() -> void:
 	_run(f, GrappleSystem.sink_time(f.a.attributes))
 	assert_true(f.g.choke_active)
 	assert_eq(f.g.action_of(1), &"", "the escape is lost when the choke locks")
-	_run(f, GrappleData.ESCAPE_TIME)
+	_run(f, GrappleData.ESCAPE_TIME * 1.5)
 	assert_eq(f.g.state, &"back")
 	assert_true(f.g.choke_active, "the choke is still on")
 
@@ -771,7 +774,8 @@ func test_slam_goes_through_the_damage_system() -> void:
 func test_sweep_from_half_guard_lands_in_guard_and_sweeps_cool_down() -> void:
 	var f := _ground(&"half_guard")
 	f.b.commands.grapple = &"takedown"
-	_run(f, GrappleData.SWEEP_TIME + DT)
+	_step(f)
+	_run(f, f.g.action_len_of(1))
 	assert_eq(f.g.state, &"guard", "sweep from half guard: new top in guard")
 	assert_eq(f.g.top, 1)
 	# The swept fighter (now bottom in guard) cannot sweep straight back.
@@ -798,7 +802,8 @@ func test_submission_skill_sinks_faster_and_holds_the_back() -> void:
 	assert_lt(GrappleSystem.sink_time(bjj), GrappleSystem.sink_time(wre) - 0.05, "BJJ sinks faster")
 	assert_gt(GrappleSystem.sink_chance(bjj, bjj, false), GrappleSystem.sink_chance(wre, bjj, false) + 0.2)
 	# Escaping the back of a choke specialist is harder than the plain hold.
-	var plain := GrappleData.ESCAPE_BASE - float(GrappleData.POSITION_HOLD[&"back"])
+	var plain := GrappleData.ESCAPE_BASE - float(GrappleData.POSITION_HOLD[&"back"]) \
+			+ (GrappleSystem.bottom_skill(bjj) - GrappleSystem.top_skill(bjj)) * GrappleData.ESCAPE_MUL
 	assert_close(GrappleSystem.escape_chance(bjj, bjj, &"back"),
 			maxf(plain - GrappleData.BACK_HOLD_SUB_MUL * 0.96, GrappleData.ESCAPE_MIN), 4)
 	var str: Dictionary = FighterAttributes.ARCHETYPES[&"striker"].attributes

@@ -22,7 +22,8 @@ extends Camera3D
 ##   spring, so state changes ease in and out over roughly 0.6-0.8 s. There are no cuts.
 ##
 ## Finish (play_finish): a slow push-in plus orbit for FINISH_DURATION seconds of real time.
-## reset() cancels it.
+## A submission ends on two seated fighters; when the winner gets up to celebrate, the shot
+## opens to the standing one. reset() cancels it.
 ##
 ## Time: the camera always runs on real (unscaled) time. update_camera() is fed the scaled
 ## _process delta, so it divides it by Engine.time_scale (capped at 0.1 s). During the finish it
@@ -78,8 +79,8 @@ const MAX_LIFT := 1.2
 ## Shot table: [height, distance, look height, fov].
 const SHOT_CLINCH := [3.0, 5.6, 1.25, 34.0]
 const SHOT_TAKEDOWN := [2.8, 5.1, 0.78, 34.0]
-const SHOT_GROUND := [2.35, 4.3, 0.38, 33.0]
-const SHOT_BACK := [2.0, 3.9, 0.42, 34.0]
+const SHOT_GROUND := [1.98, 3.5, 0.44, 33.0]
+const SHOT_BACK := [1.76, 3.3, 0.46, 34.0]
 const SHOT_STANDUP := [3.05, 6.0, 1.05, 34.5]
 const GROUND_HEAD_ANGLE := 0.61  ## rad (35 deg): rotation from the body's side towards the head
 const BACK_FRONT_ANGLE := 0.52  ## rad (30 deg): 3/4 front on back control
@@ -112,6 +113,9 @@ const FINISH_SUB_BODY := 2.0
 const FINISH_SUB_PITCH := 0.4
 const FINISH_SUB_ORBIT := 0.3
 const FINISH_MIN_DIST := 3.2
+## The winner of a submission gets up (GrappleData.POST_FIGHT_STANDUP_TIME 1.3 s): from the
+## seated shot to the standing one in this time (s).
+const FINISH_RISE_TIME := 1.2
 ## Wall-clock steps during the finish are capped at this (s) for the smoothing.
 const FINISH_MAX_STEP := 0.25
 
@@ -151,6 +155,7 @@ var _finish_active := false
 var _finish_kind: StringName = &""
 var _finish_t := 0.0
 var _finish_captured := false
+var _fin_up := 0.0  ## 0 = the winner of a submission is still seated, 1 = on his feet
 var _finish_winner := Vector3.ZERO
 var _finish_loser := Vector3.ZERO
 var _finish_loser_is_b := true
@@ -279,6 +284,7 @@ func play_finish(kind: StringName, winner_pos: Vector3, loser_pos: Vector3) -> v
 	_finish_kind = kind
 	_finish_t = 0.0
 	_finish_captured = false
+	_fin_up = 0.0
 	_finish_winner = winner_pos
 	_finish_loser = loser_pos
 	_fin_start_usec = Time.get_ticks_usec()
@@ -642,13 +648,18 @@ func _finish_shot(a: Vector3, b: Vector3, mid_x: float, mid_z: float, lx: float,
 	if not sub:
 		cx = lerpf(winner.x, loser.x, 0.55)  # the downed loser's body reaches further
 		cz = lerpf(winner.z, loser.z, 0.55)
-	var fov_e := FINISH_SUB_FOV if sub else FINISH_KO_FOV
-	var tall := FINISH_SUB_TALL if sub else FINISH_KO_TALL
-	var width := sep + (FINISH_SUB_BODY if sub else FINISH_KO_BODY)
+	var up := 1.0
+	if sub:
+		if not GrappleData.is_ground_state(_grapple):
+			_fin_up = minf(1.0, _fin_up + _fin_dt / FINISH_RISE_TIME)
+		up = smoothstep(0.0, 1.0, _fin_up)
+	var fov_e := lerpf(FINISH_SUB_FOV, FINISH_KO_FOV, up)
+	var tall := lerpf(FINISH_SUB_TALL, FINISH_KO_TALL, up)
+	var width := sep + lerpf(FINISH_SUB_BODY, FINISH_KO_BODY, up)
 	var tv := tan(deg_to_rad(fov_e) * 0.5)
 	var d_end := maxf(FINISH_MIN_DIST, maxf(tall * 0.5 / tv, width * 0.5 / (tv * FINISH_ASPECT)))
-	var ly_e := FINISH_SUB_LOOK if sub else FINISH_KO_LOOK
-	var h_e := ly_e + d_end * (FINISH_SUB_PITCH if sub else FINISH_KO_PITCH)
+	var ly_e := lerpf(FINISH_SUB_LOOK, FINISH_KO_LOOK, up)
+	var h_e := ly_e + d_end * lerpf(FINISH_SUB_PITCH, FINISH_KO_PITCH, up)
 	var ang_e := wrapf(_fin_angle0 + _fin_dir * orbit, -PI, PI)
 	# Stay inside the cage at the end when there is room; else film over the fence.
 	var limit := _ray_limit(cx, cz, sin(ang_e), cos(ang_e))

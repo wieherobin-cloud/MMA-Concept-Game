@@ -22,9 +22,12 @@ extends RefCounted
 ##   clinch by style (on its own, behind a combination, after eating a hit), dives on a
 ##   downed opponent, and sprawls on a shoot or a trip it sees in time (perception delay,
 ##   chance by level). In the clinch / on the ground it decides every `ground_think` s:
-##   break, trip, knees, advance, ground and pound, escape, get up, sweep, choke. While
-##   choked it holds block and fights the hands at the level's press rate. It never starts a
-##   grapple action while one of its own is still running.
+##   break, trip, knees, advance, ground and pound, escape, get up, sweep, choke. It blocks the
+##   opponent's transitions in the direction it sees (late, by the level's `deny` chance), uses
+##   the counter window after a timed block, goes to the side the opponent does not block and
+##   may plan a follow-up of its own transition. While choked it holds block and fights the
+##   hands at the level's press rate. While an action of its own runs it sends nothing but
+##   that follow-up.
 ##
 ## Deterministic: all randomness comes from its own seeded RandomNumberGenerator. No
 ## allocations per step.
@@ -58,6 +61,11 @@ const GROUND_RESERVE_MUL := 1.0
 ## On the ground it acts less often the closer its stamina is to the reserve: action weights
 ## x clamp((stamina - reserve) / FRESH_RANGE, 0, 1) (the idle weight stays), so it rests.
 const FRESH_RANGE := 25.0
+## Share of its transition after which it presses a planned follow-up.
+const CHAIN_AT := 0.6
+## Blocks a transition less often while hurt / while covering up from strikes.
+const DENY_HURT_MUL := 0.6
+const DENY_COVER_MUL := 0.55
 ## Hand fighting with less stamina than a press costs: rate x this.
 const EMPTY_PRESS_MUL := 0.3
 
@@ -106,6 +114,16 @@ var _defend_cooldown := 0.0
 ## Opponent's grapple action and its time, perceived late (same ring buffer as strikes).
 var _pgact: Array[StringName] = []
 var _pgtime := PackedFloat32Array()
+## The position duel: direction of the opponent's transition and of his block, seen late.
+var _pgdir: Array[StringName] = []
+var _pgdeny: Array[StringName] = []
+## Direction it blocks, time of the transition it already judged (-1 none), the counter window
+## already judged, and a planned follow-up of its own transition.
+var _deny_dir: StringName = &""
+var _judged_time := -1.0
+var _counter_judged := false
+var _punish_judged := false
+var _chain := false
 ## Planned standing grapple entry: &"" / &"shoot" / &"clinch" / &"dive".
 var grapple_plan: StringName = &""
 ## Announced shoot (level `tell`): seconds left, 0 = none.
@@ -139,6 +157,8 @@ func _init(p_archetype: StringName = &"striker", p_level: int = AIStyles.Level.N
 	_pphase.resize(BUFFER)
 	_pgact.resize(BUFFER)
 	_pgtime.resize(BUFFER)
+	_pgdir.resize(BUFFER)
+	_pgdeny.resize(BUFFER)
 	configure(p_archetype, p_level)
 	reset(seed)
 
@@ -193,6 +213,11 @@ func reset(seed: int) -> void:
 	_choke_cd = 0.0
 	_prev_choke = 0.0
 	_was_grappling = false
+	_deny_dir = &""
+	_judged_time = -1.0
+	_counter_judged = false
+	_punish_judged = false
+	_chain = false
 
 
 ## One fixed step. `me` / `opp` are combatants (see ARCHITECTURE.md); writes me.commands and
@@ -205,6 +230,9 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	cmd.strike = &""
 	cmd.block = false
 	cmd.grapple = &""
+	cmd.grapple_dir = &""
+	cmd.grapple_pace = params.pace
+	cmd.deny = &""
 	cmd.evade = &""
 	cmd.evade_grapple = &""
 	intent.set_to(0.0, 0.0, false)
@@ -290,6 +318,8 @@ func _record(opp: Variant) -> void:
 	_pphase[_head] = os.phase
 	_pgact[_head] = os.g_action
 	_pgtime[_head] = os.g_action_time
+	_pgdir[_head] = os.g_dir
+	_pgdeny[_head] = os.g_deny
 	_pel[_head] = os.elapsed
 	_pbody[_head] = 1 if os.level == &"body" else 0
 	_phurt[_head] = 1 if (os.rocked or os.body_hurt > 0.0 or os.stun > 0.0) else 0
@@ -618,6 +648,10 @@ func _enter_grapple_mode() -> void:
 	_g_cover = false
 	_seen_takedown = false
 	_seen_gact = &""
+	_deny_dir = &""
+	_judged_time = -1.0
+	_counter_judged = false
+	_chain = false
 	_press_timer = float(params.reaction) * 0.5
 	_g_think = _ground_interval()
 
@@ -771,7 +805,7 @@ func _grapple_step(dt: float, opp: Variant, cmd: CombatCommands, s: FighterComba
 		_clinch_step(cmd, s, os, p)
 	elif GrappleData.is_ground_state(gs):
 		if s.g_role == &"top":
-			_top_step(cmd, s, os, gs)
+			_top_step(cmd, s, os, gs, p)
 		else:
 			_bottom_step(dt, cmd, s, gs, p)
 	_prev_choke = s.g_choke
@@ -797,6 +831,90 @@ func _watch_grapple_strike(p: int) -> void:
 	else:
 		_seen_gact = &""
 	_seen_gtime = pt
+
+
+## The opponent's transition as it sees it: once per transition it decides whether it holds
+## the direction (level `deny` x the style's `mul`), sometimes the wrong one. Sets the block
+## and returns true while it holds on (it does nothing else then).
+func _block_transition(cmd: CombatCommands, s: FighterCombatState, p: int, mul: float) -> bool:
+	var dir := _pgdir[p]
+	if dir == &"" or s.g_counter > 0.0:
+		_judged_time = -1.0
+		_deny_dir = &""
+		return false
+	if _judged_time < 0.0 or _pgtime[p] < _judged_time:
+		var chance := float(params.deny) * mul * clampf(s.stamina / FRESH_RANGE, 0.3, 1.0)
+		if s.rocked or s.ground_hurt > 0:
+			chance *= DENY_HURT_MUL
+		if _g_cover or _g_block_timer > 0.0:
+			chance *= DENY_COVER_MUL
+		var r := _rng.randf()
+		_deny_dir = &""
+		if r < chance:
+			_deny_dir = dir
+		elif r < chance + float(params.deny_wrong):
+			_deny_dir = GrappleData.RIGHT if dir == GrappleData.LEFT else GrappleData.LEFT
+	_judged_time = _pgtime[p]
+	if _deny_dir == &"":
+		return false
+	cmd.block = true
+	cmd.deny = _deny_dir
+	return true
+
+
+## Uses the counter window after a timed block, by the level's ground_iq (judged once).
+func _takes_counter(s: FighterCombatState) -> bool:
+	if s.g_counter <= 0.0:
+		_counter_judged = false
+		return false
+	if _counter_judged:
+		return false
+	_counter_judged = true
+	return _rng.randf() < float(params.ground_iq)
+
+
+## Strikes the opponent while he is off balance after a stopped transition (judged once).
+func _punishes(os: FighterCombatState) -> bool:
+	if os.g_recover <= 0.0:
+		_punish_judged = false
+		return false
+	if _punish_judged:
+		return false
+	_punish_judged = true
+	return _rng.randf() < float(params.ground_iq)
+
+
+## Starts a transition: to the side the opponent does not block (by ground_iq), and plans a
+## follow-up by the level's `chain` chance.
+func _transition(cmd: CombatCommands, id: StringName, p: int) -> void:
+	cmd.grapple = id
+	cmd.grapple_dir = GrappleData.LEFT if _rng.randf() < 0.5 else GrappleData.RIGHT
+	var blocked := _pgdeny[p]
+	if blocked == cmd.grapple_dir and _rng.randf() < float(params.ground_iq):
+		cmd.grapple_dir = GrappleData.RIGHT if blocked == GrappleData.LEFT else GrappleData.LEFT
+	_chain = _rng.randf() < float(params.chain)
+
+
+## Presses the planned follow-up while its own transition runs.
+func _follow_up(cmd: CombatCommands, s: FighterCombatState, gs: StringName) -> void:
+	if not _chain or s.g_dir == &"" or s.g_action_time < CHAIN_AT * s.g_action_len:
+		return
+	_chain = false
+	if s.stamina < float(params.ground_floor) + GrappleData.ACTION_COST + GrappleData.CHAIN_COST:
+		return
+	var id: StringName = &"advance"
+	match s.g_action:
+		&"advance":
+			# Into the back the follow-up is the choke: only for a submission fighter.
+			if gs == &"mount" and float(style.top.back) < 2.0:
+				return
+		&"escape":
+			if GrappleData.ESCAPE_TO[gs] == &"guard":
+				id = &"takedown" if float(style.bottom.sweep) > float(style.bottom.getup) else &"clinch"
+		&"getup":
+			return
+	cmd.grapple = id
+	cmd.grapple_dir = GrappleData.LEFT if _rng.randf() < 0.5 else GrappleData.RIGHT
 
 
 func _fresh(s: FighterCombatState, reserve: float) -> float:
@@ -862,21 +980,26 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 	cmd.block = _g_cover or _g_block_timer > 0.0
 
 
-func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName) -> void:
+func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName, p: int) -> void:
 	# Choke cooldowns as the GrappleSystem keeps them (it does not expose them per fighter).
 	if s.g_action == &"choke_sink" and not _g_busy(s) and not s.g_action_ok:
 		_choke_cd = maxf(_choke_cd, GrappleData.SINK_FAIL_COOLDOWN)
 	if _prev_choke > 0.0 and s.g_choke <= 0.0 and gs == &"back":
 		_choke_cd = maxf(_choke_cd, GrappleData.CHOKE_BREAK_COOLDOWN)
-	if _g_busy(s) or s.g_choke > 0.0:
+	if _g_busy(s):
+		_follow_up(cmd, s, gs)
+		return
+	if s.g_choke > 0.0 or _block_transition(cmd, s, p, style.top.deny):
 		return
 	if _lets_up():
 		cmd.grapple = &"clinch"  # stands up again
 		return
+	var counter := _takes_counter(s)
+	var punish := _punishes(os)
 	# Timing (level): follow up at once on a new position (no time for the bottom to settle).
 	if s.g_time <= 1.5 * DT_NOMINAL and _rng.randf() < float(params.ground_iq):
 		_g_think = 0.0
-	if _g_think > 0.0:
+	if _g_think > 0.0 and not counter and not punish:
 		return
 	_g_think = _ground_interval()
 	var t: Dictionary = style.top
@@ -894,16 +1017,16 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 	if gs == &"back" or gs == &"mount":
 		adv *= float(params.finish)  # Easy rarely goes for the back and the choke
 	var fresh := _fresh(s, reserve)
-	if s.stamina < reserve + GrappleData.ACTION_COST:
-		adv = 0.0
+	if s.stamina < reserve + GrappleData.ACTION_COST and not counter:
+		adv = 0.0  # (a counter is free)
 	var gnp := float(t.gnp) * float(GrappleData.POSITION_STRIKE_MUL[gs])
 	if os.rocked or os.ground_hurt > 0:
 		gnp *= 2.0  # go for the finish
 		fresh = maxf(fresh, 0.6)
 	if s.stamina < GrappleData.STRIKE_COST + 2.0:
 		gnp = 0.0
-	adv *= fresh
-	gnp *= fresh
+	adv *= maxf(fresh, 0.5) if counter else fresh
+	gnp *= maxf(fresh, 0.5) if punish else fresh
 	# Timing (level): advance on a covering or tired opponent, strike an open one.
 	var iq: float = params.ground_iq
 	var covering := os.guard >= GrappleData.COVER_THRESHOLD
@@ -914,8 +1037,11 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 	if os.stamina < 0.3 * os.max_stamina:
 		adv *= 1.0 + iq
 	var k := _pick3(adv, gnp, t.standup, t.idle)
+	if (counter or punish) and adv + gnp > 0.0:
+		# He is off balance: move on (free after a timed block) or hit him.
+		k = _pick3(adv * 1.5 if counter else 0.0, gnp, 0.0, 0.0)
 	if k == 0:
-		cmd.grapple = &"advance"
+		_transition(cmd, &"advance", p)
 	elif k == 1:
 		var r := _rng.randf()
 		cmd.body_level = false
@@ -950,10 +1076,13 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 	_press_timer = float(params.reaction) * 0.5
 	_watch_grapple_strike(p)
 	if _g_busy(s):
+		_follow_up(cmd, s, gs)
+		return
+	if _block_transition(cmd, s, p, style.bottom.deny):
 		return
 	var iq: float = params.ground_iq
-	# Timing (level): move while the top is busy with a strike.
-	var scramble := _g_strike_seen and _rng.randf() < iq * 0.8
+	# Timing (level): move while the top is busy with a strike, or off balance after a block.
+	var scramble := (_g_strike_seen and _rng.randf() < iq * 0.8) or _takes_counter(s)
 	if scramble:
 		_g_think = 0.0
 	if _g_think <= 0.0:
@@ -983,15 +1112,15 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 			var total := esc + getup + sweep + up + idle
 			var r := _rng.randf() * total
 			if r < esc:
-				cmd.grapple = &"advance"
+				_transition(cmd, &"advance", p)
 				return
 			r -= esc
 			if r < getup:
-				cmd.grapple = &"clinch"
+				_transition(cmd, &"clinch", p)
 				return
 			r -= getup
 			if r < sweep:
-				cmd.grapple = &"takedown"
+				_transition(cmd, &"takedown", p)
 				return
 			r -= sweep
 			if r < up:

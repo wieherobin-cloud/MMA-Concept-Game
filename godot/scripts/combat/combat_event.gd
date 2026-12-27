@@ -11,6 +11,8 @@ extends RefCounted
 ## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state),
 ## &"sprawl" (&""; attacker = the shooter), &"stuffed" (&""), &"position" (new state, after an
 ## advance or escape), &"sweep" (new state), &"standup" (&""; referee: attacker -1),
+## &"denied" (the blocked transition; attacker = the blocker, `counter` = timed: his counter
+## window opens), &"held" (the transition that failed; attacker = the opponent who held it),
 ## &"choke" (&"", locked), &"choke_escape" (&""; attacker = the defender who escaped),
 ## &"submission" (&"rnc", fight over). Grapple strikes give &"hit" / &"blocked" with
 ## `strike` = the grapple strike id (&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee",

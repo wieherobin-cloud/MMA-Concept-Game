@@ -152,6 +152,21 @@ func test_pad_navigation_without_mouse() -> void:
 	_done(m)
 
 
+## Somebody who only presses Enter gets into a fight against the default opponent.
+func test_enter_alone_leads_into_the_fight() -> void:
+	var m := _menu()
+	var spy := _spy(m)
+	m.show_title()
+	for i in 4:
+		_key(m, KEY_ENTER)
+		assert_eq(spy.count("fight_requested"), 0, "press %d is still a choice" % (i + 1))
+	assert_eq((_focus(m) as Button).text, "FIGHT", "red, blue, control, then FIGHT")
+	_key(m, KEY_ENTER)
+	assert_eq(spy.count("fight_requested"), 1)
+	assert_eq(spy.last("fight_requested"), [&"striker", &"striker", &"ai", AIStyles.Level.NORMAL], "the level is untouched")
+	_done(m)
+
+
 func test_title_signals() -> void:
 	var m := _menu()
 	var spy := _spy(m)

@@ -163,6 +163,14 @@ var g_action_time: float = 0.0
 var prev_g_action_time: float = 0.0
 var g_action_len: float = 0.0
 var g_action_ok: bool = false
+## The position duel (GrappleSystem): direction of the own running transition (&"" none) and
+## whether it can still be blocked, the direction this fighter blocks, the seconds left of his
+## counter window, and the seconds he is off balance after a stopped transition.
+var g_dir: StringName = &""
+var g_open: bool = false
+var g_deny: StringName = &""
+var g_counter: float = 0.0
+var g_recover: float = 0.0
 var g_landing: StringName = &""
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
@@ -260,6 +268,11 @@ func reset() -> void:
 	prev_g_action_time = 0.0
 	g_action_len = 0.0
 	g_action_ok = false
+	g_dir = &""
+	g_open = false
+	g_deny = &""
+	g_counter = 0.0
+	g_recover = 0.0
 	g_landing = &""
 	g_choke = 0.0
 	prev_g_choke = 0.0
@@ -345,6 +358,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.grapple_action_len = g_action_len
 	out.grapple_action_ok = g_action_ok
 	out.grapple_landing = g_landing
+	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
 	if g_role == &"bottom" and GrappleData.is_ground_state(g_state):

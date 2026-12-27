@@ -1,7 +1,8 @@
 extends TestCase
 ## Animation quality measurements (docs/animation_specialist.md): pops in transitions,
-## strike speed at contact, guard return, visual contact with the opponent and foot
-## sliding. Every test prints its numbers, so the same file measures "before" and "after".
+## strike speed at contact, guard return and visual contact with the opponent (the footwork has
+## its own file, test_footwork.gd). Every test prints its numbers, so the same file measures
+## "before" and "after".
 
 const TC := preload("res://tests/test_character.gd")
 const DT := 1.0 / 60.0
@@ -235,67 +236,6 @@ static func _entry_gap(p: Vector3, c: Vector3, d: Vector3, r: float) -> float:
 	if lat >= r:
 		return p.distance_to(c) - r
 	return along - sqrt(r * r - lat * lat)
-
-
-## Planted-foot sliding: mean horizontal world speed of a foot while it is on the mat.
-func test_planted_feet_do_not_slide() -> void:
-	var cases := [
-		["forward", 1.6, 0.0, &""], ["lateral", 0.0, 1.6, &""], ["diagonal", 1.1, 1.1, &""],
-		["backward", -1.4, 0.0, &""], ["backward fast", -1.7, 0.0, &""],
-		["jab while walking", 1.4, 0.0, &"jab"],
-	]
-	var worst_stretch := 0.0
-	var worst := 0.0
-	for c: Array in cases:
-		var v := _make(&"striker", false)
-		var a := CombatAnimState.new()
-		var fwd: float = c[1]
-		var right: float = c[2]
-		var root := Vector3.ZERO
-		var vel := Vector3(-right, 0.0, fwd)
-		var prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-		var sum := 0.0
-		var n := 0
-		v.update_visual(DT, 0.0, 0.0, a)
-		var base_y: Array[float] = [0.0, 0.0]
-		for s in 2:
-			base_y[s] = (TC.pose_global(v.skeleton, v.rig.b_foot[s]).origin * v.height_scale).y
-		var a0 := TC.pose_global(v.skeleton, v.rig.b_foot[0]).origin
-		var a1 := TC.pose_global(v.skeleton, v.rig.b_foot[1]).origin
-		var stance_len := Vector2(a0.x - a1.x, a0.z - a1.z).length() * v.height_scale
-		var stretch := 0.0
-		for k in 240:
-			var t := k * DT
-			if c[3] != &"":
-				var def: Dictionary = StrikeData.STRIKES[c[3]]
-				var period := StrikeData.strike_duration(def) + 0.2
-				var st := fmod(t, period)
-				a.strike = c[3] if st < StrikeData.strike_duration(def) else &""
-				a.strike_time = st
-			root += vel * DT
-			v.update_visual(DT, fwd, right, a)
-			for s in 2:
-				var ank := TC.pose_global(v.skeleton, v.rig.b_foot[s]).origin * v.height_scale
-				var w := root + ank
-				if k > 60 and ank.y < base_y[s] + 0.003:
-					var sp := Vector2(w.x - prev[s].x, w.z - prev[s].z).length() / DT
-					sum += sp
-					n += 1
-				prev[s] = w
-			if k > 60:
-				var f0 := TC.pose_global(v.skeleton, v.rig.b_foot[0]).origin
-				var f1 := TC.pose_global(v.skeleton, v.rig.b_foot[1]).origin
-				stretch = maxf(stretch, Vector2(f0.x - f1.x, f0.z - f1.z).length() * v.height_scale - stance_len)
-		var mean := sum / maxf(n, 1.0)
-		if c[3] == &"":
-			worst_stretch = maxf(worst_stretch, stretch)
-		print("  %-18s planted-foot slide %.3f m/s (body %.2f m/s, %d samples), stance stretched by up to %.3f m" % [c[0], mean, vel.length(), n, stretch])
-		worst = maxf(worst, mean / vel.length())
-		v.free()
-	print("  worst slide: %.0f %% of body speed" % (worst * 100.0))
-	assert_lt(worst, 0.09, "planted feet slide at %.0f %% of body speed" % (worst * 100.0))
-	print("  worst stance stretch while moving: %.3f m" % worst_stretch)
-	assert_lt(worst_stretch, 0.2, "no lunge: the stance stretches by %.3f m mid-step" % worst_stretch)
 
 
 ## Hybrid clip layer (UAL1 in goal space): KO fall, hit recoil and idle stay continuous,

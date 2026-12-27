@@ -162,6 +162,8 @@ func test_grapple_hints() -> void:
 		assert_eq(GrappleHints.hint(me, op, false), st[1])
 	me.g_choke = 0.3
 	assert_eq(GrappleHints.hint(me, op, false), &"choke")
+	me.g_choke = 0.0
+	_check_duel_hints(me, op)
 	for id: StringName in Hud.HINTS:
 		for pad in [false, true]:
 			h.set_hint(id, pad)
@@ -172,4 +174,111 @@ func test_grapple_hints() -> void:
 			assert_eq(n, 1, "one line for %s" % id)
 	h.set_hint(&"", false)
 	assert_false(h._hint_panel.visible)
+	h.free()
+
+
+## The position duel: hold the direction he moves in, while it can still be blocked and the own
+## hands are free; then the counter window.
+func _check_duel_hints(me: FighterCombatState, op: FighterCombatState) -> void:
+	me.g_state = &"guard"
+	op.g_state = &"guard"
+	op.g_role = &"top"
+	for d: StringName in [&"left", &"right", &"up", &"down"]:
+		op.g_dir = d
+		op.g_open = true
+		assert_eq(GrappleHints.hint(me, op, false), StringName("block_" + d))
+	op.g_open = false
+	assert_eq(GrappleHints.hint(me, op, false), &"guard", "gone through: nothing left to block")
+	op.g_open = true
+	me.g_dir = &"up"
+	assert_eq(GrappleHints.hint(me, op, false), &"guard", "both move: no hands free to block")
+	me.g_dir = &""
+	me.g_recover = 0.3
+	assert_eq(GrappleHints.hint(me, op, false), &"guard", "off balance")
+	me.g_recover = 0.0
+	op.g_dir = &""
+	op.g_open = false
+	me.g_counter = 0.5
+	assert_eq(GrappleHints.hint(me, op, false), &"counter_guard")
+	me.g_state = &"mount"
+	assert_eq(GrappleHints.hint(me, op, false), &"counter")
+	me.g_role = &"top"
+	assert_eq(GrappleHints.hint(me, op, false), &"counter")
+	me.g_state = &"back"
+	assert_eq(GrappleHints.hint(me, op, false), &"top_choke", "from the back the next step is the choke")
+
+
+## Stopped transitions in the feed: the corner that stopped it, under the plate of the other.
+func test_denied_and_held_in_the_feed() -> void:
+	var h := _hud()
+	var e := Ev.new()
+	e.type = &"denied"
+	e.attacker = 1
+	e.strike = &"advance"
+	h.show_combat_event(e, &"blue")
+	e.counter = true
+	e.strike = &"sweep"
+	h.show_combat_event(e, &"blue")
+	e.type = &"held"
+	e.counter = false
+	e.strike = &"getup"
+	h.show_combat_event(e, &"blue")
+	assert_eq(_visible_popups(h, 0), ["BLUE|PASS BLOCKED", "BLUE|SWEEP COUNTERED", "BLUE|GET-UP HELD"] as Array[String])
+	assert_eq(_visible_popups(h, 1), [] as Array[String])
+	h.free()
+
+
+## Arrows, shields and the counter ring show only while there is something to show, and stay
+## inside the screen wherever the fighters are.
+func test_ground_duel_view() -> void:
+	var h := _hud()
+	var v := h._duel
+	v.size = Vector2(1920, 1080)
+	var attrs: Dictionary = FighterAttributes.ARCHETYPES[&"striker"].attributes
+	var r := FighterCombatState.new(attrs)
+	var b := FighterCombatState.new(attrs)
+	var mid := Vector2(960, 560)
+	h.update_ground_duel(true, mid, r, b, 1, 0.016)
+	assert_false(v.is_showing(), "nobody moves")
+	r.g_dir = &"left"
+	r.g_open = true
+	r.g_action = &"advance"
+	r.g_action_len = 1.0
+	r.g_action_time = 0.5 * GrappleData.DENY_UNTIL
+	h.update_ground_duel(true, mid, r, b, 1, 0.016)
+	assert_true(v.is_showing(), "arrow")
+	assert_near(v._fill[0], 0.5, 0.001, "half of the time to block is over")
+	assert_true(v.spot(&"left").x < mid.x and v.spot(&"right").x > mid.x)
+	assert_true(v.spot(&"up").y < mid.y and v.spot(&"down").y > mid.y)
+	# Both to the same side: the second arrow (with its name) gets a place of its own.
+	b.g_dir = &"left"
+	b.g_open = true
+	b.g_action = &"escape"
+	b.g_action_len = 1.0
+	h.update_ground_duel(true, mid, r, b, 1, 0.016)
+	assert_eq([v._lane[0], v._lane[1]], [0, 1])
+	assert_gt(v.spot(&"left", 1).y - v.spot(&"left", 0).y, 2.0 * GroundDuelView.ARROW + 30.0)
+	b.g_dir = &""
+	b.g_open = false
+	b.g_action = &""
+	# The transition is over: its arrow lingers for a moment, then everything is gone.
+	r.g_dir = &""
+	v.ended(0, GroundDuelView.BLOCKED)
+	h.update_ground_duel(true, mid, r, b, 1, 0.016)
+	assert_true(v.is_showing(), "ghost")
+	h.update_ground_duel(true, mid, r, b, 1, GroundDuelView.GHOST_TIME)
+	assert_false(v.is_showing())
+	# The counter ring is for people only.
+	b.g_counter = 0.5
+	h.update_ground_duel(true, mid, r, b, 1, 0.016)
+	assert_false(v.is_showing(), "blue is the AI")
+	h.update_ground_duel(true, mid, r, b, 3, 0.016)
+	assert_true(v.is_showing())
+	h.update_ground_duel(false, mid, r, b, 3, 0.016)
+	assert_false(v.is_showing(), "not on the ground")
+	# Fighters at the edge of the picture.
+	for c: Vector2 in [Vector2(-300, -100), Vector2(2300, 1500)]:
+		h.update_ground_duel(true, c, r, b, 1, 0.016)
+		for d: StringName in [&"left", &"right", &"up", &"down"]:
+			assert_true(Rect2(0, 0, 1920, 1080).grow(-GroundDuelView.ARROW).has_point(v.spot(d)), "%s at %s" % [d, c])
 	h.free()

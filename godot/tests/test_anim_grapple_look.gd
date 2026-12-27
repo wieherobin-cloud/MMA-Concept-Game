@@ -69,7 +69,7 @@ static func scenarios() -> Array[Dictionary]:
 			grips = [[0, 0, &"chest"], [0, 1, &"chest"]] })
 	s.append({ n = "back_choke", st = &"back", ra = &"top", rb = &"bottom", prev = &"takedown",
 			aa = &"choking", a0 = 0.6, al = 5.0, T = 1.5, choke = 0.6, ba = &"hand_fight", b0 = 1.38, bl = 0.3,
-			grips = [[0, 1, &"neck", &"fore"], [0, 1, &"upper_l", &"self"], [0, 0, &"head"], [1, 0, &"forearm"], [1, 1, &"forearm"]] })
+			grips = [[0, 1, &"neck", &"fore"], [0, 0, &"fore_r", &"self"], [1, 0, &"forearm"], [1, 1, &"forearm"]] })
 	s.append({ n = "mount_punch", st = &"mount", ra = &"top", rb = &"bottom", prev = &"takedown",
 			aa = &"g_punch", a0 = 0.6, al = 0.43, T = 0.78, grips = [[0, 1, &"head"]] })
 	s.append({ n = "mount_elbow", st = &"mount", ra = &"top", rb = &"bottom", prev = &"takedown",
@@ -81,16 +81,17 @@ static func scenarios() -> Array[Dictionary]:
 ## Position techniques at the end of each key phase: [state, action, actor (0 = top A,
 ## 1 = bottom B), duration, [[u, grips], ...]].
 const TECHS := [
-	[&"guard", &"getup", 1, 1.0, [[0.3, [[1, 0, &"upper_r"]]], [0.62, []], [0.95, []]]],
+	[&"guard", &"getup", 1, 0.9, [[0.25, [[1, 0, &"upper_r"]]], [0.5, []], [0.96, []]]],
 	[&"side_control", &"escape", 1, 0.8, [[0.35, [[1, 0, &"hips"], [1, 1, &"neck"]]], [0.8, [[1, 0, &"hips"], [1, 1, &"neck"]]]]],
 	[&"half_guard", &"escape", 1, 0.8, [[0.4, []], [0.8, []]]],
 	[&"mount", &"escape", 1, 0.8, [[0.3, [[1, 0, &"forearm"], [1, 1, &"forearm"]]], [0.75, [[1, 0, &"thigh"], [1, 1, &"hips"]]]]],
-	[&"back", &"escape", 1, 0.8, [[0.4, [[1, 0, &"forearm"], [1, 1, &"forearm"]]], [0.85, []]]],
+	[&"back", &"escape", 1, 0.8, [[0.37, [[1, 0, &"forearm"], [1, 1, &"glove"]]], [0.9, []]]],
 	[&"guard", &"sweep", 1, 0.7, [[0.35, [[1, 0, &"back"]]], [0.8, [[1, 0, &"back"]]]]],
 	[&"half_guard", &"sweep", 1, 0.7, [[0.35, [[1, 0, &"back"]]], [0.85, [[1, 0, &"back"], [1, 1, &"thigh"]]]]],
 	[&"guard", &"advance", 0, 0.7, [[0.35, [[0, 0, &"thigh"], [0, 1, &"thigh"]]], [0.8, [[0, 1, &"head"], [0, 0, &"chest"]]]]],
 	[&"half_guard", &"advance", 0, 0.7, [[0.4, [[0, 1, &"head"]]], [0.8, [[0, 1, &"head"], [0, 0, &"hips"]]]]],
 	[&"side_control", &"advance", 0, 0.7, [[0.4, []], [0.8, []]]],
+	[&"mount", &"advance", 0, 0.9, [[0.3, [[0, 1, &"chest"]]], [0.46, [[0, 1, &"chest"], [0, 0, &"head"]]], [0.64, [[0, 1, &"chest"]]], [0.81, [[0, 0, &"chest"], [0, 1, &"chest"]]], [0.97, [[0, 0, &"chest"], [0, 1, &"chest"]]]]],
 ]
 
 
@@ -232,6 +233,10 @@ static func bc_parts(name: StringName) -> PackedInt32Array:
 			return PackedInt32Array([BC.UPPER_R])
 		&"forearm":
 			return PackedInt32Array([BC.FORE_L, BC.FORE_R])
+		&"fore_r":
+			return PackedInt32Array([BC.FORE_R])
+		&"glove":
+			return PackedInt32Array([BC.GLOVE_L, BC.GLOVE_R])
 	return PackedInt32Array()
 
 
@@ -315,6 +320,8 @@ func run(d: Dictionary, va: FighterVisual, vb: FighterVisual) -> Dictionary:
 	var t := 0.0
 	var pen := 0.0
 	var low := INF
+	var fast := 0.0
+	var arm: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 	while t < T - 1e-6:
 		var step := minf(dt, T - t)
 		t += step
@@ -339,6 +346,12 @@ func run(d: Dictionary, va: FighterVisual, vb: FighterVisual) -> Dictionary:
 		fill_opp(vs, anims)
 		for i in 2:
 			vs[i].update_visual(step, 0.0, 0.0, anims[i])
+			var fist := fist_w(vs[i], 1)
+			var elbow := bone_w(vs[i], vs[i].rig.b_lower[1]).origin
+			if anims[i].grapple_action != &"" and anims[i].grapple_action_time > dt:
+				fast = maxf(fast, maxf(fist.distance_to(arm[i]), elbow.distance_to(arm[i + 2])) / step)
+			arm[i] = fist
+			arm[i + 2] = elbow
 		if t > 0.3 * T:
 			pen = maxf(pen, torso_pen(va, vb))
 		low = minf(low, minf(lowest(va), lowest(vb)))
@@ -353,7 +366,7 @@ func run(d: Dictionary, va: FighterVisual, vb: FighterVisual) -> Dictionary:
 			gr.append(elbow_gap(hv, int(g[1]), bv, g[2]))
 			continue
 		gr.append(fore_gap(hv, int(g[1]), bv, g[2]) if mode == &"fore" else grip_gap(hv, int(g[1]), bv, g[2]))
-	return { pen = pen, low = low, grips = gr, end_pen = torso_pen(va, vb),
+	return { pen = pen, low = low, grips = gr, end_pen = torso_pen(va, vb), fast = fast,
 			lift = Vector2(va.animator.root_xf.origin.y, vb.animator.root_xf.origin.y),
 			low_bones = "%s/%s" % [lowest_name(va), lowest_name(vb)] }
 
@@ -390,6 +403,75 @@ func test_grapple_look_grips_contact_and_mat() -> void:
 			assert_true(ok, "%s: grip %s hand %d on %s gap %.3f m" % [d.n, "AB"[int(gl[i][0])], gl[i][1], gl[i][2], gap])
 
 
+## Body sizes that meet: smallest top on the tallest bottom, the other way round, even.
+const SIZES := [[&"wrestler", &"bjj"], [&"bjj", &"wrestler"], [&"striker", &"striker"]]
+## A strike has landed when fist, elbow or knee is this close to the surface at the impact...
+const HIT_TOL := 0.045
+## ... and a blow to the body may press this far into the soft part.
+const HIT_PRESS := 0.05
+## Fastest fist / elbow of the striking arm (m/s): a hard punch, not a jump of the pose.
+const HIT_SPEED := 12.5
+## Highest place for the lower side of the head of a fighter flat on his back (m).
+const HEAD_ON_MAT := 0.09
+
+
+## Every strike in a hold arrives: at its impact the fist, the elbow or the knee is on the
+## part it is thrown at, the bodies do not sink into each other for it, and the arm gets
+## there at the speed of a punch.
+func test_strikes_in_a_hold_land_on_the_body() -> void:
+	for pair: Array in SIZES:
+		var va := _make(pair[0])
+		var vb := _make(pair[1])
+		var who := "%s on %s" % pair
+		for st: StringName in GrapplePoses.GROUND_STATES:
+			for id: StringName in [&"g_punch", &"g_elbow", &"g_body"]:
+				if st != &"guard" or id != &"g_elbow":  # (that one is thrown as a punch)
+					_check_hit(st, id, 0, va, vb, who)
+		_check_hit(&"guard", &"g_up_punch", 1, va, vb, who)
+		_check_hit(&"clinch", &"short_punch", 0, va, vb, who)
+		_check_hit(&"clinch", &"knee", 0, va, vb, who)
+
+
+func _check_hit(st: StringName, id: StringName, actor: int, va: FighterVisual, vb: FighterVisual, pair: String) -> void:
+	var data: Dictionary = GrappleData.STRIKES[id]
+	var stands := st == &"clinch"
+	var d := { n = id, st = st, ra = &"control" if stands else &"top", rb = &"held" if stands else &"bottom",
+			prev = &"" if stands else &"takedown", T = 0.6 + float(data.windup) + 0.001, grips = [] }
+	var k := "a" if actor == 0 else "b"
+	d[k + "a"] = id
+	d[k + "0"] = 0.6
+	d[k + "l"] = float(data.windup) + float(data.recovery)
+	var r := run(d, va, vb)
+	var by: FighterVisual = va if actor == 0 else vb
+	var on: FighterVisual = vb if actor == 0 else va
+	var to: StringName = &"head" if data.zone == &"head" else &"chest"
+	var gap := 0.0
+	match id:
+		&"g_elbow":
+			gap = elbow_gap(by, 1, on, to)
+		&"knee":
+			gap = minf(bc_gap(by, BodyCollision.THIGH_R, on, to), bc_gap(by, BodyCollision.SHIN_R, on, to))
+		_:
+			gap = grip_gap(by, 1, on, to)
+	var who := "%s %s, %s" % [st, id, pair]
+	print("  hit %-44s gap %+.3f pen %.3f arm %.1f m/s" % [who, gap, r.end_pen, r.fast])
+	assert_true(gap < HIT_TOL and gap > -(HIT_TOL if to == &"head" else HIT_PRESS), "%s: %.3f m off the %s" % [who, gap, to])
+	assert_lt(r.end_pen, PEN_TOL, "%s: torso interpenetration %.3f m" % [who, r.end_pen])
+	assert_lt(r.fast, HIT_SPEED, "%s: arm moves %.1f m/s" % [who, r.fast])
+
+
+## A fighter flat on his back lays his head down (it used to hover a hand's breadth up).
+func test_head_of_the_lying_fighter_rests_on_the_mat() -> void:
+	for pair: Array in SIZES:
+		var va := _make(pair[0])
+		var vb := _make(pair[1])
+		for st: StringName in [&"half_guard", &"side_control", &"mount"]:
+			run({ n = st, st = st, ra = &"top", rb = &"bottom", prev = &"takedown", T = 1.0 }, va, vb)
+			var c: Array = part(vb, &"head")[0]
+			var y: float = minf(c[0].y, c[1].y) - float(c[2])
+			assert_true(y > -0.02 and y < HEAD_ON_MAT, "%s, %s on %s: head %.3f m above the mat" % [st, pair[0], pair[1], y])
+
+
 ## Surface gap of the elbow tip (elbow joint + forearm radius) to a body part.
 static func elbow_gap(hand: FighterVisual, s: int, body: FighterVisual, name: StringName) -> float:
 	var e := bone_w(hand, hand.rig.b_lower[s]).origin
@@ -410,9 +492,11 @@ static func lowest_name(v: FighterVisual) -> String:
 	return nm
 
 
-## Largest per-frame bone move (m, 60 fps) of the actor through hold -> technique ->
-## outcome step -> next state (success) or back to the hold (failure).
-func tech_flow(e: Array, ok: bool, va: FighterVisual, vb: FighterVisual) -> float:
+## Largest per-frame bone move (m, 60 fps) of both fighters through hold -> technique ->
+## outcome step -> next state (`stop` >= 1), or stopped (blocked / held) at progress `stop`
+## and back into the hold.
+func tech_flow(e: Array, stop: float, va: FighterVisual, vb: FighterVisual) -> float:
+	var ok := stop >= 1.0
 	var st: StringName = e[0]
 	var id: StringName = e[1]
 	var actor := int(e[2])
@@ -459,7 +543,7 @@ func tech_flow(e: Array, ok: bool, va: FighterVisual, vb: FighterVisual) -> floa
 			a.grapple_role = role
 			a.grapple_action = &""
 			a.grapple_action_ok = false
-			if i == actor and ta >= 0.0 and ta <= al + dt * 1.01:
+			if i == actor and ta >= 0.0 and ta <= al * minf(stop, 1.0) + dt * 1.01:
 				a.grapple_action = id
 				a.grapple_action_time = minf(ta, al)
 				a.grapple_action_len = al
@@ -491,17 +575,164 @@ func tech_flow(e: Array, ok: bool, va: FighterVisual, vb: FighterVisual) -> floa
 
 ## Techniques move in one piece: no pop entering, inside, or leaving them (success into
 ## the next state, failure back into the hold). Measured per frame at 60 fps.
+## The choke is one only when the forearm lies across the FRONT of the throat: from his right
+## to the left side of the neck, in front of it (contact alone would also pass behind it).
+func test_choking_forearm_lies_across_the_front_of_the_throat() -> void:
+	var va := _make(ARCH_A)
+	var vb := _make(ARCH_B)
+	for d in scenarios():
+		if d.n != "back_choke":
+			continue
+		run(d, va, vb)
+		var bc := BodyCollision.new()
+		assert_true(bc._load(0, va) and bc._load(1, vb), "bodies loaded")
+		var x: BodyCollision.Body = bc._bodies[0]
+		var y: BodyCollision.Body = bc._bodies[1]
+		var neck := y.a[BodyCollision.NECK].lerp(y.b[BodyCollision.NECK], 0.5)
+		var to_chest := (BodyCollision.world_xf(vb).basis * vb.model.transform.basis * vb.rig.chest_xf.basis).orthonormalized().inverse()
+		# Forearm in the frame of his chest (x = his left, z = front), seen from his neck.
+		var e := to_chest * (x.a[BodyCollision.FORE_R] - neck)
+		var w := to_chest * (x.b[BodyCollision.FORE_R] - neck)
+		assert_true((e.x < 0.0) != (w.x < 0.0), "forearm crosses the neck line (x %.2f .. %.2f)" % [e.x, w.x])
+		var c := e.lerp(w, clampf(e.x / (e.x - w.x), 0.0, 1.0)) if absf(e.x - w.x) > 0.001 else e
+		assert_gt(c.z, 0.05, "forearm in front of the throat (z %.3f m)" % c.z)
+		assert_lt(absf(c.y), 0.08, "forearm at the height of the throat (y %.3f m)" % c.y)
+
+
 func test_techniques_flow_without_pops() -> void:
 	var va := _make(ARCH_A)
 	var vb := _make(ARCH_B)
 	for e: Array in TECHS:
-		for ok: bool in [true, false]:
-			var w := tech_flow(e, ok, va, vb)
-			print("  flow %-13s %-8s %-7s max %.3f m/frame (%s)" % [e[0], e[1], "success" if ok else "fail", w, flow_where])
-			assert_lt(w, FLOW_MAX, "%s %s %s: bone moved %.3f m in one frame" % [e[0], e[1], ok, w])
+		# Success, held at the last moment, blocked early and half way.
+		for stop: float in [1.0, GrappleData.DENY_UNTIL, 0.3, 0.5]:
+			var w := tech_flow(e, stop, va, vb)
+			print("  flow %-13s %-8s %.2f max %.3f m/frame (%s)" % [e[0], e[1], stop, w, flow_where])
+			assert_lt(w, FLOW_MAX, "%s %s to %.2f: bone moved %.3f m in one frame" % [e[0], e[1], stop, w])
 
 
 ## Body bones for the flow check: no finger / toe-tip marker bones.
+## Techniques that follow each other, as GrappleSystem plays them: the top's chain of passes,
+## the bottom's escapes, a block answered by the other fighter's move (which starts while
+## the stopped technique still relaxes), and a second try.
+## [state, [[id, actor (0 = top A, 1 = bottom B), length, stop (as in tech_flow), gap before], ...]]
+const CHAINS := [
+	[&"guard", [[&"advance", 0, 0.8, 1.0, 0.4], [&"advance", 0, 0.8, 1.0, 0.0], [&"advance", 0, 0.8, 1.0, 0.0]]],
+	[&"mount", [[&"escape", 1, 0.8, 1.0, 0.4], [&"escape", 1, 0.8, 1.0, 0.0], [&"getup", 1, 0.9, 1.0, 0.0]]],
+	[&"side_control", [[&"escape", 1, 0.8, 1.0, 0.4], [&"sweep", 1, 0.8, 0.72, 0.0], [&"advance", 0, 0.7, 1.0, 0.1]]],
+	[&"guard", [[&"advance", 0, 0.7, 0.5, 0.4], [&"sweep", 1, 0.7, 0.6, 0.1], [&"advance", 0, 0.7, 1.0, 0.1]]],
+	[&"guard", [[&"advance", 0, 0.7, 0.7, 0.4], [&"getup", 1, 0.9, 1.0, 0.05]]],
+	[&"half_guard", [[&"advance", 0, 0.7, 0.72, 0.4], [&"escape", 1, 0.7, 1.0, 0.05]]],
+	[&"half_guard", [[&"escape", 1, 0.7, 0.7, 0.4], [&"advance", 0, 0.7, 1.0, 0.05]]],
+	[&"side_control", [[&"advance", 0, 0.7, 0.5, 0.4], [&"escape", 1, 0.7, 1.0, 0.05]]],
+	[&"side_control", [[&"escape", 1, 0.7, 0.72, 0.4], [&"advance", 0, 0.7, 1.0, 0.05]]],
+	[&"mount", [[&"escape", 1, 0.8, 0.5, 0.4], [&"escape", 1, 0.8, 1.0, 0.45]]],
+	[&"back", [[&"escape", 1, 0.8, 0.6, 0.4], [&"escape", 1, 0.8, 1.0, 0.45]]],
+	[&"side_control", [[&"advance", 0, 0.8, 1.0, 0.4], [&"advance", 0, 0.9, 1.0, 0.0], [&"escape", 1, 0.8, 1.0, 0.0]]],
+	[&"mount", [[&"advance", 0, 0.9, 0.72, 0.4], [&"escape", 1, 0.8, 1.0, 0.05]]],
+	[&"mount", [[&"escape", 1, 0.8, 0.6, 0.4], [&"advance", 0, 0.9, 1.0, 0.05]]],
+	[&"mount", [[&"advance", 0, 0.9, 0.5, 0.4], [&"advance", 0, 0.9, 1.0, 0.45]]],
+	[&"mount", [[&"escape", 1, 0.8, 0.7, 0.4], [&"advance", 0, 0.75, 1.0, 0.0]]],
+]
+
+
+## Largest per-frame bone move (m, 60 fps) of both fighters through a row of CHAINS. The
+## top's node follows the layouts like GrappleSystem._write_layout.
+func chain_flow(st: StringName, steps: Array, va: FighterVisual, vb: FighterVisual) -> float:
+	var l: Vector3 = GrapplePoses.LAYOUT[st]
+	vb.position = Vector3.ZERO
+	vb.rotation = Vector3.ZERO
+	va.position = Vector3(l.y, 0.0, l.x)
+	va.rotation = Vector3(0.0, l.z, 0.0)
+	var vs: Array[FighterVisual] = [va, vb]
+	var anims: Array[CombatAnimState] = [CombatAnimState.new(), CombatAnimState.new()]
+	var dt := 1.0 / 60.0
+	var prev := &"takedown"
+	var st_t := 1.0
+	var k := 0
+	var at: float = -float(steps[0][4])
+	var tail := 0.9
+	var worst := 0.0
+	var last := PackedVector3Array()
+	flow_where = ""
+	while tail > 0.0:
+		st_t += dt
+		var id := &""
+		var actor := 0
+		var length := 0.0
+		var ok := false
+		var step := k
+		if k >= steps.size():
+			tail -= dt
+		else:
+			at += dt
+			if at >= 0.0:
+				id = steps[k][0]
+				actor = steps[k][1]
+				length = steps[k][2]
+				if at >= length * minf(steps[k][3], 1.0):
+					if float(steps[k][3]) >= 1.0:
+						ok = true
+						prev = st
+						match id:
+							&"advance": st = GrappleData.ADVANCE_TO[st]
+							&"escape": st = GrappleData.ESCAPE_TO[st]
+							_: st = &"standup"
+						st_t = 0.0
+					else:
+						id = &""
+					k += 1
+					at = -float(steps[k][4]) if k < steps.size() else 0.0
+		for i in 2:
+			var a := anims[i]
+			_reset(a)
+			a.grapple = st
+			a.grapple_role = &"top" if i == 0 else &"bottom"
+			a.grapple_prev = prev
+			a.grapple_prev_role = a.grapple_role
+			a.grapple_time = st_t
+			a.grapple_action_ok = false
+			if i == actor and id != &"":
+				a.grapple_action = id
+				a.grapple_action_time = length if ok else at
+				a.grapple_action_len = length
+				a.grapple_action_ok = ok
+		if GrapplePoses.LAYOUT.has(st):
+			var lt: Vector3 = GrapplePoses.LAYOUT[st]
+			var f := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
+			va.position += (Vector3(lt.y, 0.0, lt.x) - va.position) * f
+			va.rotation.y = wrapf(va.rotation.y + wrapf(lt.z - va.rotation.y, -PI, PI) * f, -PI, PI)
+		fill_opp(vs, anims)
+		for i in 2:
+			vs[i].update_visual(dt, 0.0, 0.0, anims[i])
+		var cur := PackedVector3Array()
+		for fv in vs:
+			for b in fv.skeleton.get_bone_count():
+				cur.append(bone_w(fv, b).origin)
+		if last.size() == cur.size() and (step > 0 or at > -0.05):
+			var nb := va.skeleton.get_bone_count()
+			for fi in 2:
+				for b: int in flow_bones(vs[fi]):
+					var dd := cur[b + fi * nb].distance_to(last[b + fi * nb])
+					if dd > worst:
+						worst = dd
+						flow_where = "%s%s in step %d (%s %.2f s, state %.2f s)" % ["AB"[fi], vs[fi].skeleton.get_bone_name(b),
+								step, st, at, st_t]
+		last = cur
+	return worst
+
+
+func test_technique_chains_flow_without_pops() -> void:
+	var va := _make(ARCH_A)
+	var vb := _make(ARCH_B)
+	for c: Array in CHAINS:
+		var names := ""
+		for e: Array in c[1]:
+			names += " %s %s%.2f" % ["AB"[int(e[1])], e[0], e[3]]
+		var w := chain_flow(c[0], c[1], va, vb)
+		print("  chain %-12s%s max %.3f m/frame (%s)" % [c[0], names, w, flow_where])
+		assert_lt(w, FLOW_MAX, "%s%s: bone moved %.3f m in one frame (%s)" % [c[0], names, w, flow_where])
+
+
 static func flow_bones(v: FighterVisual) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for b in v.skeleton.get_bone_count():

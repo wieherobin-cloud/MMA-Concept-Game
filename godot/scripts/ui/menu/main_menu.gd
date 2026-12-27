@@ -49,7 +49,8 @@ const CONTROLS_P1: Array = [
 	["LEG / BODY / HEAD KICK", "[N]  [M]  [L]"],
 	["ELBOW / SUPERMAN", "[H]  [P]"], ["FRONT / SPINNING KICK", "[B]  [,]"],
 	["BLOCK", "hold [Space]"], ["BODY SHOTS", "hold [Q]"], ["HEAD MOVEMENT", "[C] + direction"],
-	["CLINCH", "[E]"], ["TAKEDOWN / SPRAWL", "[F]"], ["ADVANCE / ESCAPE / HANDS", "[G]"],
+	["CLINCH", "[E]"], ["TAKEDOWN / SPRAWL", "[F]"],
+	["GROUND: PASS / ESCAPE / HANDS", "[G]   side: + [A] [D]"], ["GROUND: BLOCK HIS MOVE", "hold [Space] + direction"],
 ]
 const CONTROLS_P2: Array = [
 	["MOVE", "[↑][←][↓][→]"], ["MOVE FAST", "hold [R Ctrl]"],
@@ -57,7 +58,8 @@ const CONTROLS_P2: Array = [
 	["LEG / BODY / HEAD KICK", "Num [7]  [8]  [9]"],
 	["ELBOW / SUPERMAN", "[R Ctrl] + Num [1]  [2]"], ["FRONT / SPINNING KICK", "[R Ctrl] + Num [7]  [8]"],
 	["BLOCK", "hold Num [0]"], ["BODY SHOTS", "hold Num [.]"], ["HEAD MOVEMENT", "Num [+] + direction"],
-	["CLINCH", "Num [/]"], ["TAKEDOWN / SPRAWL", "Num [*]"], ["ADVANCE / ESCAPE / HANDS", "Num [-]"],
+	["CLINCH", "Num [/]"], ["TAKEDOWN / SPRAWL", "Num [*]"],
+	["GROUND: PASS / ESCAPE / HANDS", "Num [-]   side: + [←] [→]"], ["GROUND: BLOCK HIS MOVE", "hold Num [0] + direction"],
 ]
 const CONTROLS_PAD: Array = [
 	["MOVE", "[L-STICK]"], ["MOVE FAST", "hold [R1]"],
@@ -67,7 +69,7 @@ const CONTROLS_PAD: Array = [
 	["BLOCK", "hold [R2]"], ["BODY SHOTS", "hold [L2]"],
 	["DUCK / LEAN BACK", "[R-STICK] flick ← →"], ["SLIP", "hold [R2] + [R-STICK] flick"],
 	["CLINCH", "[R-STICK] flick ↑"], ["TAKEDOWN / SPRAWL", "[R-STICK] flick ↓"],
-	["ADVANCE / ESCAPE / HANDS", "ground: [R-STICK] ← →"],
+	["GROUND: PASS / ESCAPE / HANDS", "[R-STICK] flick ← →"], ["GROUND: BLOCK HIS MOVE", "hold [R2] + [R-STICK]"],
 ]
 const CONTROLS_GENERAL: Array = [
 	["PAUSE", "[Esc]   [OPTIONS]"], ["HELP OVERLAY", "[F1]   [TOUCHPAD]"],
@@ -494,7 +496,12 @@ func _activate_focus() -> void:
 	if f == null:
 		_focus(_last_focus.get(current, _default_focus.get(current)))
 		return
-	if f is MenuOption:
+	if f == _control_option:
+		# Last choice before the fight (changed with ← / →): on to the FIGHT button, so that
+		# somebody who only presses ✕ / Enter gets there.
+		_press_flash(f)
+		_focus(_fight_button)
+	elif f is MenuOption:
 		(f as MenuOption).step(1)
 	elif f is BaseButton and not (f as BaseButton).disabled:
 		_press_flash(f)

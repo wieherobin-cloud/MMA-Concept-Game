@@ -9,7 +9,9 @@ class_name HudPreview extends Node3D
 ## and `--choke=0..1` pin the grapple label / choke meter; without `--grapple` the preview
 ## cycles through every grapple state, with a rising choke in back control. The event feed
 ## then mixes ground strikes and grapple events. `--banner=ko|tko|submission` shows the
-## fight result panel. `--pad` (or `--pad=p1` / `--pad=p2`) shows the controller help layout.
+## fight result panel. `--duel=<left|right|up|down>` shows the position duel (the corner moves
+## that way), `--deny=<dir>` the other corner's block, `--counter` a counter window, `--hint=<id>`
+## a grapple hint. `--pad` (or `--pad=p1` / `--pad=p2`) shows the controller help layout.
 
 class FakeHealth extends RefCounted:
 	var head := 100.0
@@ -43,7 +45,7 @@ const GROUND_STRIKES: Array[StringName] = [&"g_punch", &"g_elbow", &"g_body", &"
 ## [type, strike] grapple feed events, cycled.
 const GRAPPLE_EVENTS := [[&"takedown", &"half_guard"], [&"position", &"mount"],
 	[&"sprawl", &""], [&"choke", &""], [&"sweep", &"half_guard"], [&"clinch", &""],
-	[&"choke_escape", &""], [&"standup", &""]]
+	[&"choke_escape", &""], [&"standup", &""], [&"denied", &"advance"], [&"held", &"getup"]]
 const CYCLE: Array[StringName] = [&"", &"clinch", &"takedown", &"guard", &"half_guard",
 	&"side_control", &"mount", &"back", &"standup"]
 const CYCLE_S := 1.6
@@ -64,6 +66,11 @@ var _g_pinned := false
 var _banner_method: StringName = &""
 var _pad_p1 := false
 var _pad_p2 := false
+var _duel_dir: StringName = &""
+var _duel_deny: StringName = &""
+var _duel_counter := false
+var _hint: StringName = &""
+var _states: Array[FighterCombatState] = []
 var banner: FightBanner
 
 
@@ -91,8 +98,18 @@ func _ready() -> void:
 		elif a.begins_with("--pad="):
 			_pad_p1 = a.substr(6) == "p1"
 			_pad_p2 = a.substr(6) == "p2"
+		elif a.begins_with("--duel="):
+			_duel_dir = StringName(a.substr(7))
+		elif a.begins_with("--deny="):
+			_duel_deny = StringName(a.substr(7))
+		elif a == "--counter":
+			_duel_counter = true
+		elif a.begins_with("--hint="):
+			_hint = StringName(a.substr(7))
 		elif a.begins_with("--banner="):
 			_banner_method = StringName(a.substr(9))
+	for i in 2:
+		_states.append(FighterCombatState.new(FighterAttributes.ARCHETYPES[&"striker"].attributes))
 	_build_backdrop()
 	hud = Hud.new()
 	add_child(hud)
@@ -142,6 +159,8 @@ func _process(delta: float) -> void:
 		_g_corner = &"red" if (int(_t / (CYCLE_S * CYCLE.size())) % 2) == 0 else &"blue"
 		_g_choke = clampf((fmod(_t, CYCLE_S) - 0.3) / (CYCLE_S - 0.4), 0.0, 1.0) if _g_state == &"back" else 0.0
 	hud.update_grapple(_g_state, _g_corner if _g_state != &"" else &"", _g_choke)
+	_update_duel(delta)
+	hud.set_hint(_hint, _pad_p1)
 	if _banner_method != &"" and _t >= 0.6 and not banner.is_result_visible():
 		var finish := "Rear-naked choke" if _banner_method == &"submission" else "Head kick"
 		var blue_wins := _g_corner == &"blue"
@@ -151,6 +170,20 @@ func _process(delta: float) -> void:
 	if _screenshot and not _shot_done and _t >= 1.5:
 		_shot_done = true
 		_take_screenshot()
+
+
+func _update_duel(delta: float) -> void:
+	var mover := _states[0 if _g_corner == &"red" else 1]
+	var other := _states[1 if _g_corner == &"red" else 0]
+	mover.g_dir = _duel_dir
+	mover.g_action = &"getup" if _duel_dir == &"up" else (&"sweep" if _duel_dir == &"down" else &"advance")
+	mover.g_action_len = 1.2
+	mover.g_action_time = fmod(_t, 1.2)
+	mover.g_open = mover.g_action_time < 1.2 * GrappleData.DENY_UNTIL
+	other.g_deny = _duel_deny
+	mover.g_counter = GrappleData.COUNTER_WINDOW * 0.7 if _duel_counter else 0.0
+	hud.update_ground_duel(_g_state != &"", hud.get_viewport().get_visible_rect().size * Vector2(0.5, 0.52),
+			_states[0], _states[1], 3, delta)
 
 
 func _fire_event() -> void:

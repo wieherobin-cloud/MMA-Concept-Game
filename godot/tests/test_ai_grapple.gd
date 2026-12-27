@@ -275,8 +275,9 @@ func test_never_sends_a_grapple_command_while_its_own_action_runs() -> void:
 	for i in 600:
 		var s2 := d2.a.combat
 		var running := s2.g_action != &"" and s2.g_action_time < s2.g_action_len - 1e-6
+		var follow := s2.g_dir != &""  # a follow-up of its own transition is allowed
 		var sent := _step(d2)
-		if running and (sent != &"" or d2.a.commands.strike != &""):
+		if running and ((sent != &"" and not follow) or d2.a.commands.strike != &""):
 			during += 1
 	assert_eq(during, 0, "no new command while its own grapple action runs")
 

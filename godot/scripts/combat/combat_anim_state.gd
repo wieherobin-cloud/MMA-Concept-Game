@@ -92,6 +92,8 @@ var grapple_action_len: float = 0.0
 var grapple_action_ok: bool = false
 ## During &"takedown": the state it lands in (&"guard", &"half_guard", &"side_control"), else &"".
 var grapple_landing: StringName = &""
+## Length (s) of the &"standup" state; 0 = GrapplePoses.STANDUP_TIME.
+var standup_len: float = 0.0
 ## 0..1 rear-naked choke progress (both fighters see it), 0 when there is no choke.
 var choke: float = 0.0
 ## The bottom fighter tapped (fight over by submission).

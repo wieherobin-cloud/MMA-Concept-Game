@@ -22,7 +22,7 @@ func _init() -> void:
 		elif arg.begins_with("only="):
 			only = arg.substr(5)
 	for id in IDS:
-		_arch[id] = { fights = 0, takedowns = 0, clinches = 0, sprawls = 0, sweeps = 0, chokes = 0,
+		_arch[id] = { blocks = 0, timed = 0, moves = 0, fights = 0, takedowns = 0, clinches = 0, sprawls = 0, sweeps = 0, chokes = 0,
 			submissions = 0, ko = 0, tko = 0, submission = 0, points = 0 }
 	var total := { ko = 0, tko = 0, submission = 0, points = 0, n = 0 }
 	var t0 := Time.get_ticks_msec()
@@ -60,6 +60,7 @@ func _init() -> void:
 		print("  %-8s %4d fights  td %.2f  clinch %.2f  sprawl %.2f  sweep %.2f  choke %.2f  sub %.2f (total %d)  wins: ko %d tko %d sub %d points %d" % [
 			id, a.fights, a.takedowns / f, a.clinches / f, a.sprawls / f, a.sweeps / f, a.chokes / f,
 			a.submissions / f, a.submissions, a.ko, a.tko, a.submission, a.points])
+		print("           transitions %.2f  blocked %.2f (timed %.2f)" % [a.moves / f, a.blocks / f, a.timed / f])
 	print("== Stats (Normal vs Normal, striker vs wrestler): per fighter thrown / landed / blocked")
 	var duel := AIDuel.new(&"striker", 1, &"wrestler", 1, 7)
 	duel.run(MAX_TIME)
@@ -107,6 +108,9 @@ func _series(ia: StringName, la: int, ib: StringName, lb: int, n: int, total: Di
 			a.sweeps += duel.sweeps[k]
 			a.chokes += duel.chokes[k]
 			a.submissions += duel.submissions[k]
+			a.blocks += duel.blocks[k]
+			a.timed += duel.timed_blocks[k]
+			a.moves += duel.transitions[k]
 			if w == k:
 				a[m] += 1
 	r.win = int(round(100.0 * wins / n))

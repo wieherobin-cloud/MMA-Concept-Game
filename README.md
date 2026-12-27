@@ -53,7 +53,8 @@ QWERTZ and AZERTY.
 | Head movement (alone: slip; towards the opponent: duck; away: lean back) | C (+ direction) | Numpad + (+ direction) |
 | Clinch (tie up / break / stand up / get up) | E | Numpad / |
 | Takedown (shoot / sprawl / trip / sweep) | F | Numpad * |
-| Advance (position, escape, choke, fight the hands, dive on a downed opponent) | G | Numpad - |
+| Advance (position, escape, choke, fight the hands, dive on a downed opponent); on the ground with a direction: to that side | G (+ A / D) | Numpad - (+ ← / →) |
+| Block a change of position on the ground (block alone: cover up) | hold Space + W A S D in its direction | hold Numpad 0 + arrow key |
 
 | Key | Global action |
 | --- | --- |
@@ -78,7 +79,9 @@ it is pushed, buttons are combined with the keys.
 | Punches to the body | hold L2 |
 | Clinch | flick the right stick up |
 | Takedown / sprawl | flick the right stick down |
-| Advance / escape / fight the hands (grappling) | flick the right stick left or right |
+| Advance / escape to that side, fight the hands (grappling) | flick the right stick left or right; rolled on to the other side: two in a row |
+| On the ground: get up or stand up / sweep | flick the right stick up / down |
+| On the ground: block a change of position (R2 alone: cover up) | hold R2 + right stick in its direction |
 | Head movement, standing (towards the opponent: duck; away: lean back) | flick the right stick left or right |
 | Head movement in any direction, slips included | hold R2 + flick the right stick |
 | Pause menu (rematch when the menus are off) | Options |
@@ -122,7 +125,7 @@ Without an opponent AI, the damage numbers are only checked against an opponent 
   - BJJ: patient at 1.5 m, jabs, leg kicks and body kicks.
 - **Difficulty:** Easy, Normal and Hard also differ in block and counter chance, how often it attacks, combination length and how readily it goes for the finish.
 - **Beginner friendly Easy:** no takedown in the first 12 s, every shoot is announced about a second ahead, and the opponent lets go again after about 7 s on the ground. Normal waits 5 s before its first takedown.
-- **Hints:** in a grapple, and when a takedown is coming, the useful buttons are shown at the bottom of the screen (keyboard or pad).
+- **Hints:** in a grapple, and when a takedown is coming, the useful buttons are shown at the bottom of the screen, for the device you used last (keyboard or pad).
 - **Determinism:** all randomness comes from a seeded generator, so the same seed gives the same fight.
 
 AI-vs-AI results (`tests/ai_league.gd`, 30 fights per pairing, at most 180 s, a fight without a finish goes to the fighter with more health left):
@@ -140,11 +143,13 @@ Tests: 81 unit tests, and 28 checks in the `--smoke` run (choosing fighter and d
 - **Clinch:** tie up from close range, knees to the body and short punches to the head, break free, or trip the opponent to the ground. The referee separates a clinch after 12 s.
 - **Takedowns:** shoot from up to 1.5 m. The shooter can be hit during the shoot (a counter), and the defender can sprawl. The chance depends on wrestling against takedown defence, hurt state and stamina. A failed shot leaves the shooter stuffed and tired. G on a knocked-down opponent dives on top into side control.
 - **Ground positions:** a ladder for the top fighter, guard → half guard → side control → mount → back, and on the back the rear-naked choke. The bottom fighter escapes one rung down, sweeps from guard or half guard (roles swap), or gets up from guard. The top fighter can stand up and leave.
-- **Ground strikes:** ground and pound, elbows and body shots from the top, up-punches from guard. Damage depends on the position (guard ×0.6 up to mount ×1.3). The bottom fighter can cover up. Nobody is knocked down on the ground; repeated hard shots on a dazed fighter end in a TKO stoppage.
+- **Position duel:** every change of position takes about a second and goes in a direction both can see: passes and escapes left or right, sweeps down, get-ups up. The other fighter blocks it by holding block and the same direction. Caught in time (after the move began), the block throws the mover off balance and opens a short counter window: the blocker's own move is then free, faster and harder to hold. Blocking the wrong side or striking at that moment makes it easier for the mover. An unblocked move is decided by skill, a press during the own move follows up at once, and tired fighters are slower.
+- **Ground strikes:** ground and pound, elbows and body shots from the top, up-punches from guard. Damage depends on the position (guard ×0.5 up to mount ×1.05). The bottom fighter can cover up, but not while he blocks a direction. Nobody is knocked down on the ground; repeated hard shots on a dazed fighter end in a TKO stoppage.
 - **Submission:** the rear-naked choke must first sink in, then a meter fills. The defender slows it by holding block and fights the hands by pressing advance; the choke breaks when the meter empties or the attacker runs out of stamina. A full meter is a tap (method "submission").
 - **Referee:** after 15 s on the ground without a landed strike or position change, both fighters are stood up.
-- **AI:** writes the same grapple commands as a player ([`ai_controller.gd`](godot/scripts/ai/ai_controller.gd), per-style tables in [`ai_styles.gd`](godot/scripts/ai/ai_styles.gd)). The wrestler shoots often and likes mount and ground and pound; the BJJ fighter clinches, trips and climbs to the back for the choke; the striker sprawls, breaks the clinch and gets up fast. Sprawl chance, choke defence (3 / 5 / 7 presses per second) and decision speed depend on the difficulty.
-- **HUD and camera:** a position label under the VS badge ("MOUNT · RED ON TOP"), a choke meter, and camera shots per grapple state (see Phase 7).
+- **AI:** writes the same grapple commands as a player ([`ai_controller.gd`](godot/scripts/ai/ai_controller.gd), per-style tables in [`ai_styles.gd`](godot/scripts/ai/ai_styles.gd)). The wrestler shoots often and likes mount and ground and pound; the BJJ fighter clinches, trips and climbs to the back for the choke; the striker sprawls, breaks the clinch and gets up fast. Sprawl chance, blocking a change of position (12 / 45 / 80 %), follow-ups, choke defence (3 / 5 / 7 presses per second) and speed depend on the difficulty.
+- **HUD and camera:** a position label under the VS badge ("MOUNT · RED ON TOP"), a choke meter, arrows for every change of position with a shield where it is being blocked and a gold ring for an open counter, and camera shots per grapple state (see Phase 7).
+- **After a finish on the ground** the winner holds the choke for a moment after the tap, lets go, stands up beside the loser and celebrates; the loser stays down.
 
 The AI-vs-AI numbers in the Phase 4 section were measured before grappling existed; the
 archetype matchups need a new `ai_league.gd` run.
@@ -160,10 +165,10 @@ archetype matchups need a new `ai_league.gd` run.
 
 **Phase 7 – in progress:**
 - **Audio** ([`scripts/audio/`](godot/scripts/audio/)): every sound is synthesized in code at startup, on a background thread, with a fixed seed: layered punch and kick impacts, whooshes on misses, falls and slams, grappling foley, breaths, the ring bell and a crowd (calm and hyped beds crossfaded by excitement, plus roars and "ooh"s). Impacts play in 3D from a fixed voice pool. Buses: Master (compressor and limiter), SFX (light reverb) and Crowd. Synthesized grunts are off by default. `render_audio.gd` writes every sound and a 17 s demo mix to `godot/build/audio/`. No sample files are shipped; possible CC0 sources are listed (not downloaded) in [`assets/audio/CC0_SOURCES.md`](godot/assets/audio/CC0_SOURCES.md).
-- **Camera** ([`camera_controller.gd`](godot/scripts/world/camera_controller.gd)): every shot parameter is a critically damped spring, so there are no cuts. Grappling has its own shots (tighter clinch, low 3/4 shot from the bottom fighter's head side on the ground, front 3/4 shot for back control and the choke). A finish (KO, TKO, submission) gets a slow push-in and orbit that runs in real time through the slow motion. The movement controls' screen basis is frozen while the fighters are on the ground and during the finish, then blends back, so stick and WASD directions never flip. The camera never enters the fence.
+- **Camera** ([`camera_controller.gd`](godot/scripts/world/camera_controller.gd)): every shot parameter is a critically damped spring, so there are no cuts. Grappling has its own shots (tighter clinch, low 3/4 shot from the bottom fighter's head side on the ground, front 3/4 shot for back control and the choke). A finish (KO, TKO, submission) gets a slow push-in and orbit that runs in real time through the slow motion; after a submission the shot opens up again as the winner gets to his feet. The movement controls' screen basis is frozen while the fighters are on the ground and during the finish, then blends back, so stick and WASD directions never flip. The camera never enters the fence.
 - **Animation** (layer stack in [`godot/ARCHITECTURE.md`](godot/ARCHITECTURE.md), under Characters):
-  - **Grappling:** clinch, takedowns, ground positions, ground strikes and the choke are procedural key poses on the same rig ([`grapple_poses.gd`](godot/scripts/animation/grapple_poses.gd)). A takedown ends in the ground position the simulation chose. The partner reacts to the other fighter's action: a sprawl flattens the shooter, and bridges or hip bumps lift the top fighter.
-  - **Footwork:** MMA step-drag. The foot on the side of travel steps first and the other drags in after it. Planted feet never slide.
+  - **Grappling:** clinch, takedowns, ground positions, ground strikes and the choke are procedural key poses on the same rig ([`grapple_poses.gd`](godot/scripts/animation/grapple_poses.gd)). A takedown ends in the ground position the simulation chose. The partner reacts to the other fighter's action: a sprawl flattens the shooter, and bridges or hip bumps lift the top fighter. Ground strikes wind up and drive from the trunk and stop on the drawn body of the opponent.
+  - **Footwork:** MMA step-drag with real steps, 4 per second at a slow walk up to 8 at a run and 0.4–0.8 m long. The foot on the side of travel steps first, heel off the mat behind him and toes up before it lands, and the other closes the stance after it. Hips, shoulders and guard ride over the steps, he leans into a start and stops with one or two steps. Planted feet do not slide, whatever moves the body (walking, being pushed, a broken clinch), and in punches they turn on the ball of the foot. A takedown shot is one deep step with the rear foot trailing. [`test_footwork.gd`](godot/tests/test_footwork.gd) measures all of it.
   - **Hit reactions** ([`hit_reactions.gd`](godot/scripts/animation/hit_reactions.gd)) are strike-specific:
     - straight shots snap the head back, hooks turn it away, uppercuts lift the chin;
     - body shots fold the fighter, with delayed pain on body kicks and liver shots;

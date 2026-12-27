@@ -10,9 +10,12 @@ class_name PadInput extends RefCounted
 ##   left stick move (R1 held: fast) · □ jab · △ cross · ✕ leg kick · ○ body kick
 ##   L1 held + □ / △ / ✕ / ○: lead hook / rear hook / uppercut / head kick
 ##   R2 held block · L2 held body level
-##   right stick flick ↑ clinch · ↓ takedown · ← / → advance on the ground, head movement
-##   standing (towards the opponent: duck, away: lean back)
+##   right stick flick ↑ clinch · ↓ takedown · ← / → head movement standing (towards the
+##   opponent: duck, away: lean back)
 ##   R2 held + right stick flick in any direction: head movement (up / down on the screen: slip)
+##   on the ground: right stick ← / → transition to that side, rolled on to the other side
+##   (half circle): two in a row · ↑ get up · ↓ sweep · R2 held + stick in the opponent's
+##   direction: block his transition
 ##   Options pause menu (rematch with --nomenu) · Touchpad help · Share AI-vs-AI demo
 ##
 ## Call `poll()` once per physics step. `strike`, `grapple` and the `*_pressed` flags are
@@ -23,6 +26,8 @@ const TRIGGER_THRESHOLD := 0.35
 ## Right-stick flick: fires when the stick reaches FLICK_ON, re-arms below FLICK_OFF.
 const FLICK_ON := 0.7
 const FLICK_OFF := 0.4
+## Stick length that counts as holding a direction while blocking.
+const DENY_ON := 0.5
 
 ## Buttons read by `poll()` (bit `1 << button` in the `poll_raw` bitmask).
 const READ_BUTTONS: Array[int] = [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y,
@@ -47,6 +52,8 @@ var block := false
 var body := false
 var strike: StringName = &""      ## press edge this step
 var grapple: StringName = &""     ## flick edge this step
+var grapple_dir: StringName = &"" ## side of a left / right flick (CombatCommands.grapple_dir)
+var deny: StringName = &""        ## held direction while R2 is held (CombatCommands.deny)
 ## Head movement flick this step: screen direction (x right, y up) or ZERO, and the grapple
 ## command of the same flick (CombatCommands.evade_grapple).
 var evade := Vector2.ZERO
@@ -57,6 +64,8 @@ var demo_pressed := false
 
 var _prev_buttons := 0
 var _flick_armed := true
+## Horizontal side of the last flick while the stick is still out, 0 = none.
+var _flick_x := 0.0
 
 
 ## With the run button held (R1; player 2 on the keyboard: right Ctrl): the special strikes.
@@ -71,6 +80,20 @@ func _init(dev: int = 0) -> void:
 
 func connected() -> bool:
 	return Input.get_connected_joypads().has(device)
+
+
+## Whether the player at this pad or the keyboard is on the pad after `event` (`now`: before
+## it): the device used last. The prompts on the screen name its buttons.
+func in_use(event: InputEvent, now: bool) -> bool:
+	if event is InputEventKey:
+		return now and not event.is_pressed()
+	if event.device != device:
+		return now
+	if event is InputEventJoypadButton:
+		return now or event.is_pressed()
+	if event is InputEventJoypadMotion:
+		return now or absf((event as InputEventJoypadMotion).axis_value) > DENY_ON
+	return now
 
 
 func poll() -> void:
@@ -126,9 +149,16 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 
 	# Right stick flicks (hysteresis on the stick length, direction = dominant axis).
 	grapple = &""
+	grapple_dir = &""
 	evade = Vector2.ZERO
 	evade_grapple = &""
 	var r := sqrt(rx * rx + ry * ry)
+	deny = &""
+	if block:
+		if r >= DENY_ON:
+			deny = _direction(rx, ry)
+		elif l >= DENY_ON:
+			deny = _direction(lx, ly)
 	if _flick_armed:
 		if r >= FLICK_ON:
 			_flick_armed = false
@@ -136,6 +166,8 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 				grapple = &"clinch" if ry < 0.0 else &"takedown"
 			else:
 				grapple = &"advance"
+				grapple_dir = _direction(rx, 0.0)
+				_flick_x = rx
 			if block or grapple == &"advance":
 				evade = Vector2(rx, -ry)
 				evade_grapple = grapple
@@ -143,6 +175,23 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 					grapple = &""
 	elif r < FLICK_OFF:
 		_flick_armed = true
+		_flick_x = 0.0
+	elif rx * _flick_x < 0.0 and absf(rx) >= FLICK_ON and absf(rx) > absf(ry):
+		# Rolled (or snapped) to the other side without a rest in the middle: the second one.
+		_flick_x = rx
+		if block:
+			evade = Vector2(rx, -ry)
+			evade_grapple = &"advance"
+		else:
+			grapple = &"advance"
+			grapple_dir = _direction(rx, 0.0)
+
+
+## Dominant direction of a stick (y down) as CombatCommands.grapple_dir / deny.
+static func _direction(x: float, y: float) -> StringName:
+	if absf(y) >= absf(x):
+		return GrappleData.UP if y < 0.0 else GrappleData.DOWN
+	return GrappleData.LEFT if x < 0.0 else GrappleData.RIGHT
 
 
 ## Resets every output and the edge memory (used when the pad is not connected).
@@ -153,6 +202,8 @@ func clear() -> void:
 	body = false
 	strike = &""
 	grapple = &""
+	grapple_dir = &""
+	deny = &""
 	evade = Vector2.ZERO
 	evade_grapple = &""
 	reset_pressed = false
@@ -160,6 +211,7 @@ func clear() -> void:
 	demo_pressed = false
 	_prev_buttons = 0
 	_flick_armed = true
+	_flick_x = 0.0
 
 
 func rumble(weak: float, strong: float, duration: float) -> void:

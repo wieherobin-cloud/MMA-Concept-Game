@@ -169,16 +169,20 @@ func _reset_fighter(c: Variant) -> void:
 	var cmd: CombatCommands = c.commands
 	cmd.strike = &""
 	cmd.grapple = &""
+	cmd.grapple_dir = &""
+	cmd.deny = &""
 	cmd.evade = &""
 	cmd.evade_grapple = &""
 
 
 ## In a grapple state, or while the opponent shoots, the head-movement press is the grapple
-## command on the same stick direction instead.
+## command on the same stick direction instead. On the ground block + stick blocks a direction
+## (CombatCommands.deny) and starts nothing, except against a locked choke (hand fighting).
 func _route_evade(cmd: CombatCommands, opponent: int) -> void:
 	if cmd.evade == &"" or not (grapple.active() or grapple.is_shooting(opponent)):
 		return
-	if cmd.grapple == &"":
+	var blocks := cmd.block and GrappleData.is_ground_state(grapple.state) and not grapple.choke_active
+	if cmd.grapple == &"" and not blocks:
 		cmd.grapple = cmd.evade_grapple
 	cmd.evade = &""
 	cmd.evade_grapple = &""

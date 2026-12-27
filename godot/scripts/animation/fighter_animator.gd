@@ -9,10 +9,10 @@ extends RefCounted
 ##      active -> optional re-chamber -> guard. Hooks/uppercuts/kicks bulge along an arc.
 ##      Strike start/change/cancel cross-fades over STRIKE_XFADE.
 ##   3. Block layer: high guard delta weighted by anim.block (damped while striking).
-##   4. Locomotion: procedural shuffle step. Each foot is planted for half a cycle and moves
-##      backwards at exactly the body speed (no skating), then swings forward with a lift.
-##      Works for any direction (forward, back, lateral) because it is driven by the
-##      fighter-local velocity vector.
+##   4. Locomotion: step-drag footwork (_locomotion). Planted feet are pinned to the mat, each
+##      step is planned for where the body will be when the foot lands, hips, chest and guard
+##      ride over the steps. Works for any direction (forward, back, lateral, pushed or held)
+##      because it is driven by the way the body really made since the last frame.
 ##   5. Idle life: bounce, breathing, guard sway (damped while busy).
 ##   6. Hit reaction: additive head snap / body crunch / knee buckle / guard jolt with a fast
 ##      attack and smooth decay.
@@ -64,6 +64,8 @@ var _last_time := 0.0
 var _xfade := STRIKE_XFADE
 var _strike_env := 0.0
 var _kick_env := 0.0
+## 1 in a hold other than the clinch: its poses place the feet.
+var _hold_env := 0.0
 var _bounce_amp := 0.0
 var _bounce_hz := 1.0
 ## Bounce on the balls of the feet: heel lift scale (style), tempo drift, ankle-to-ball
@@ -71,6 +73,7 @@ var _bounce_hz := 1.0
 var _heels := 0.0
 var _bounce_jitter := 1.6
 var _ball_len: Array[float] = [0.13, 0.13]
+var _ball_off: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _ball_h: Array[float] = [-0.06, -0.06]
 const HEEL_BASE := 0.012
 const HEEL_BOUNCE := 0.02
@@ -197,6 +200,7 @@ func setup(r: FighterRig, library: PoseLibrary, height_scale: float, time_seed: 
 	_bounce_jitter = float(lib.style.get("jitter", 1.6))
 	for s in 2:
 		var bo: Vector3 = rig.rest_g[rig.b_ball[s]].origin - rig.rest_g[rig.b_foot[s]].origin
+		_ball_off[s] = bo
 		_ball_len[s] = maxf(Vector2(bo.x, bo.z).length(), 0.05)
 		_ball_h[s] = bo.y
 	downs.build(lib)
@@ -325,10 +329,29 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_time -= 10000.0
 	# Fighter-local velocity -> model space (x = left = -right).
 	var vel := Vector3(-loco_right, 0.0, loco_forward) / _height
-	_loco_vel = vel
+	_way = vel * dt
 	if anim != null:
 		_yaw_now = anim.self_yaw
+		# In the cage: the way the body really went (shooting in, pushed, held by the fence,
+		# between two simulation steps), so that planted feet stay on their spot and the steps
+		# fit whatever moves him.
+		if anim.cage_inradius > 0.0:
+			if _pos_prev != Vector3.INF:
+				_way = Basis(Vector3.UP, -anim.self_yaw) * (anim.self_pos - _pos_prev) / _height
+				if dt > 1e-3 and _way.length() < SET_SPEED / _height * dt:
+					vel = _way / dt
+			_pos_prev = anim.self_pos
 		_g_node = Transform3D(Basis(Vector3.UP, anim.self_yaw), anim.self_pos / _height)
+	_loco_vel = vel
+	# Shooting in: the way that is left to the opponent's legs.
+	_lunge = Vector3.ZERO
+	_level = anim != null and anim.grapple_action in [&"shoot", &"stuffed", &"sprawl"]
+	if anim != null and anim.grapple_action == &"shoot" and anim.opp_valid:
+		var gap := anim.opp_pos.length()
+		var left := minf(gap - maxf(GrappleData.SHOOT_STOP, 2.0 * FighterMovement.BODY_RADIUS),
+				GrappleData.SHOOT_SPEED * (anim.grapple_action_len - anim.grapple_action_time))
+		if left > 0.001:
+			_lunge = anim.opp_pos * (left / (gap * _height))
 	var speed := vel.length()
 	var k_move := 1.0 - exp(-10.0 * dt)
 	_gait_w += (clampf(speed / 0.25, 0.0, 1.0) - _gait_w) * k_move
@@ -347,6 +370,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	var ke := 1.0 - exp(-20.0 * dt)
 	_strike_env += ((1.0 if striking else 0.0) - _strike_env) * ke
 	_kick_env += ((1.0 if kicking else 0.0) - _kick_env) * ke
+	var hold := anim != null and anim.grapple != &"" and anim.grapple != &"clinch"
+	_hold_env += ((1.0 if hold else 0.0) - _hold_env) * ke
 	_strike_hold = 1.0 if striking else _strike_hold * exp(-dt / 0.1)
 	var block := clampf(anim.block, 0.0, 1.0) if anim != null else 0.0
 
@@ -379,6 +404,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	_limp = clampf(_limp_s.x, 0.0, 1.0)
 	if anim != null:
 		_limp_leg = anim.limp_leg
+	_calm = 1.0 - block
 	_locomotion(dt, speed, p)
 
 	# 5. Idle.
@@ -416,6 +442,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_g_on = false
 		_g_fix_t = GRAPPLE_FIX_TIME
 		_was_down = true
+		_ease_on = false
 		_standing.assign(p)
 		if (clip_layer_enabled or clip_ko_enabled) and clips.ready and anim.ko and anim.fall_kind != &"front" \
 				and _dn_fell:
@@ -450,6 +477,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 				_blend_from(_dn_from, p, w)
 				root_xf = GrapplePoses.blend_xf(_g_node.affine_inverse() * _dn_from_world, root_xf, w)
 				_dn_x += dt
+		if anim.down_state != &"falling":
+			_reset_steps()
 		_keep_goals_above_floor(p)
 		rig.floor_on = true
 		rig.floor_plane = Plane(root_xf.basis.transposed() * Vector3.UP, -root_xf.origin.y)
@@ -461,6 +490,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 
 	# 9. Grappling replaces the pose (standing layers added back by weight).
 	var g_on := anim != null and (anim.grapple != &"" or GrapplePoses.is_free_action(anim.grapple_action))
+	_keep_feet_in_reach(p, dt, g_on)
 	var low := false
 	if g_on:
 		_grapple(dt, p, anim)
@@ -482,13 +512,14 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 			low = true
 	if low:
 		_keep_goals_above_floor(p)
+		_ease_limbs(dt, p, anim)
 		rig.floor_on = true
 		rig.floor_plane = Plane(root_xf.basis.transposed() * Vector3.UP, -root_xf.origin.y)
 		rig.apply(p)
 		rig.floor_on = false
 		_lift_root()
 	else:
-		_keep_feet_in_reach(p)
+		_ease_on = false
 		rig.apply(p)
 		floor_clearance = 1.0
 
@@ -516,6 +547,8 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	_g_role = a.grapple_role
 	_g_action = a.grapple_action
 	_g_last_live = lw
+	if lw < 0.5:
+		_reset_steps()  # on the ground: he gets up into the stance
 	_apply_fix(dt, p)
 	_g_last.assign(p)
 	_g_last_root = root_xf
@@ -545,26 +578,63 @@ func _apply_fix(dt: float, p: FighterPose) -> void:
 
 
 ## MMA footwork: step-drag. The foot on the side of the travel direction steps first
-## (forward: lead foot, backward: rear foot, sideways: the outside foot), the other foot
-## follows right after it lands and restores the stance; between the steps both feet are
-## planted. Planted feet are pinned to the world: they move exactly against the body's
-## velocity and turn with the fighter's yaw (pivot), so they never slide; a foot whose
-## position or angle has drifted too far takes a step. When the fighter stops, a recovery
-## step (bigger error first) brings both feet back to the stance. Feet never cross: both
-## take the same step, the leader first, and lateral steps are shorter.
+## (forward: lead foot, backward: rear foot, sideways and diagonally: the outside foot), the
+## other foot follows and closes the stance again. Planted feet are pinned to the world: they
+## move exactly against the body's way and turn, so they never slide.
+##
+## Rhythm (_gait): a step takes about 0.2 s, a whole cycle 0.5 s at a slow walk and 0.3 s at a
+## run. The faster he goes, the longer the steps and the closer the second foot follows the
+## first (at a run both are off the mat for a moment, a shuffle). Each step is planned for
+## where the body will be when it lands (_ahead: speed and acceleration; _spin: turning), so
+## the feet land in the stance when he stops; what is left over is set right a moment later.
 const STEP_TIME := 0.15
-const STEP_DRAG_DELAY := 0.02
 const PIVOT_STEP := 0.45
 ## A planted foot further than this from its stance spot must step (leg reach).
 const REACH_STEP := 0.35
+## The second foot follows at the latest when it is this far off (m): no splits.
+const DRAG_REACH := 0.22
+## Share of a foot's way over the mat that lies in front of its stance spot.
+const LEAD_AHEAD := 0.55
+## Gap that stays between the feet along the way when the second foot closes the stance and
+## the width that is kept (m): the feet never cross.
+const FEET_GAP := 0.16
+const MIN_WIDTH := 0.13
+## Longest stride: the hips sink by this much at most to land a step (m).
+const STRIDE_SINK := 0.045
+## How fast a foot is pulled along in a shot (1/s).
+const PULL := 8.0
+## Off its stance spot by less than this a foot stays where it is when he stops (m); a bit more
+## is set right after a moment.
+const STOP_OFF := 0.065
+const REST_OFF := 0.045
+## Top walking speed (m/s) an acceleration is expected to lead to, braking (m/s2) when he stops
+## and the deceleration from which on it counts as stopping.
+const TOP_SPEED := 2.2
+const BRAKE := 10.0
+const STOP_AT := 6.0
+## A longer way than this in one frame is a teleport (m). Faster than this (m/s) he did not walk
+## but was set aside (a broken clinch): the feet stay on the mat and he steps after.
+const TELEPORT := 0.4
+const SET_SPEED := 6.0
+## Heel lift of the foot that pushes off (m) and toe lift of the lead foot before it lands (rad).
+const HEEL_PUSH := 0.045
+const TOE_UP := 0.2
 var _step_time := STEP_TIME
+var _plant_time := 0.2
+var _lag := 0.1
+## Offset of each foot from its stance spot (body frame) and its turn against the body.
 var _fo: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _f_yaw: Array[float] = [0.0, 0.0]
+## Swing progress (-1 = planted), lift-off spot (pinned like a planted foot) and landing spot:
+## _f_to = offset at the landing, _f_spot = where that is on the mat (pinned as well).
 var _f_u: Array[float] = [-1.0, -1.0]
 var _f_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _f_to: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _f_spot: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _f_yaw_from: Array[float] = [0.0, 0.0]
 var _f_home: Array[bool] = [false, false]
-var _f_disp: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Roll of each foot: 1 = heel up (push-off), -1 = toes up (before the landing).
+var _f_roll: Array[float] = [0.0, 0.0]
 ## Stance spot shift of each foot asked by a punch (its reach-assist step), and the shift
 ## the last strike step went to.
 var _strike_home: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -573,6 +643,7 @@ var _sh_land: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 ## (drags in once the first is DRAG_AT through its swing).
 var _strike_step_t := -1.0
 var _strike_drag := -1
+const DRAG_AT := 0.25
 ## Per step: spot shift captured at lift-off, frames done / total (a step lasts a whole
 ## number of frames, so touchdown lands exactly on its planned world spot).
 var _f_sh: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -581,137 +652,188 @@ var _f_sh: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 ## a short or time-scaled frame at lift-off (hit-stop, slow motion) cannot stretch a step.
 var _f_e: Array[float] = [0.0, 0.0]
 var _f_T: Array[float] = [1.0, 1.0]
-var _f_to: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 ## Strike shift each foot's current spot carries (blends from the old to the new one
 ## during a step); the hips' support centre leaves it out (the strike keys move the hips).
 var _f_sh_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _sp: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-## Leader swing progress at which the follower lifts.
-const DRAG_AT := 0.25
-## Double support between step-drag cycles (s) and where the leader goes again (fraction
-## of the half stride still ahead of the stance spot).
-const STEP_GAP := 0.05
-const LEAD_TRIGGER := 0.2
 var _loco_dt := 1.0 / 60.0
+## Leading foot of the current direction, time since it last lifted, the foot that follows it
+## and how long ago the leader lifted; time without any step.
+var _lead := 0
+var _lead_dir := Vector3.ZERO
+var _since := INF
 var _drag := -1
 var _drag_t := 0.0
+var _rest_t := 0.0
 var _land := 0.0
+## Roll towards the standing leg (-1..1) and the give of trunk and guard at a landing (m, m/s).
+var _roll := 0.0
+var _dip := 0.0
+var _dip_v := 0.0
+## 1 = loose guard, 0 = blocking.
+var _calm := 1.0
+const DIP_W := 21.0
+const DIP_Z := 0.32
+const DIP_KICK := 0.36
+const HIP_TIP := 0.05
 var _mid_s := Vector3.ZERO
+var _sink := 0.0
+## Body velocity and (smoothed) acceleration, its real way since the last frame (body frame)
+## and its turn rate (rad/s).
 var _loco_vel := Vector3.ZERO
+var _loco_acc := Vector3.ZERO
+var _vel_prev := Vector3.ZERO
+var _way := Vector3.ZERO
+var _spin := 0.0
+## Braking: way of the body until it stands still (_stopping).
+var _stopping := false
+var _end := Vector3.ZERO
+var _pos_prev := Vector3.INF
+## Way that is left in a takedown shot (zero outside of one); down on the knees or sprawled in a
+## shot, so no steps.
+var _lunge := Vector3.ZERO
+var _level := false
+var _shot_step := false
+var _pulled: Array[bool] = [false, false]
+var _pull_v: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Lean into a start and back in a stop (acceleration as a share of the full one).
+var _push := Vector3.ZERO
 var _yaw_prev := INF
 var _yaw_now := 0.0
+
+
+## Rhythm at `v` m/s (`lat` = share of sideways travel, shorter steps): swing time, time on the
+## mat and how long after the leading foot the other one lifts.
+func _gait(v: float, lat: float) -> void:
+	_step_time = maxf(0.21 - 0.02 * v, 0.15)
+	_plant_time = _plant_for(v) * (1.0 - 0.12 * lat)
+	_lag = clampf(0.215 - 0.06 * v, 0.06, 0.19)
+
+
+static func _plant_for(v: float) -> float:
+	return maxf(0.35 - 0.1 * v, 0.12)
+
+
+## Way of the body in the next `t` s: braking to a stand, speeding up to walking speed, or on
+## as he goes.
+func _ahead(t: float) -> Vector3:
+	var v := _loco_vel
+	var a := _loco_acc
+	var s := v.length()
+	if t <= 0.0 or s < 0.01:
+		return Vector3.ZERO
+	if _lunge != Vector3.ZERO:
+		return _lunge.limit_length(GrappleData.SHOOT_SPEED / _height * t)
+	if _stopping:
+		var stop := minf(t, s * _height / BRAKE)
+		return v * (stop - 0.5 * stop * stop * BRAKE / (_height * s))
+	if a.length_squared() < 4.0 or a.dot(v) <= 0.0:
+		return v * t
+	var up := minf(t, maxf(TOP_SPEED / _height - s, 0.0) / a.length())
+	return (v + a * (0.5 * up)) * up + (v + a * up) * (t - up)
+
+
+## Speed of the body in `t` s (see _ahead).
+func _speed_in(t: float) -> float:
+	var s := _loco_vel.length()
+	if s < 0.01:
+		return s
+	if _stopping:
+		return maxf(s - BRAKE / _height * t, 0.0)
+	return clampf(s + maxf(_loco_acc.dot(_loco_vel) / s, 0.0) * t, 0.0, maxf(s, TOP_SPEED / _height))
+
+
+## Stance spot of foot `s` (on the mat, body frame) and its velocity as the body turns.
+func _home(s: int) -> Vector3:
+	var h: Vector3 = lib.stance.v[FighterPose.FOOT_L + s]
+	return Vector3(h.x, 0.0, h.z)
+
+
+func _turn_vel(s: int) -> Vector3:
+	var h := _home(s)
+	return Vector3(h.z, 0.0, -h.x) * _spin
+
+
+## Way of a stepping foot at `u` of its swing: off and onto the mat at no speed, even in between.
+static func _swing(u: float) -> float:
+	const R := 0.3
+	const M := 1.0 / (1.0 - R)
+	if u < R:
+		return u * u * M / (2.0 * R)
+	if u > 1.0 - R:
+		return 1.0 - (1.0 - u) * (1.0 - u) * M / (2.0 * R)
+	return (u - R * 0.5) * M
 
 
 func _locomotion(dt: float, speed: float, p: FighterPose) -> void:
 	var vel := _loco_vel
 	_loco_dt = maxf(dt, 1e-4)
-	# Kicks take the legs (the kick keys move the feet and return them to the stance).
-	var free := 1.0 - _kick_env
+	# Kicks take the legs (the kick keys move the feet and return them to the stance), and so
+	# do the holds.
+	var free := (1.0 - _kick_env) * (1.0 - _hold_env)
 	# Yaw since the last frame: planted feet stay where they are in the world (pivot).
 	var dyaw := 0.0
 	if _yaw_prev != INF:
 		dyaw = wrapf(_yaw_now - _yaw_prev, -PI, PI)
 	_yaw_prev = _yaw_now
-	if absf(dyaw) > 0.6:
+	if absf(dyaw) > 0.6 or _way.length_squared() > TELEPORT * TELEPORT:
 		# Teleport / reset: start from the stance.
 		dyaw = 0.0
-		for s in 2:
-			_fo[s] = Vector3.ZERO
-			_f_yaw[s] = 0.0
-			_f_u[s] = -1.0
-		_drag = -1
+		_way = Vector3.ZERO
+		_reset_steps()
+	if dt > 1e-3:
+		var acc := ((vel - _vel_prev) / dt).limit_length(40.0)
+		_loco_acc += (acc - _loco_acc) * (1.0 - exp(-dt / 0.045))
+		_vel_prev = vel
+		_push += (_loco_acc.limit_length(12.0) / 11.0 - _push) * (1.0 - exp(-9.0 * dt))
+		_spin += (clampf(dyaw / dt, -5.0, 5.0) - _spin) * (1.0 - exp(-dt / 0.05))
+	var moving := speed > 0.05
+	_stopping = moving and -_loco_acc.dot(vel) > STOP_AT / _height * speed
+	_end = vel * (0.5 * speed * _height / BRAKE) if _stopping else Vector3.ZERO
+	if _lunge != Vector3.ZERO:
+		_stopping = true
+		_end = _lunge
 	var turn := Basis(Vector3.UP, -dyaw)
-	var dirn := vel.normalized() if speed > 0.05 else Vector3.ZERO
-	# Step: half a stride each side of the stance spot; shorter sideways.
-	# Step time shortens with speed; the stride is long enough that one leader + follower
-	# pair (plus a short double support) covers the distance the body travels meanwhile.
-	var lat := absf(dirn.x)
-	_step_time = clampf(0.16 - 0.04 * speed, 0.09, 0.16)
-	# Step-drag cadence: the follower lifts at DRAG_AT of the leader's swing and the leader
-	# goes again soon after it lands, so one cycle is ~(1 + DRAG_AT) step times plus a short
-	# double support. Short strides at a high cadence keep the stance length (no lunge).
-	var half := clampf(0.5 * speed * ((1.0 + DRAG_AT) * _step_time + STEP_GAP), 0.06, 0.15 - 0.03 * lat)
-	var lead_s := 0
-	if speed > 0.05:
-		var sl: Vector3 = lib.stance.v[FighterPose.FOOT_L] - lib.stance.v[FighterPose.FOOT_R]
-		lead_s = 0 if dirn.dot(Vector3(sl.x, 0.0, sl.z)) >= 0.0 else 1
-	var swinging := _f_u[0] >= 0.0 or _f_u[1] >= 0.0
+	var dirn := vel / speed if moving else Vector3.ZERO
+	var sl := _home(0) - _home(1)
+	_gait(speed, absf(dirn.x))
+	_since += dt
+	if moving:
+		# Sideways counts more: diagonally the outside foot goes first and the stance opens
+		# instead of the feet coming onto one line.
+		var side := dirn.x * sl.x * 3.0 + dirn.z * sl.z
+		if absf(side) > 0.06:
+			_lead = 0 if side > 0.0 else 1
+		if dirn.dot(_lead_dir) < 0.5:
+			_since = INF
+		_lead_dir = dirn
+	else:
+		_since = INF
 	for s in 2:
-		var home: Vector3 = lib.stance.v[FighterPose.FOOT_L + s]
-		home.y = 0.0
+		var home := _home(s)
+		_f_from[s] = turn * (home + _f_from[s]) - home - _way
+		_f_spot[s] = turn * (home + _f_spot[s]) - home - _way
 		if _f_u[s] < 0.0:
+			if _level and free > 0.5 and (s == 1 or _lunge == Vector3.ZERO or _shot_step and _fo[s].dot(_way) <= 0.0):
+				# The rear foot of a shot is pulled in on its toes, the lead one after its step:
+				# a critically damped spring that takes over at the speed of the mat.
+				if not _pulled[s]:
+					_pulled[s] = true
+					_pull_v[s] = -_way / _loco_dt
+				_pull_v[s] = (_pull_v[s] - _fo[s] * (PULL * PULL * dt)) / ((1.0 + PULL * dt) * (1.0 + PULL * dt))
+				_fo[s] += _pull_v[s] * dt
+				_f_yaw[s] *= exp(-PULL * dt)
+				continue
 			# Planted: pinned to the mat.
-			_fo[s] = turn * (home + _fo[s]) - home - vel * dt
+			_pulled[s] = false
+			_fo[s] = turn * (home + _fo[s]) - home - _way
 			_f_yaw[s] -= dyaw
 			if free < 0.5:
 				_fo[s] *= 1.0 - minf(1.0, 12.0 * dt)
 				_f_yaw[s] *= 1.0 - minf(1.0, 12.0 * dt)
-	# Start steps. Errors are measured from each foot's spot: the stance spot shifted by a
-	# punch's step (_strike_home).
-	var sh := _strike_home
-	var strike_step := false
 	if free > 0.5:
-		# A punch moved a foot's spot (step-in jab, cross pivot): that foot steps there now
-		# (timed to land by contact), and back in the recovery. The second foot drags in
-		# behind the first.
-		var want := [false, false]
-		for s in 2:
-			want[s] = (sh[s] - _sh_land[s]).length() > 0.03
-		if _strike_drag >= 0:
-			var o := 1 - _strike_drag
-			if _f_u[_strike_drag] < 0.0 and (_f_u[o] < 0.0 or _f_u[o] >= DRAG_AT):
-				if want[_strike_drag]:
-					_sh_land[_strike_drag] = sh[_strike_drag]
-					_start_step(_strike_drag, false, _strike_step_t)
-				_strike_drag = -1
-			strike_step = true
-		elif not swinging and (want[0] or want[1]):
-			# The lead foot (larger shift) first.
-			var s := 0 if (want[0] and (not want[1] or sh[0].length() - _sh_land[0].length() >= sh[1].length() - _sh_land[1].length())) else 1
-			_sh_land[s] = sh[s]
-			_start_step(s, false, _strike_step_t)
-			if want[1 - s]:
-				_strike_drag = 1 - s
-			_drag = -1
-			strike_step = true
-		swinging = _f_u[0] >= 0.0 or _f_u[1] >= 0.0
-	# The follower (drag) lifts when the leader is DRAG_AT through its swing: overlapping
-	# steps keep the stance length nearly constant.
-	if _drag >= 0 and free > 0.5 and _f_u[_drag] < 0.0:
-		var lo := 1 - _drag
-		if _f_u[lo] < 0.0 or _f_u[lo] >= DRAG_AT:
-			_start_step(_drag, speed > 0.05)
-			_drag = -1
-		swinging = true
-	if free > 0.5 and not swinging and not strike_step and _drag < 0:
-		if speed > 0.05:
-			# The leader steps when it has fallen half a stride behind or drifted sideways;
-			# the follower when it is far behind on its own (after a change of direction).
-			for k in 2:
-				var s := lead_s if k == 0 else 1 - lead_s
-				var es := _fo[s] - sh[s]
-				var along := es.dot(dirn)
-				var off := (es - dirn * along).length()
-				var limit := -half * LEAD_TRIGGER if k == 0 else half * 1.6
-				if along < -limit or off > half * 1.2 or absf(_f_yaw[s]) > PIVOT_STEP \
-						or es.length() > REACH_STEP - 0.07 * lat:
-					_start_step(s, true)
-					if k == 0:
-						_drag = 1 - s
-						_drag_t = 0.0
-					break
-		else:
-			# Recovery: the foot furthest from its stance spot steps home first.
-			var e0 := (_fo[0] - sh[0]).length() + absf(_f_yaw[0]) * 0.1
-			var e1 := (_fo[1] - sh[1]).length() + absf(_f_yaw[1]) * 0.1
-			var s := 0 if e0 >= e1 else 1
-			if maxf(e0, e1) > 0.03:
-				_start_step(s, false)
-				if minf(e0, e1) > 0.03:
-					_drag = 1 - s
-					_drag_t = 0.0
+		_plan_steps(dt, speed, dirn)
 	# Swing.
-	var lift_h := 0.022 + 0.012 * minf(speed, 3.0)
 	for s in 2:
 		var lift := 0.0
 		if _f_u[s] >= 0.0:
@@ -719,88 +841,308 @@ func _locomotion(dt: float, speed: float, p: FighterPose) -> void:
 			_f_u[s] = _f_e[s] / _f_T[s] if _f_T[s] - _f_e[s] > 1e-5 else 1.0
 			var u := minf(_f_u[s], 1.0)
 			var t_left := maxf(_f_T[s] - _f_e[s], 0.0)
-			var to := _f_sh[s]
-			if not _f_home[s]:
-				var o := 1 - s
-				if s != lead_s and _f_u[o] < 0.0:
-					# Follower, leader down: lands where the stance is restored next to it.
-					to = _fo[o] - _f_sh[o] + _f_sh[s] - vel * t_left
-				elif s != lead_s and not _f_home[o]:
-					# Follower, leader still in the air: next to where it will land.
-					var t_left_o := maxf(_f_T[o] - _f_e[o], 0.0)
-					to = _f_to[o] - _f_sh[o] + _f_sh[s] - vel * maxf(t_left - t_left_o, 0.0)
-				else:
-					to = dirn * half + _f_sh[s]
-			# The swing is planned in the world (relative to the lift-off point): smootherstep,
-			# so the foot leaves and settles onto the mat at zero world speed and acceleration.
-			# _f_disp = body travel since lift-off; at touchdown it will be d_land.
-			var su := _smooth(u)
-			_f_disp[s] += vel * dt
-			_f_to[s] = to
-			var d_land := _f_disp[s] + vel * t_left
-			# Time warp: the travel is mostly done early and the foot settles (the frame
-			# before touchdown is within a few mm of the spot).
-			var uw := 1.0 - pow(1.0 - u, 1.4)
-			var ss := uw * uw * uw * (uw * (uw * 6.0 - 15.0) + 10.0)
-			_fo[s] = _f_from[s] - _f_disp[s] + (to - _f_from[s] + d_land) * ss
-			_sp[s] = _f_sh_from[s].lerp(_f_sh[s], ss)
-			_f_yaw[s] = lerpf(_f_yaw_from[s], 0.0, su)
-			lift = sin(PI * u) * lift_h
+			var ahead := _ahead(t_left)
+			# The swing goes from the lift-off spot to the landing spot on the mat. A new plan
+			# (change of speed or direction) moves that spot smoothly.
+			var home := _home(s)
+			var later := Basis(Vector3.UP, _spin * t_left)
+			var spot := later * (home + _landing(s, t_left, ahead, dirn)) - home + ahead
+			var to_spot := (spot - _f_spot[s]) * (1.0 - exp(-dt / 0.05))
+			if _f_e[s] <= dt * 1.5:
+				_f_spot[s] = spot
+			elif _level:
+				_f_spot[s] += to_spot
+			else:
+				_f_spot[s] += to_spot.limit_length(2.5 * dt * clampf((1.0 - u) / 0.4, 0.0, 1.0))
+			_f_to[s] = later.transposed() * (home + _f_spot[s] - ahead) - home
+			var w := _swing(u)
+			_fo[s] = _f_from[s].lerp(_f_spot[s], w)
+			_sp[s] = _f_sh_from[s].lerp(_f_sh[s], w)
+			_f_yaw[s] = lerpf(_f_yaw_from[s], 0.0, _smooth(u))
+			lift = sin(PI * pow(u, 0.85)) * (0.035 + 0.011 * minf(speed, 3.0)) * (1.0 if s == _lead else 0.65)
 			if _f_u[s] >= 1.0:
 				_f_u[s] = -1.0
 				_land = 1.0
+				_dip_v -= DIP_KICK * clampf(speed / 1.5, 0.35, 1.0)
 		if _f_u[s] < 0.0:
 			_sp[s] = _f_sh[s]
-		var ch := FighterPose.FOOT_L + s
-		p.v[ch] += (_fo[s] + Vector3(0.0, lift, 0.0)) * free
+		p.v[FighterPose.FOOT_L + s] += (_fo[s] + Vector3(0.0, lift, 0.0)) * free
 		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(0.0, _f_yaw[s] * free, 0.0)
-	# Hips ride over the feet: the weight goes onto the stepping side, the pelvis dips when
-	# a foot lands and turns a little with the feet's pivot.
-	# Support centre: a swinging foot carries little weight, so the hips move over the
-	# planted one (keeps it in reach and reads as a weight transfer).
+		_roll_foot(dt, s, speed, dirn, free, p)
+	_ride(dt, speed, sl, free, p)
+
+
+## Both feet on their stance spots.
+func _reset_steps() -> void:
+	for s in 2:
+		_fo[s] = Vector3.ZERO
+		_f_yaw[s] = 0.0
+		_f_u[s] = -1.0
+		_f_roll[s] = 0.0
+	_drag = -1
+	_sink = 0.0
+
+
+## Where the stepping foot `s` lands (offset from its stance spot, body frame at the landing in
+## `t_left` s; `ahead` = way of the body until then).
+func _landing(s: int, t_left: float, ahead: Vector3, dirn: Vector3) -> Vector3:
+	var to := _f_sh[s]
+	if _f_home[s]:
+		return to
+	if _level and (s == 1 or _lunge == Vector3.ZERO):
+		return to
+	if _stopping:
+		# Into the stance where he comes to stand.
+		return to + _end - ahead
+	var o := 1 - s
+	var v := _speed_in(t_left)
+	var plant := _plant_for(v) * (1.0 - 0.12 * absf(dirn.x))
+	# Offset of the other foot at that time.
+	var ho := _home(o)
+	var there := Basis(Vector3.UP, -_spin * t_left) * (ho + _fo[o] - ahead) - ho
+	if _f_u[o] >= 0.0:
+		var t_o := maxf(_f_T[o] - _f_e[o], 0.0)
+		there = _f_to[o] - (ahead - _ahead(t_o)) if t_left > t_o else _f_to[o]
+	to += _turn_vel(s) * (LEAD_AHEAD * plant)
+	var stride := LEAD_AHEAD * v * plant
+	if s != _lead:
+		# The second foot closes the stance.
+		stride = minf(stride, (there - _f_sh[o]).dot(dirn) + maxf(absf((_home(0) - _home(1)).dot(dirn)) - FEET_GAP, 0.0))
+	to += dirn * stride
+	# Side by side at the closest, not onto the line of the other foot.
+	var sgn := 1.0 if s == 0 else -1.0
+	var hs := _home(s)
+	to.x += maxf(MIN_WIDTH - sgn * (hs.x + to.x - ho.x - there.x), 0.0) * sgn
+	# No further than the leg reaches with the hips a little lower.
+	var hip: Vector3 = lib.stance.v[FighterPose.HIP_POS] + (rig.hip_joint_pos[s] - rig.pelvis_pos)
+	var h: float = hip.y - STRIDE_SINK - lib.stance.v[FighterPose.FOOT_L + s].y
+	var reach := rig.max_leg_reach(s) * REACH_KEEP
+	var out := Vector3(hs.x + to.x - hip.x, 0.0, hs.z + to.z - hip.z)
+	var far := out.length() - sqrt(maxf(reach * reach - h * h, 0.01))
+	if far > 0.0:
+		to -= out.normalized() * far
+	return to
+
+
+## Starts the steps that are due.
+func _plan_steps(dt: float, speed: float, dirn: Vector3) -> void:
+	# Errors are measured from each foot's spot: the stance spot shifted by a punch's step.
+	var sh := _strike_home
+	var swinging := _f_u[0] >= 0.0 or _f_u[1] >= 0.0
+	var moving := speed > 0.05
+	_rest_t = 0.0 if moving or swinging else _rest_t + dt
+	# A punch moved a foot's spot (step-in jab, cross pivot): that foot steps there now
+	# (timed to land by contact), and back in the recovery. The second foot drags in
+	# behind the first.
+	var want := [false, false]
+	for s in 2:
+		want[s] = (sh[s] - _sh_land[s]).length() > 0.03
+	if _strike_drag >= 0:
+		var o := 1 - _strike_drag
+		if _f_u[_strike_drag] < 0.0 and (_f_u[o] < 0.0 or _f_u[o] >= DRAG_AT):
+			if want[_strike_drag]:
+				_sh_land[_strike_drag] = sh[_strike_drag]
+				_start_step(_strike_drag, false, _strike_step_t)
+			_strike_drag = -1
+		return
+	if not swinging and (want[0] or want[1]):
+		# The lead foot (larger shift) first.
+		var s := 0 if (want[0] and (not want[1] or sh[0].length() - _sh_land[0].length() >= sh[1].length() - _sh_land[1].length())) else 1
+		_sh_land[s] = sh[s]
+		_start_step(s, false, _strike_step_t)
+		if want[1 - s]:
+			_strike_drag = 1 - s
+		_drag = -1
+		return
+	if _drag >= 0 and not _level:
+		# The second foot of a step: _lag after the first, or once that one has landed.
+		_drag_t += dt
+		if _f_u[_drag] < 0.0:
+			var e := _fo[_drag] - sh[_drag]
+			if _drag_t >= (0.08 if _stopping else _lag) or _f_u[1 - _drag] < 0.0 or e.length() > DRAG_REACH:
+				if not _stopping or (e - _end).length() > STOP_OFF:
+					_start_step(_drag, moving)
+				_drag = -1
+			return
+		_drag = -1
+	var err := [_fo[0] - sh[0], _fo[1] - sh[1]]
+	if _level:
+		# Shot: one deep step of the lead foot to where the shot ends.
+		var left := _lunge.length() * _height / GrappleData.SHOOT_SPEED
+		if _f_u[0] < 0.0 and left > 0.05 and not _shot_step:
+			_start_step(0, true, clampf(left * 0.7, 0.1, 0.25))
+			_shot_step = true
+		return
+	_shot_step = false
+	if swinging:
+		return
+	if moving and not _stopping:
+		# The leader goes again when its time on the mat is over (the body has moved on past
+		# it); at once when he starts to move or turns round. The other foot goes on its own
+		# only when it was left far behind.
+		for k in 2:
+			var s := _lead if k == 0 else 1 - _lead
+			var e: Vector3 = err[s]
+			var v := _loco_vel + _turn_vel(s)
+			var along := e.dot(v.normalized())
+			var off := (e - v.normalized() * along).length()
+			var due := along < -0.26
+			if k == 0:
+				due = along < -(1.0 - LEAD_AHEAD) * v.length() * _plant_time \
+						or (along < -0.03 and _since > _step_time + _plant_time) \
+						or (along < -0.015 and _since == INF)
+			if due or off > 0.14 or absf(_f_yaw[s]) > PIVOT_STEP or e.length() > REACH_STEP - 0.07 * absf(dirn.x):
+				_start_step(s, true)
+				_since = 0.0
+				if k == 0:
+					_drag = 1 - s
+					_drag_t = 0.0
+				return
+		return
+	# Standing, or coming to a stand (_end = the way that is left): a foot far off its stance
+	# spot steps there, the further one first; small leftovers wait a moment.
+	var off0 := (err[0] - _end as Vector3).length() + absf(_f_yaw[0]) * 0.1
+	var off1 := (err[1] - _end as Vector3).length() + absf(_f_yaw[1]) * 0.1
+	var limit := STOP_OFF if _rest_t < 0.3 else REST_OFF
+	if maxf(off0, off1) > limit:
+		var s := 0 if off0 >= off1 else 1
+		var turning := absf(_spin) > 0.3
+		_start_step(s, _stopping or turning)
+		if minf(off0, off1) > limit and not turning:
+			_drag = 1 - s
+			_drag_t = 0.0
+
+
+## Roll of a foot: the heel leaves the mat as the body moves on over the ball (push-off) and
+## the lead foot comes down heel first when he steps forward.
+func _roll_foot(dt: float, s: int, speed: float, dirn: Vector3, free: float, p: FighterPose) -> void:
+	var want := 0.0
+	var u := _f_u[s]
+	if u < 0.0:
+		var behind := -_fo[s].z
+		if s != _lead:
+			behind = maxf(behind, -_fo[s].dot(dirn) * 0.7)
+		want = clampf((behind - 0.04) / 0.13, 0.0, 1.0)
+	elif u < 0.4:
+		want = maxf(_f_roll[s], 0.0)
+	elif u > 0.6 and s == 0 and dirn.z > 0.3 and not _f_home[s]:
+		want = -dirn.z * minf(speed / 1.6, 1.0)
+	_f_roll[s] += (want - _f_roll[s]) * (1.0 - exp(-26.0 * dt))
+	var r := _f_roll[s] * free
+	if r > 0.01:
+		_heel_up(p, s, HEEL_PUSH * r)
+	elif r < -0.01:
+		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(TOE_UP * r, 0.0, 0.0)
+		p.v[FighterPose.FOOT_L + s] += Vector3(0.0, 0.05 * sin(-TOE_UP * r), 0.0)
+
+
+## The body over the steps: the weight goes onto the foot that stands, the hips rise while he
+## is between two steps and sink as a foot takes the weight, they turn with the stepping leg
+## and the chest turns against them; he leans into a start and back in a stop.
+func _ride(dt: float, speed: float, sl: Vector3, free: float, p: FighterPose) -> void:
 	var sw0 := 0.15 if _f_u[0] >= 0.0 else 1.0
 	var sw1 := 0.15 if _f_u[1] >= 0.0 else 1.0
+	# Support centre: a swinging foot carries little weight, so the hips move over the
+	# planted one (keeps it in reach).
 	var mid := ((_fo[0] - _sp[0]) * sw0 + (_fo[1] - _sp[1]) * sw1) / (sw0 + sw1)
 	_mid_s = _mid_s.lerp(mid, 1.0 - exp(-18.0 * dt))
-	mid = _mid_s
-	p.v[FighterPose.ADD_HIP_POS] += Vector3(mid.x * 0.6, -0.014 * _land, mid.z * 0.6) * free
-	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, (_f_yaw[0] + _f_yaw[1]) * 0.35 * free, 0.0)
-	p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.0, -(_f_yaw[0] + _f_yaw[1]) * 0.15 * free, 0.0)
+	mid = _mid_s * lerpf(0.6, 0.25, _gait_w)
+	var body := free * (1.0 - _strike_env)
+	var air := 0.0
+	for s in 2:
+		if _f_u[s] >= 0.0:
+			air += sin(PI * _f_u[s]) * 0.5
+	var bob := (0.014 + 0.006 * minf(speed, 3.0)) * (air - 0.35) * _gait_w
+	var side := (sw0 - sw1) / (sw0 + sw1)
+	var sway := sl * (0.03 * side)
+	p.v[FighterPose.ADD_HIP_POS] += Vector3(mid.x, -0.012 * _land, mid.z) * free
+	p.v[FighterPose.ADD_HIP_POS] += (Vector3(0.0, bob, 0.0) + sway - _push * 0.02) * body
+	# Stepping leg forward: that hip goes with it.
+	var twist := clampf((_fo[0] - _sp[0]).z - (_fo[1] - _sp[1]).z, -0.35, 0.35) * body
+	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, (_f_yaw[0] + _f_yaw[1]) * 0.35 * free - twist * 0.3, 0.0)
+	p.v[FighterPose.ADD_SPINE_ROT] += Vector3(_push.z * 0.07 * body,
+			-(_f_yaw[0] + _f_yaw[1]) * 0.15 * free + twist * 0.2, -_push.x * 0.06 * body)
+	# The upper body lives with the steps: the hips tip over the standing leg and the chest
+	# rolls against them, trunk and guard give a little as a foot lands and swing back.
+	_roll += (side - _roll) * (1.0 - exp(-16.0 * dt))
+	_dip_v += (-_dip * DIP_W * DIP_W - 2.0 * DIP_Z * DIP_W * _dip_v) * minf(dt, 0.034)
+	_dip += _dip_v * minf(dt, 0.034)
+	var arms := body * _calm
+	p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, 0.0, HIP_TIP * _roll * body)
+	p.v[FighterPose.ADD_SPINE_ROT] += Vector3(-_dip * 1.6, 0.0, -1.7 * HIP_TIP * _roll) * body
+	p.v[FighterPose.NECK_ROT] += Vector3(_dip * 1.2, 0.0, HIP_TIP * 0.7 * _roll) * body
+	for s in 2:
+		# The hand opposite to the stepping leg goes forward.
+		var pump := twist * (-0.045 if s == 0 else 0.045)
+		p.v[FighterPose.HAND_L + s] += Vector3(0.0, _dip, pump) * arms
 	_land *= exp(-dt / 0.09)
 
 
 ## Planted feet out of leg reach (long stride, lunge, the pelvis riding over the other
-## foot) would make the IK lift the ankle off the mat and drag it. Instead the pelvis
-## sinks just enough that both planted feet can be reached (the knees take it).
+## foot) would make the IK lift the ankle off the mat and drag it. Instead the pelvis sinks just
+## enough that both planted feet can be reached (the knees take it), and it is down there
+## already when a stepping foot lands. The heel of a foot behind him comes up first
+## (HEEL_REACH at most). In a hold (`held`) the hold's pose has the hips down: only ease out.
 const REACH_KEEP := 0.985
+const HEEL_REACH := 0.06
 
 
-func _keep_feet_in_reach(p: FighterPose) -> void:
+func _keep_feet_in_reach(p: FighterPose, dt: float, held: bool) -> void:
 	var hip: Vector3 = p.v[FighterPose.HIP_POS] + p.v[FighterPose.ADD_HIP_POS]
-	var drop := 0.0
+	var now := 0.0
+	var soon := 0.0
 	for s in 2:
 		var foot: Vector3 = p.v[FighterPose.FOOT_L + s]
-		if foot.y > lib.stance.v[FighterPose.FOOT_L + s].y + 0.03:
-			continue
-		var hp := hip + (rig.hip_joint_pos[s] - rig.pelvis_pos)
-		var reach := rig.max_leg_reach(s) * REACH_KEEP
-		var d := foot - hp
-		var h2 := d.x * d.x + d.z * d.z
-		if h2 >= reach * reach or d.length_squared() <= reach * reach:
-			continue
-		drop = maxf(drop, -d.y - sqrt(reach * reach - h2))
-	if drop > 0.0:
-		p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -minf(drop, 0.12), 0.0)
+		var y0: float = lib.stance.v[FighterPose.FOOT_L + s].y
+		if held:
+			break
+		if _f_u[s] < 0.0:
+			if foot.y - y0 > 0.11 or _reach_drop(hip, foot, s) <= 0.0:
+				continue
+			if foot.z < hip.z:
+				# The smallest lift that reaches (halving steps).
+				var rot: Vector3 = p.v[FighterPose.FOOT_L_ROT + s]
+				var lo := 0.0
+				var hi := HEEL_REACH
+				for i in 6:
+					var m := _heel(rot, s, (lo + hi) * 0.5)
+					if _reach_drop(hip, foot + Vector3(m.x, m.y, m.z), s) > 0.0:
+						lo = (lo + hi) * 0.5
+					else:
+						hi = (lo + hi) * 0.5
+				_heel_up(p, s, hi)
+				foot = p.v[FighterPose.FOOT_L + s]
+			now = maxf(now, _reach_drop(hip, foot, s) * (1.0 - _smooth((foot.y - y0 - 0.1) / 0.06)))
+		elif _f_u[s] > 0.25 and not _f_home[s]:
+			var at := _home(s) + _f_to[s]
+			soon = maxf(soon, _reach_drop(hip, Vector3(at.x, y0, at.z), s) * _smooth((_f_u[s] - 0.25) / 0.6))
+	# Down in time, up again without haste.
+	var want := maxf(now, soon)
+	_sink += (want - _sink) * (1.0 - exp(-(45.0 if want > _sink else 20.0) * dt))
+	_sink = maxf(_sink, now)
+	if _sink > 1e-4:
+		p.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -minf(_sink, 0.12), 0.0)
 
 
+## How much lower the hips (`hip` = pelvis) have to be for leg `s` to reach `foot`.
+func _reach_drop(hip: Vector3, foot: Vector3, s: int) -> float:
+	var reach := rig.max_leg_reach(s) * REACH_KEEP
+	var d := foot - hip - (rig.hip_joint_pos[s] - rig.pelvis_pos)
+	var h2 := d.x * d.x + d.z * d.z
+	if h2 >= reach * reach or d.length_squared() <= reach * reach:
+		return 0.0
+	return -d.y - sqrt(reach * reach - h2)
+
+
+## A sore leg carries him only briefly: the other foot hurries, the sore one is slow.
 func _start_step(s: int, moving: bool, t_step := -1.0) -> void:
 	_f_u[s] = 0.0
 	_f_sh_from[s] = _f_sh[s]
 	_f_e[s] = 0.0
 	var fdt := clampf(_loco_dt, 1.0 / 240.0, 1.0 / 30.0)
-	_f_T[s] = maxf(1.0, roundf((t_step if t_step > 0.0 else _step_time) / fdt)) * fdt
+	var t := t_step if t_step > 0.0 else _step_time * (1.0 + _limp * (0.15 if s == _limp_leg else -0.25))
+	_f_T[s] = maxf(1.0, roundf(t / fdt)) * fdt
 	_f_sh[s] = _strike_home[s]
-	_f_disp[s] = Vector3.ZERO
 	_f_from[s] = _fo[s]
 	_f_yaw_from[s] = _f_yaw[s]
 	_f_home[s] = not moving
@@ -848,26 +1190,35 @@ func _bounce_heels(p: FighterPose, h: float, w: float) -> void:
 	if w <= 0.001:
 		return
 	for s in 2:
-		var lift := (HEEL_BASE + HEEL_BOUNCE * h) * _heels * w
-		var rot: Vector3 = p.v[FighterPose.FOOT_L_ROT + s]
-		var L := _ball_len[s]
-		var hb := _ball_h[s]
-		# Pitch already in the pose (rear foot): extra pitch so the ankle rises by `lift`.
-		var th0 := rot.x
-		var y0 := L * sin(th0) + hb * (1.0 - cos(th0))
-		var th := asin(clampf((y0 + lift) / L, -0.9, 0.9))
-		var y1 := L * sin(th) + hb * (1.0 - cos(th))
-		var z0 := -hb * sin(th0) + L * (1.0 - cos(th0))
-		var z1 := -hb * sin(th) + L * (1.0 - cos(th))
-		var fwd := Basis(Vector3.UP, rot.y) * Vector3(0.0, 0.0, 1.0)
-		p.v[FighterPose.FOOT_L + s] += Vector3(0.0, y1 - y0, 0.0) + fwd * (z1 - z0)
-		p.v[FighterPose.FOOT_L_ROT + s] += Vector3(th - th0, 0.0, 0.0)
-		var tz: Vector3 = p.v[FighterPose.TOES]
-		if s == 0:
-			tz.x += TOE_SIGN * (th - th0)
-		else:
-			tz.y += TOE_SIGN * (th - th0)
-		p.v[FighterPose.TOES] = tz
+		_heel_up(p, s, (HEEL_BASE + HEEL_BOUNCE * h) * _heels * w)
+
+
+## Raises the heel of foot `s` by `lift` (m) over the ball.
+func _heel_up(p: FighterPose, s: int, lift: float) -> void:
+	var m := _heel(p.v[FighterPose.FOOT_L_ROT + s], s, lift)
+	p.v[FighterPose.FOOT_L + s] += Vector3(m.x, m.y, m.z)
+	p.v[FighterPose.FOOT_L_ROT + s] += Vector3(m.w, 0.0, 0.0)
+	var tz: Vector3 = p.v[FighterPose.TOES]
+	if s == 0:
+		tz.x += TOE_SIGN * m.w
+	else:
+		tz.y += TOE_SIGN * m.w
+	p.v[FighterPose.TOES] = tz
+
+
+## Way of the ankle (xyz) and change of the pitch (w) as the heel of foot `s` (turned by
+## `rot`) comes up by `lift` over the ball.
+func _heel(rot: Vector3, s: int, lift: float) -> Vector4:
+	var L := _ball_len[s]
+	var hb := _ball_h[s]
+	# Pitch already in the pose (rear foot): extra pitch so the ankle rises by `lift`.
+	var th0 := rot.x
+	var y0 := L * sin(th0) + hb * (1.0 - cos(th0))
+	var th := asin(clampf((y0 + lift) / L, -0.9, 0.9))
+	var y1 := L * sin(th) + hb * (1.0 - cos(th))
+	var z0 := -hb * sin(th0) + L * (1.0 - cos(th0))
+	var z1 := -hb * sin(th) + L * (1.0 - cos(th))
+	return Vector4(sin(rot.y) * (z1 - z0), y1 - y0, cos(rot.y) * (z1 - z0), th - th0)
 
 
 const TOE_SIGN := -1.0
@@ -1128,7 +1479,11 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 			fd.y = 0.0
 			var wf: float = wl.y if mask[FighterPose.FOOT_L + s] == 1 else wt.y
 			var o: Vector3 = out.v[FighterPose.FOOT_L + s]
-			out.v[FighterPose.FOOT_L + s] = Vector3(0.0, o.y, 0.0)
+			# The foot turns on its ball: the ankle goes round it.
+			var r0: Vector3 = lib.stance.v[FighterPose.FOOT_L_ROT + s]
+			var r1: Vector3 = r0 + out.v[FighterPose.FOOT_L_ROT + s]
+			var about := Basis.from_euler(r0, EULER_ORDER_YXZ) * _ball_off[s] - Basis.from_euler(r1, EULER_ORDER_YXZ) * _ball_off[s]
+			out.v[FighterPose.FOOT_L + s] = Vector3(about.x, o.y, about.z)
 			# In from the start of the strike (lands by contact), back home in the recovery.
 			var stepping_in := time < t_s + t_a + 0.35 * t_r
 			_strike_home[s] = fd if stepping_in and fd.length() > 0.001 else Vector3.ZERO
@@ -1543,6 +1898,8 @@ const R_FOOT := 0.065
 const R_KNEE := 0.055
 const R_ELBOW := 0.045
 const R_PELVIS := 0.11
+## Sitting upright, the seat is only this far below the pelvis joint.
+const R_SEAT := 0.045
 const R_CHEST := 0.11
 const R_HEAD := 0.12
 
@@ -1563,10 +1920,69 @@ func _keep_goals_above_floor(p: FighterPose) -> void:
 			p.v[ch] = inv * w
 
 
+## Whatever poses are blended while grappling, a joint never snaps to its other side: elbows
+## and knees swing about the line shoulder-hand / hip-foot no faster than this (rad/s;
+## strikes need more).
+const SWING_RATE := 14.0
+const SWING_RATE_STRIKE := 32.0
+## A folded arm keeps the fist this far from its own shoulder (fraction of the arm); a hand
+## goal on its way past the shoulder is led round the front of it.
+const MIN_FOLD := 0.26
+var _ease_on := false
+## Direction joint -> elbow / knee last frame, in the frame of the chest / pelvis.
+var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+
+
+func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
+	var rate := SWING_RATE_STRIKE if a != null and GrapplePoses.STRIKES.has(a.grapple_action) else SWING_RATE
+	var lim := rate * minf(dt, 1.0 / 30.0)
+	var hip_rot: Vector3 = p.v[FighterPose.HIP_ROT]
+	var chest := rig.fk_chest(p.v[FighterPose.HIP_POS], hip_rot, p.v[FighterPose.SPINE_ROT]).basis
+	var pelvis := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
+	for i in 4:
+		var s := i & 1
+		var arm := i < 2
+		var b := chest if arm else pelvis
+		var joint := rig.fk_shoulder(p, s) if arm else rig.fk_hip(p, s)
+		var l1 := rig.arm_l1[s] if arm else rig.leg_l1[s]
+		var l2 := rig.arm_l2[s] if arm else rig.leg_l2[s]
+		var gc := (FighterPose.HAND_L if arm else FighterPose.FOOT_L) + s
+		var pc := (FighterPose.ELBOW_L if arm else FighterPose.KNEE_L) + s
+		var to: Vector3 = (p.v[gc] as Vector3) - joint
+		var fold := MIN_FOLD * (l1 + l2)
+		if arm and to.length() < fold and a != null and a.grapple != &"clinch":
+			var k := to.length() / fold
+			var front := b * Vector3(0.35 if s == 0 else -0.35, 0.1, 0.93)
+			to = (to / fold + front * (1.5 * (1.0 - k))).normalized() * fold
+			p.v[gc] = joint + to
+		var d := clampf(to.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+		var u := to.normalized()
+		var pole: Vector3 = p.v[pc]
+		var e := pole - u * u.dot(pole)
+		if e.length_squared() < 1e-8:
+			_ease_mid[i] = b.inverse() * u
+			continue
+		e = e.normalized()
+		if _ease_on and dt > 0.0:
+			# Where the joint would stay closest to its last place on the new line.
+			var last := b * _ease_mid[i]
+			var e0 := last - u * u.dot(last)
+			if e0.length_squared() > 1e-4:
+				e0 = e0.normalized()
+				var ang := e0.signed_angle_to(e, u)
+				if absf(ang) > lim:
+					e = e0.rotated(u, signf(ang) * lim)
+					p.v[pc] = e
+		var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+		_ease_mid[i] = b.inverse() * (u * c + e * sqrt(1.0 - c * c))
+	_ease_on = true
+
+
 ## Lifts the root so that no tracked joint (with its radius) is below the mat.
 func _lift_root() -> void:
 	var r := root_xf
-	var m := (r * rig.pelvis_pos).y - R_PELVIS
+	var upright := maxf(0.0, (r.basis * rig.pelvis_basis.y).y)
+	var m := (r * rig.pelvis_pos).y - lerpf(R_PELVIS, R_SEAT, upright)
 	m = minf(m, (r * rig.chest_xf.origin).y - R_CHEST)
 	m = minf(m, (r * rig.head_pos).y - R_HEAD)
 	for s in 2:
