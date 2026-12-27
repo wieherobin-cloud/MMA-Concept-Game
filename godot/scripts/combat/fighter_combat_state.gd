@@ -32,6 +32,10 @@ var prev_elapsed: float = 0.0
 var time_scale: float = 1.0
 ## The current strike already connected (hit or blocked); each strike hits at most once.
 var has_hit: bool = false
+## Share of the active phase after which it connected (end of that step), -1 = not yet, and
+## whether it was blocked: for the animation and the hurt proxy (StrikeContact).
+var contact_share: float = -1.0
+var hit_guard: bool = false
 ## A head strike touched the torso but not (yet) the head. Resolved as a reduced &"body" hit
 ## at the end of the active phase unless the head is hit first.
 var fallback_pending: bool = false
@@ -191,6 +195,8 @@ func reset() -> void:
 	prev_elapsed = 0.0
 	time_scale = 1.0
 	has_hit = false
+	contact_share = -1.0
+	hit_guard = false
 	fallback_pending = false
 	queued = &""
 	queued_body_level = false
@@ -309,6 +315,8 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.level = level
 	out.strike_time = prev_elapsed + (elapsed - prev_elapsed) * alpha if strike != &"" else 0.0
 	out.strike_time_scale = time_scale
+	out.strike_landed = (2 if hit_guard else 1) if has_hit else 0
+	out.strike_share = contact_share
 	out.block = prev_guard + (guard - prev_guard) * alpha
 	out.evade = evade
 	out.evade_time = prev_evade_time + (evade_time - prev_evade_time) * alpha if evade != &"" else 0.0

@@ -13,6 +13,10 @@ var level: StringName = &"head"
 var strike_time: float = 0.0
 ## Effective duration multiplier applied to the strike's timings (fatigue makes strikes slower, > 1).
 var strike_time_scale: float = 1.0
+## Whether the current strike has landed: 0 not (yet), 1 clean, 2 on the guard; and the share of
+## the active phase after which it did (-1 = not yet), so the glove arrives in that very step.
+var strike_landed: int = 0
+var strike_share: float = -1.0
 ## Guard weight 0..1 (ramps up/down in the simulation).
 var block: float = 0.0
 ## Head movement (EvadeSystem.KINDS) or &"", and seconds since it started (interpolated).
@@ -118,6 +122,9 @@ var opp_guard: float = 0.0
 ## 0..1 how far the opponent's head is off the line (EvadeSystem.weight): a head strike then
 ## goes past instead of stopping where the head was.
 var opp_evade: float = 0.0
+## The opponent's body as it was drawn last (HurtProxy.P_* points in his own frame, height
+## scale 1; FighterRig.body_points). Empty: his stance / guard is assumed (previews, tests).
+var opp_body := PackedVector3Array()
 ## Opponent's current grapple action (time interpolated, length, outcome), so this fighter
 ## can react to it (e.g. the shooter flattened by a sprawl, the top lifted by a bridge).
 var opp_grapple_action: StringName = &""

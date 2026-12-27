@@ -4,10 +4,10 @@ extends RefCounted
 ## (CombatAnimState) and the fighter-local ground velocity. Port of the prototype's
 ## AnimationController, in goal space (FighterPose) instead of joint angles:
 ##   1. Base: the archetype's guard stance (PoseLibrary.stance) + lean into the movement.
-##   2. Strike layer: delta (key - stance) curves evaluated directly from strike time:
-##      wind-up -> full extension exactly at the START of the active phase -> hold through
-##      active -> optional re-chamber -> guard. Hooks/uppercuts/kicks bulge along an arc.
-##      Strike start/change/cancel cross-fades over STRIKE_XFADE.
+##   2. Strike layer: hand-made keys on smooth curves (StrikePoses), evaluated from strike
+##      time and fitted to the opponent as he is drawn (StrikeContact): the glove arrives on his
+##      skin in the step in which the simulation registers the hit, with the body standing
+##      where the arm is long. Strike start/change/cancel cross-fades over STRIKE_XFADE.
 ##   3. Block layer: high guard delta weighted by anim.block (damped while striking).
 ##   4. Locomotion: step-drag footwork (_locomotion). Planted feet are pinned to the mat, each
 ##      step is planned for where the body will be when the foot lands, hips, chest and guard
@@ -30,6 +30,8 @@ extends RefCounted
 ## No allocations in update().
 
 const STRIKE_XFADE := 0.08
+## Cross-fade added per rad the hips have to turn back (a spinning kick cut short), s.
+const XFADE_TURN := 0.06
 const HIT_ATTACK := 0.05
 const HIT_END := 0.5
 ## Dead blend after a grapple state / role / action change and when leaving the grapple (s).
@@ -62,6 +64,7 @@ var _last_strike: StringName = &""
 var _last_body := false
 var _last_time := 0.0
 var _xfade := STRIKE_XFADE
+var _xfade_len := STRIKE_XFADE
 var _strike_env := 0.0
 var _kick_env := 0.0
 ## 1 in a hold other than the clinch: its poses place the feet.
@@ -130,21 +133,25 @@ var hit_reactions := HitReactions.new()
 var _hit_d := FighterPose.new()
 var _hit_prev := FighterPose.new()
 var _hit_last_age := INF
-# Strike channel groups: 1 = moves with the striking limb, 0 = moves with the torso.
-var _mask_punch := PackedByteArray()
-var _mask_kick: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
-# Contact: scratch opponent volumes in this fighter's model space.
-var _o_head := Vector3.ZERO
-var _o_torso_a := Vector3.ZERO
-var _o_torso_b := Vector3.ZERO
-var _o_leg_a: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _o_leg_b: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _o_gloves := Vector3.ZERO
-var _o_guard := 0.0
-## Last visual contact correction of the strike effector (model space, for tests).
+# Strike: the fit to the opponent, his body as he was drawn last (his own frame; held while he
+# slips a strike and from the moment it lands), the share of the active phase at which the
+# strike arrives, the hip shift the feet step with and the curve's current values.
+var strike_contact := StrikeContact.new()
+var _opp_body := PackedVector3Array()
+var _opp_stand := HurtProxy.new()
+var _share := StrikeContact.SHARE_FREE
+var _step_shift := Vector3.ZERO
+var _smp := PackedVector3Array()
+## Correction of the striking limb at the contact against its key pose (model space, for tests).
 var contact_shift := Vector3.ZERO
-var _c_dir := Vector3.FORWARD
-var _c_mask := 0
+## Hand / foot channel that lands, where it has to be and how exactly (_place_limb).
+var _limb := -1
+var _limb_goal := Vector3.ZERO
+var _limb_w := 0.0
+## Limb of the running strike (0 / 1 = left / right arm, 2 / 3 = left / right leg, -1 = none)
+## and how much force is behind it (0..1): arms in its way are knocked aside (BodyCollision).
+var strike_limb := -1
+var strike_drive := 0.0
 # Secondary motion: spring-filtered torso / head channels (x = filtered value, v = velocity).
 var secondary_enabled := true
 var _sec_x := PackedVector3Array()
@@ -159,7 +166,7 @@ var _noise := FastNoiseLite.new()
 ## instead of tipping over like a plank, see build/loops/compare_before_clips_ko.png).
 ## `clip_layer_enabled`: also hit recoil detail and idle torso micro-motion (off: no visible
 ## gain over the procedural layers in the loops).
-var clip_ko_enabled := true
+var clip_ko_enabled := false
 var clip_layer_enabled := false
 ## UAL2 (docs/ual2_clips.md). `clip_getup_enabled`: LayToIdle as the get-up from the back
 ## (not after a KO); off by default, the hand-made get-up (DownPoses) measures better (max
@@ -168,15 +175,6 @@ var clip_layer_enabled := false
 ## onset (torso and neck only).
 var clip_getup_enabled := false
 var clip_stagger_enabled := false
-## Kicking foot at contact (see _build_strike): extra pitch (pointed) and twist about the shin.
-## Measured at contact (striker): shin-foot angle 26 -> 40 deg (anatomical pointed foot), body
-## kick toes level (y 0.20 -> 0.00) with the instep facing the direction of travel.
-var kick_plantar := -0.25
-var kick_turn := 0.5
-## Head kick: the shin rises steeply into the target, so the foot needs more twist for
-## level toes (with the knee turned over flat, pose_library _build_kick): toes y +0.48 ->
-## +0.05 at contact, ankle path unchanged.
-var kick_turn_head := 1.0
 var clips := ClipLayer.new()
 var _clip_tried := false
 var _ko_t := 0.0
@@ -207,17 +205,7 @@ func setup(r: FighterRig, library: PoseLibrary, height_scale: float, time_seed: 
 	grapples.build(lib, downs)
 	hit_reactions.setup(lib)
 	pose.assign(lib.stance)
-	_mask_punch.resize(FighterPose.COUNT)
-	for s in 2:
-		_mask_kick[s] = PackedByteArray()
-		_mask_kick[s].resize(FighterPose.COUNT)
-		_mask_kick[s][FighterPose.FOOT_L + s] = 1
-		_mask_kick[s][FighterPose.KNEE_L + s] = 1
-		_mask_kick[s][FighterPose.FOOT_L_ROT + s] = 1
-		_mask_kick[s][FighterPose.MISC] = 1
-	for ch: int in [FighterPose.HAND_L, FighterPose.HAND_R, FighterPose.ELBOW_L, FighterPose.ELBOW_R,
-			FighterPose.WRIST_L, FighterPose.WRIST_R]:
-		_mask_punch[ch] = 1
+	_smp.resize(FighterPose.COUNT)
 	_sec_x.resize(FighterPose.COUNT)
 	_sec_v.resize(FighterPose.COUNT)
 	_sec_init = false
@@ -427,6 +415,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	# overshoot, settle), so hits recoil and stance changes carry weight.
 	_secondary(dt, p)
 	_evade(dt, p, anim)
+	_place_limb(p)
 
 	# 8. Down states replace the pose.
 	if anim != null and anim.down_state != &"":
@@ -1224,327 +1213,177 @@ func _heel(rot: Vector3, s: int, lift: float) -> Vector4:
 const TOE_SIGN := -1.0
 
 
-## Strike curve tuning (shape only; the simulation's phase times are untouched).
-## Extension accelerates into contact; a small recoil runs through the active phase.
-const RECOIL_PUNCH := 0.07
-const RECOIL_KICK := 0.03
-## Punches are back in guard after this fraction of the recovery. Kicks use KICK_RETURN of
-## it and re-chamber over KICK_RECHAMBER of that, then the leg is set down.
-const PUNCH_RETURN := 0.55
-const KICK_RETURN := 0.75
-const KICK_RECHAMBER := 0.4
-## Higher kicks: a weighted return (swing through, eased re-chamber, set down under control).
-## Return peak foot speed (striker): head kick 16.6 -> 9.7 m/s, body kick 15.8 -> 10.7.
-## The leg kick keeps the quick return (it stays clear of the kicked leg).
-const KICK_RETURN_HEAD := Vector2(0.95, 0.55)
-const KICK_RETURN_BODY := Vector2(0.9, 0.5)
-## Kinetic chain: torso lead into the strike (fraction of startup) and lag after it (s).
-const TORSO_LEAD := 0.22
-const TORSO_LAG := 0.045
+## How much of a strike's follow-through is played: it hits nothing, lands clean, is blocked.
+## A shin stays on the leg or the ribs it landed on, a fist goes on with the head.
+const FOLLOW: Array[float] = [1.5, 1.0, 0.3]
+const FOLLOW_SHIN: Array[float] = [1.5, 0.45, 0.2]
+## Smallest step a punch makes (m).
+const PUNCH_STEP_MIN := 0.03
+## Lift of a kick's support foot on its way out and back, x the way.
+const KICK_STEP_LIFT := 0.45
 
 
-## Strike weights at strike time `time`: x = wind-up / re-chamber key, y = extension key,
-## z = arc bulge. Extension is exactly 1 at the start of the active phase.
-static func _strike_weights(time: float, t_s: float, t_a: float, t_r: float, wind_frac: float,
-		retract: bool, recoil: float, ret := Vector2(KICK_RETURN, KICK_RECHAMBER)) -> Vector3:
-	var wa := 0.0
-	var wb := 0.0
-	var arc := 0.0
-	if time < t_s:
-		var u := maxf(0.0, time) / t_s
-		if u < wind_frac:
-			wa = _smooth(u / wind_frac)
+## Remembers the opponent as he is drawn and places him in front of the strike. False when
+## there is none to aim at.
+func _see_opponent(anim: CombatAnimState) -> bool:
+	if anim == null or not anim.opp_valid or anim.grapple != &"":
+		return false
+	if _opp_body.is_empty() or (anim.opp_evade <= 0.0 and (anim.strike == &"" or anim.strike_landed == 0)):
+		if anim.opp_body.is_empty():
+			_opp_stand.stand(anim.opp_guard)
+			_opp_body = _opp_stand.body
 		else:
-			# Leaves the wind-up smoothly, accelerates into contact (slope 1.4 at the end).
-			var x := (u - wind_frac) / (1.0 - wind_frac)
-			var v := 0.3 * _smooth(x) + 0.7 * x * x
-			wa = 1.0 - v
-			wb = v
-			arc = 4.0 * v * (1.0 - v)
-	elif time < t_s + t_a:
-		wb = 1.0 - recoil * _smooth((time - t_s) / t_a)
-	else:
-		var v := minf(1.0, (time - t_s - t_a) / t_r)
-		var e := 1.0 - recoil
-		if retract:
-			var q := minf(1.0, v / ret.x)
-			if q < ret.y:
-				var r := _smooth(q / ret.y)
-				wb = e * (1.0 - r)
-				wa = r
-				arc = 4.0 * r * (1.0 - r) * 0.6
-			else:
-				wa = 1.0 - _smooth((q - ret.y) / (1.0 - ret.y))
-		else:
-			# Snaps back (fastest right after contact) and settles into the guard.
-			var q := minf(1.0, v / PUNCH_RETURN)
-			wb = e * (1.0 - q) * (1.0 - q)
-	return Vector3(wa, wb, arc)
-
-
-## Opponent volumes a strike can stop on (bit mask for _touch).
-const VOL_HEAD := 1
-const VOL_TORSO := 2
-const VOL_LEGS := 4
-const VOL_GLOVES := 8
-
-
-## Model-space point where the glove / foot surface first touches the strike's target zone
-## (or the raised gloves in front of the head); INF vector if the path is clear.
-## The path runs from the strike's start point towards its key target, but ends at the
-## centre of the zone when that is nearer (opponent closer than the key's reach): the
-## strike is fitted to the target (a close body kick folds and lands on the torso instead of
-## wrapping behind it, a close jab lands on the face). Sets _c_dir and _c_mask.
-func _contact_point(def: Dictionary, body: bool, tgt: Vector3, a: CombatAnimState) -> Vector3:
-	var h := _height
-	var oh := a.opp_height
-	var op := a.opp_pos
-	var oy := a.opp_yaw
-	_o_head = HitDetection.local_to_world(op.x, op.z, oy, 0.0, HitDetection.HEAD_Y, HitDetection.HEAD_Z, oh) / h
-	_o_torso_a = HitDetection.local_to_world(op.x, op.z, oy, 0.0, HitDetection.TORSO_Y0, 0.0, oh) / h
-	_o_torso_b = HitDetection.local_to_world(op.x, op.z, oy, 0.0, HitDetection.TORSO_Y1, 0.0, oh) / h
-	for s in 2:
-		var lx := HitDetection.LEG_X if s == 0 else -HitDetection.LEG_X
-		var lz := HitDetection.LEG_Z if s == 0 else -HitDetection.LEG_Z
-		_o_leg_a[s] = HitDetection.local_to_world(op.x, op.z, oy, lx, HitDetection.LEG_Y0, lz, oh) / h
-		_o_leg_b[s] = HitDetection.local_to_world(op.x, op.z, oy, lx, HitDetection.LEG_Y1, lz, oh) / h
-	_o_gloves = HitDetection.local_to_world(op.x, op.z, oy, 0.0, 1.6, 0.16, oh) / h
-	_o_guard = a.opp_guard
-	var kick: bool = def.kind == &"kick"
-	var r := (0.075 if kick else 0.055) / h
-	var from := lib.to_model(def.from)
-	if body and def.can_target_body:
-		from.y += float(def.body_drop) * 0.5
-	# Target zone and its centre nearest to the key target.
-	var zone: StringName = &"body" if body else def.zone
-	var centre: Vector3
-	match zone:
-		&"head":
-			_c_mask = VOL_HEAD | VOL_GLOVES
-			if def.path == &"uppercut":
-				# Rises along the chest: must not cut through it on the way up.
-				_c_mask |= VOL_TORSO
-			centre = _o_head
-		&"legs":
-			_c_mask = VOL_LEGS
-			var lead := 0 if _seg_dist(tgt, _o_leg_a[0], _o_leg_b[0]) < _seg_dist(tgt, _o_leg_a[1], _o_leg_b[1]) else 1
-			centre = _seg_point(tgt, _o_leg_a[lead], _o_leg_b[lead])
-		_:
-			_c_mask = VOL_TORSO
-			centre = _seg_point(tgt, _o_torso_a, _o_torso_b)
-	var end := tgt
-	_c_dir = (tgt - from).normalized()
-	if (centre - from).dot(_c_dir) < (tgt - from).length():
-		end = centre
-		_c_dir = (centre - from).normalized()
-	if _touch(from, r, _c_mask) <= 0.0:
-		return from
-	# First touch along from -> end: coarse march (volumes are >= 0.17 m thick, so a 1/12
-	# step cannot jump over one), then bisection.
-	var lo := 0.0
-	var hi := -1.0
-	for i in range(1, 13):
-		var m := i / 12.0
-		if _touch(from.lerp(end, m), r, _c_mask) <= 0.0:
-			hi = m
-			break
-		lo = m
-	if hi < 0.0:
-		return Vector3.INF
-	for i in 14:
-		var m := (lo + hi) * 0.5
-		if _touch(from.lerp(end, m), r, _c_mask) > 0.0:
-			lo = m
-		else:
-			hi = m
-	return from.lerp(end, lo)
-
-
-## Surface distance from a sphere (centre p, radius r, model space) to the opponent volumes
-## in `mask` (VOL_*; the gloves only count while the guard is up).
-func _touch(p: Vector3, r: float, mask: int) -> float:
-	var h := _height
-	var d := INF
-	if mask & VOL_HEAD:
-		d = p.distance_to(_o_head) - HitDetection.HEAD_RADIUS / h
-	if mask & VOL_TORSO:
-		d = minf(d, _seg_dist(p, _o_torso_a, _o_torso_b) - HitDetection.TORSO_RADIUS / h)
-	if mask & VOL_LEGS:
-		for s in 2:
-			d = minf(d, _seg_dist(p, _o_leg_a[s], _o_leg_b[s]) - HitDetection.LEG_RADIUS / h)
-	if mask & VOL_GLOVES and _o_guard > 0.3:
-		d = minf(d, p.distance_to(_o_gloves) - 0.1 / h)
-	return d - r
-
-
-static func _seg_point(p: Vector3, a: Vector3, b: Vector3) -> Vector3:
-	var ab := b - a
-	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
-	return a + ab * t
-
-
-static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
-	var ab := b - a
-	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
-	return p.distance_to(a + ab * t)
+			_opp_body = anim.opp_body.duplicate()
+	if anim.strike == &"":
+		return false
+	var c := strike_contact
+	c.place(_opp_body, anim.opp_pos, anim.opp_yaw, anim.opp_height, _height)
+	# Once it has landed it is clear whether on the guard or past it.
+	c.guard = anim.opp_guard if anim.strike_landed == 0 else anim.strike_landed - 1.0
+	c.evade = anim.opp_evade
+	return true
 
 
 ## Strike layer: delta from the stance, evaluated directly from strike time, cross-faded
 ## from the previous output when the strike starts, changes or ends.
 func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	var id: StringName = anim.strike if anim != null else &""
-	var body: bool = id != &"" and anim.level == &"body" and bool(StrikeData.STRIKES[id].can_target_body)
+	var low: bool = id != &"" and anim.level == &"body" and bool(StrikeData.STRIKES[id].can_target_body)
 	var time: float = anim.strike_time if anim != null else 0.0
 	var out := _strike_out
 	var from := _strike_from
-	if id != _last_strike or body != _last_body or (id != &"" and time < _last_time - 1e-4):
+	var fresh: bool = id != _last_strike or low != _last_body or (id != &"" and time < _last_time - 1e-4)
+	if fresh:
 		from.assign(out)
 		_xfade = 0.0
+		_xfade_len = STRIKE_XFADE + XFADE_TURN * absf(_unwind(from))
 		_last_strike = id
-		_last_body = body
+		_last_body = low
 	_last_time = time
 	_xfade += dt
-	var xw := _smooth(_xfade / STRIKE_XFADE)
-
+	var xw := _smooth(_xfade / _xfade_len)
+	contact_shift = Vector3.ZERO
+	_limb = -1
+	strike_limb = -1
+	strike_drive = 0.0
+	var seen := _see_opponent(anim)
 	if id == &"":
-		if xw >= 1.0:
-			out.set_zero()
-		else:
-			out.set_zero()
+		out.set_zero()
+		if xw < 1.0:
 			out.add_scaled(from, 1.0 - xw)
 		return
 
 	var def: Dictionary = StrikeData.STRIKES[id]
-	var keys: PoseLibrary.StrikeKeys = lib.strikes[id]
-	var sc := maxf(0.05, anim.strike_time_scale)
-	var t_s := float(def.startup) * sc
-	var t_a := float(def.active) * sc
-	var t_r := float(def.recovery) * sc
-	var ext: FighterPose = keys.extend_body if body and keys.extend_body != null else keys.extend
-	var is_kick: bool = def.kind == &"kick"
-	var wind_frac := 0.5 if is_kick else (0.35 if def.path == &"straight" else 0.45)
+	var keys: StrikePoses.Keys = lib.strikes[id]
+	if low and keys.body != null:
+		keys = keys.body
+	var sc := strike_contact
+	var ts := maxf(0.05, anim.strike_time_scale)
+	# When it arrives: in the step in which the simulation registers the hit.
+	if anim.strike_share >= 0.0:
+		_share = anim.strike_share
+	elif fresh or time < StrikeContact.contact_time(def, ts, _share):
+		_share = sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
+	var u := StrikeContact.phase_u(def, ts, time, _share)
+	var w := keys.track.sample(StrikeContact.time_at(def, 1.0, u), _smp)
+	# Where it lands and how far the body goes with it.
+	var shift := Vector3.ZERO
+	var rest := Vector3.ZERO
+	if seen:
+		sc.solve(def, low, keys.root, keys.target, keys.lunge)
+		shift = sc.shift
+		rest = sc.target - keys.target - shift
+	if fresh:
+		_step_shift = shift
+	contact_shift = (shift + rest) * w.x
 
-	var retract := keys.retract != null
-	var recoil := RECOIL_KICK if is_kick else RECOIL_PUNCH
-	# Kinetic chain: the torso (hips, spine, legs) leads the limb into the strike and lags
-	# behind it on the way back (follow-through). Both are exactly on the key at contact.
-	var t_torso := time
-	if time < t_s:
-		t_torso = time + TORSO_LEAD * t_s * sin(PI * clampf(time / t_s, 0.0, 1.0))
-	elif time >= t_s + t_a:
-		t_torso = maxf(t_s + t_a, time - TORSO_LAG)
-	var ret := Vector2(KICK_RETURN, KICK_RECHAMBER)
-	if id == &"head_kick" or id == &"spin_kick":
-		ret = KICK_RETURN_HEAD
-	elif id == &"body_kick" or id == &"front_kick":
-		ret = KICK_RETURN_BODY
-	var wl := _strike_weights(time, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
-	var wt := _strike_weights(t_torso, t_s, t_a, t_r, wind_frac, retract, recoil, ret)
-	var a_l: FighterPose = keys.retract if retract and time >= t_s + t_a else keys.windup
-	var a_t: FighterPose = keys.retract if retract and t_torso >= t_s + t_a else keys.windup
-	var b: FighterPose = ext
-	var mask: PackedByteArray = _mask_kick[keys.side] if is_kick else _mask_punch
 	var st := lib.stance
-	var n := FighterPose.COUNT
-	for i in n:
-		var s: Vector3 = st.v[i]
-		if mask[i] == 1:
-			out.v[i] = (a_l.v[i] - s) * wl.x + (b.v[i] - s) * wl.y
-		else:
-			out.v[i] = (a_t.v[i] - s) * wt.x + (b.v[i] - s) * wt.y
-	if not is_kick and time >= t_s + t_a and wt.y > wl.y:
-		# Punch recovery: the torso lags (follow-through) and the shoulder is still rolled
-		# forward, so a hand already back in guard would sit on the shoulder (folded arm, the
-		# elbow flipped across the chest in one frame). The arm returns no faster than the torso.
-		for i: int in [FighterPose.HAND_L + keys.side, FighterPose.ELBOW_L + keys.side, FighterPose.WRIST_L + keys.side]:
-			var s: Vector3 = st.v[i]
-			out.v[i] = (a_t.v[i] - s) * wt.x + (b.v[i] - s) * wt.y
-	var ch := (FighterPose.FOOT_L if is_kick else FighterPose.HAND_L) + keys.side
-	if wl.z > 0.0:
-		out.v[ch] += keys.arc * wl.z
-	if is_kick and def.path == &"kick":
-		# Striking surface: the foot is pointed (plantar flexion) so the instep / shin, not
-		# the toes, meets the target, and turned about the shin so the instep faces it.
-		# Rotation only (about the ankle): the ankle path and the hit are unchanged.
-		var turn := kick_turn_head if anim.strike == &"head_kick" else kick_turn
-		out.v[FighterPose.FOOT_L_ROT + keys.side] += Vector3(kick_plantar, 0.0, turn * (1.0 if keys.side == 0 else -1.0)) * wl.y
-	if def.get("airborne", false):
-		pass  # both feet are in the air: straight from the keys
-	elif not is_kick:
-		# The reach assist's foot step goes through the step planner (_locomotion): a real
-		# step, lifted and then planted in the world, instead of the feet gliding over the
-		# mat with the strike weights. Only the horizontal part; heights stay in the keys.
+	var side := keys.side
+	var shin := float(StrikeContact.SPEC[id].up) > 0.0
+	var follow: float = w.w * ((FOLLOW_SHIN if shin else FOLLOW)[anim.strike_landed] - 1.0)
+	for i in FighterPose.COUNT:
+		out.v[i] = _smp[i] + keys.follow[i] * follow
+	out.v[FighterPose.HIP_POS] += shift * w.y
+	var hip: Vector3 = st.v[FighterPose.HIP_POS] + out.v[FighterPose.HIP_POS]
+	var hip_rot: Vector3 = st.v[FighterPose.HIP_ROT] + out.v[FighterPose.HIP_ROT]
+	# The hands ride on the chest.
+	var ch := rig.fk_chest(hip, hip_rot, st.v[FighterPose.SPINE_ROT] + out.v[FighterPose.SPINE_ROT])
+	for s in 2:
+		var hand := ch * (keys.base[FighterPose.HAND_L + s] + out.v[FighterPose.HAND_L + s])
+		var pole := ch.basis * (keys.base[FighterPose.ELBOW_L + s] + out.v[FighterPose.ELBOW_L + s])
+		if s == side and not keys.is_kick:
+			if keys.is_elbow:
+				# The point of the elbow goes there: the folded arm turns about the shoulder.
+				var sh := rig.fk_shoulder_at(ch, st.v[FighterPose.CLAV_L + s] + out.v[FighterPose.CLAV_L + s], s)
+				var q := Quaternion.IDENTITY.slerp(Quaternion((keys.target - keys.root).normalized(),
+						(keys.target + rest - keys.root).normalized()), clampf(w.x, 0.0, 1.0))
+				hand = sh + q * (hand - sh)
+				pole = q * pole
+			else:
+				hand += rest * w.x
+		out.v[FighterPose.HAND_L + s] = hand - st.v[FighterPose.HAND_L + s]
+		out.v[FighterPose.ELBOW_L + s] = pole - st.v[FighterPose.ELBOW_L + s]
+	var step: Vector2 = StrikeContact.SPEC[id].step
+	if keys.is_kick:
+		# Kicking foot from its hip; the support foot steps out and turns in the keys, lifted
+		# while it travels.
+		out.v[FighterPose.FOOT_L + side] = rig.fk_hip_at(hip, hip_rot, side) + keys.base[FighterPose.FOOT_L + side] \
+				+ out.v[FighterPose.FOOT_L + side] + rest * w.x - st.v[FighterPose.FOOT_L + side]
+		var o := 1 - side
+		var way: Vector3 = keys.feet[o]
+		var adj := Vector3(shift.x, 0.0, maxf(shift.z * step.x, -way.z))
+		out.v[FighterPose.FOOT_L + o] += adj * w.z \
+				+ Vector3(0.0, 4.0 * w.z * maxf(1.0 - w.z, 0.0) * (way + adj).length() * KICK_STEP_LIFT, 0.0)
+	elif def.get("airborne", false):
+		# Both feet are in the air: they hang from the hips.
 		for s in 2:
-			var fd: Vector3 = b.v[FighterPose.FOOT_L + s] - st.v[FighterPose.FOOT_L + s]
-			fd.y = 0.0
-			var wf: float = wl.y if mask[FighterPose.FOOT_L + s] == 1 else wt.y
-			var o: Vector3 = out.v[FighterPose.FOOT_L + s]
-			# The foot turns on its ball: the ankle goes round it.
-			var r0: Vector3 = lib.stance.v[FighterPose.FOOT_L_ROT + s]
+			out.v[FighterPose.FOOT_L + s] += shift * w.y
+	else:
+		# The step goes through the step planner (_locomotion): lifted and then planted in the
+		# world. Only its horizontal part; heel and turn stay in the keys (the foot turns on its
+		# ball, the ankle goes round it).
+		var stepping := time < (float(def.startup) + float(def.active) + 0.35 * float(def.recovery)) * ts
+		for s in 2:
+			var fd := Vector3.ZERO
+			if stepping:
+				fd = keys.feet[s] + Vector3(_step_shift.x, 0.0, _step_shift.z) * step[s]
+				fd.z = maxf(fd.z, 0.0)
+				if fd.length() < PUNCH_STEP_MIN:
+					fd = Vector3.ZERO
+			_strike_home[s] = fd
+			var r0: Vector3 = st.v[FighterPose.FOOT_L_ROT + s]
 			var r1: Vector3 = r0 + out.v[FighterPose.FOOT_L_ROT + s]
 			var about := Basis.from_euler(r0, EULER_ORDER_YXZ) * _ball_off[s] - Basis.from_euler(r1, EULER_ORDER_YXZ) * _ball_off[s]
-			out.v[FighterPose.FOOT_L + s] = Vector3(about.x, o.y, about.z)
-			# In from the start of the strike (lands by contact), back home in the recovery.
-			var stepping_in := time < t_s + t_a + 0.35 * t_r
-			_strike_home[s] = fd if stepping_in and fd.length() > 0.001 else Vector3.ZERO
-		_strike_step_t = clampf(0.85 * (t_s - time), 0.06, 0.2) if time < t_s else -1.0
-	else:
-		# Kicks: the support foot steps out / pivots in the keys; lift it while it travels
-		# (a small step on the ball) instead of gliding. The head kick also gives a little
-		# knee on the support leg (pelvis 2 cm lower; the kicking ankle goal is absolute, so
-		# the hit path is unchanged).
-		var sup := 1 - keys.side
-		var wsup: float = wl.y if mask[FighterPose.FOOT_L + sup] == 1 else wt.y
-		var fd2: Vector3 = b.v[FighterPose.FOOT_L + sup] - st.v[FighterPose.FOOT_L + sup]
-		out.v[FighterPose.FOOT_L + sup].y += 4.0 * wsup * (1.0 - wsup) * Vector2(fd2.x, fd2.z).length() * 0.45
-		if def.id == &"head_kick":
-			out.v[FighterPose.ADD_HIP_POS] += Vector3(0.0, -0.02 * wl.y, 0.0)
-	# Visual contact: the glove / foot stops on the opponent's surface instead of going
-	# through it (the hit itself is decided by the simulation, unchanged).
-	contact_shift = Vector3.ZERO
-	if anim.opp_valid and anim.grapple == &"" and wl.y > 0.0:
-		var tgt := keys.target_body if body and keys.extend_body != null else keys.target
-		var c := _contact_point(def, body, tgt, anim)
-		if c.is_finite():
-			contact_shift = (c - tgt) * wl.y
-			if not body and def.zone == &"head":
-				contact_shift *= 1.0 - anim.opp_evade
-			out.v[ch] += contact_shift
-		# Curved paths (hooks, uppercut, kicks) can still cut into the target on the way:
-		# back the goal out along the strike direction until it is clear.
-		var goal: Vector3 = lib.stance.v[ch] + out.v[ch]
-		if def.limb == &"elbow_r":
-			goal = lib.to_model(def.from).lerp(tgt, wl.y) + contact_shift
-		var r_e := (0.075 if is_kick else 0.055) / _height
-		var back := 0.0
-		while back < 0.4 and _touch(goal - _c_dir * back, r_e, _c_mask) < 0.0:
-			back += 0.01
-		if back > 0.0:
-			out.v[ch] -= _c_dir * back
-			contact_shift -= _c_dir * back
-		# The body does not lunge as far either.
-		out.v[FighterPose.HIP_POS] += Vector3(contact_shift.x, 0.0, contact_shift.z) * StrikeData.contact_hip(def)
-		if StrikeData.straight_kick(def):
-			out.v[FighterPose.FOOT_L + 1 - keys.side] += Vector3(contact_shift.x, 0.0, contact_shift.z) * StrikeData.contact_hip(def)
-	if keys.spin:
-		_spin_hands(out, keys, time >= t_s + t_a, wt)
+			out.v[FighterPose.FOOT_L + s] = Vector3(about.x, out.v[FighterPose.FOOT_L + s].y, about.z)
+		var tc := StrikeContact.contact_time(def, ts, _share)
+		_strike_step_t = clampf(0.85 * (tc - time), 0.06, 0.2) if time < tc else -1.0
 	if xw < 1.0:
-		for i in n:
+		for i in FighterPose.COUNT:
 			out.v[i] = from.v[i].lerp(out.v[i], xw)
+	strike_limb = side + (2 if keys.is_kick else 0)
+	strike_drive = smoothstep(0.2, 0.6, u) * (1.0 - smoothstep(2.2, 2.8, u))
+	if not keys.is_elbow:
+		_limb = (FighterPose.FOOT_L if keys.is_kick else FighterPose.HAND_L) + side
+		_limb_goal = st.v[_limb] + out.v[_limb]
+		_limb_w = clampf(w.x, 0.0, 1.0)
 
 
-## Spinning strikes: the guard is carried round by the chest (blended in the chest's frame; a
-## straight blend of the goals would take the gloves through the body).
-func _spin_hands(out: FighterPose, keys: PoseLibrary.StrikeKeys, back: bool, w: Vector3) -> void:
-	var st := lib.stance
-	var ch := rig.fk_chest(st.v[FighterPose.HIP_POS] + out.v[FighterPose.HIP_POS],
-			st.v[FighterPose.HIP_ROT] + out.v[FighterPose.HIP_ROT], st.v[FighterPose.SPINE_ROT] + out.v[FighterPose.SPINE_ROT])
-	var a := 3 if back else 1
-	for s in 2:
-		var h: Vector3 = keys.hand_c[0][s] * (1.0 - w.x - w.y) + keys.hand_c[a][s] * w.x + keys.hand_c[2][s] * w.y
-		var pl: Vector3 = keys.pole_c[0][s] * (1.0 - w.x - w.y) + keys.pole_c[a][s] * w.x + keys.pole_c[2][s] * w.y
-		out.v[FighterPose.HAND_L + s] = ch * h - st.v[FighterPose.HAND_L + s]
-		out.v[FighterPose.ELBOW_L + s] = ch.basis * pl - st.v[FighterPose.ELBOW_L + s]
+## The striking hand or foot lands where the strike layer put it: hit reactions, idle sway and
+## footwork move the body under it, not the glove off the opponent's face.
+func _place_limb(p: FighterPose) -> void:
+	if _limb >= 0:
+		p.v[_limb] = p.v[_limb].lerp(_limb_goal, _limb_w)
+
+
+## Takes full turns (spinning back kick) out of a strike delta, so that it fades out the short
+## way; the springs of _secondary turn back with it. Returns the hip turn that is left (rad).
+func _unwind(d: FighterPose) -> float:
+	for ch: int in [FighterPose.HIP_ROT, FighterPose.NECK_ROT, FighterPose.FOOT_L_ROT, FighterPose.FOOT_R_ROT]:
+		var full := Vector3(0.0, TAU * roundf(d.v[ch].y / TAU), 0.0)
+		if full.y != 0.0:
+			d.v[ch] -= full
+			_sec_x[ch] -= full
+	return d.v[FighterPose.HIP_ROT].y
 
 
 func _clips_wanted() -> bool:

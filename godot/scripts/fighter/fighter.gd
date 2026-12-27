@@ -92,6 +92,8 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 	a.opp_guard = oc.prev_guard + (oc.guard - oc.prev_guard) * alpha
 	a.opp_evade = EvadeSystem.weight(oc.prev_evade_time + (oc.evade_time - oc.prev_evade_time) * alpha) \
 			if oc.evade != &"" else 0.0
+	if oc.down_state == &"" and oc.g_state == &"" and _opp.visual.rig != null:
+		_opp.visual.rig.body_points(a.opp_body)
 	a.opp_grapple_action = oc.g_action
 	a.opp_grapple_action_time = oc.prev_g_action_time + (oc.g_action_time - oc.prev_g_action_time) * alpha \
 			if oc.g_action != &"" else 0.0

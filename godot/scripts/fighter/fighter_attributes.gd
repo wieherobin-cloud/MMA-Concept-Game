@@ -39,7 +39,7 @@ const ARCHETYPES := {
 			submission_defense = 85.0,
 		},
 		appearance = {
-			skin = Color("#e8c3a0"), hair = Color("#6b4a2b"), shorts = Color("#1846b8"),
+			skin = Color("#e8c3a0"), hair = Color("#4b3828"), shorts = Color("#1846b8"),
 			shorts_trim = Color("#e0c040"), gloves = Color("#111111"),
 			shoulder_width = 1.1, bulk = 1.12, height = 0.97,
 		},

@@ -5,7 +5,7 @@ extends TestCase
 ## hybrid proof of concept (UalHybridPoc) round-trips a clip pose through FighterPose +
 ## FighterRig and lands an IK hand override on its target.
 
-const CHARACTER := "res://assets/characters/Superhero_Male_FullBody.gltf"
+const CHARACTER := "res://assets/characters/striker/striker.glb"
 
 ## Clips the MMA prototype can use (see docs/ual1_clips.md). Godot strips "_Loop".
 const CORE_CLIPS: Array[StringName] = [&"Idle", &"Walk", &"Jog_Fwd", &"Sprint", &"Hit_Head",

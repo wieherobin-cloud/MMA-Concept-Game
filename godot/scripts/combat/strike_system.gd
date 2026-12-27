@@ -152,6 +152,8 @@ static func start_strike(s: FighterCombatState, id: StringName, body_level: bool
 	s.elapsed = 0.0
 	s.prev_elapsed = 0.0
 	s.has_hit = false
+	s.contact_share = -1.0
+	s.hit_guard = false
 	s.fallback_pending = false
 	s.dodged = false
 	s.momentum = momentum_for(s.forward_speed)
@@ -186,6 +188,8 @@ static func interrupt_strike(s: FighterCombatState) -> void:
 	s.elapsed = 0.0
 	s.prev_elapsed = 0.0
 	s.has_hit = false
+	s.contact_share = -1.0
+	s.hit_guard = false
 	s.fallback_pending = false
 
 

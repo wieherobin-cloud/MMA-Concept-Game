@@ -37,10 +37,6 @@ const STRIKE_IDS: Array[StringName] = [
 	&"superman", &"elbow", &"front_kick", &"spin_kick",
 ]
 
-## How far the hips follow when the contact stops a strike short: straight kicks keep the leg
-## long and stay back, everything else folds the limb.
-const CONTACT_HIP := 0.4
-const CONTACT_HIP_STRAIGHT := 0.55
 ## Share of the startup after which a lunge begins.
 const LUNGE_FROM := 0.35
 
@@ -137,15 +133,6 @@ const STRIKES := {
 		knockback = 2.2, lunge = 0.6,
 	},
 }
-
-
-static func contact_hip(def: Dictionary) -> float:
-	return CONTACT_HIP_STRAIGHT if straight_kick(def) else CONTACT_HIP
-
-
-## Front and spinning back kick: the support foot steps with the hips.
-static func straight_kick(def: Dictionary) -> bool:
-	return def.path == &"front" or def.path == &"spin"
 
 
 ## Definition of a strike id (read-only Dictionary).

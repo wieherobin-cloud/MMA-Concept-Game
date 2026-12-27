@@ -96,6 +96,10 @@ var _toe_local: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 # Scratch globals of the last apply (rotation part = global basis incl. rest).
 var _g_pelvis := Transform3D.IDENTITY
 var _g_s3 := Transform3D.IDENTITY
+# Delta transforms (model axes) of the pelvis, spine_02 and the neck, for body_points().
+var _d_pelvis := Basis.IDENTITY
+var _d_s2 := Transform3D.IDENTITY
+var _d_neck := Basis.IDENTITY
 
 
 func setup(skel: Skeleton3D) -> void:
@@ -218,17 +222,22 @@ func fk_chest(hip_pos: Vector3, hip_rot: Vector3, spine_rot: Vector3) -> Transfo
 
 ## Model-space position of the shoulder (upperarm joint, side 0 = left) for a pose.
 func fk_shoulder(p: FighterPose, side: int) -> Vector3:
-	var ch := fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
-	var ec := _clav_basis(p.v[FighterPose.CLAV_L + side], side)
-	var cb := b_clav[side]
-	var co := ch.origin + ch.basis * _c_clav_off[side]
-	return co + (ch.basis * ec) * _c_sh_off[side]
+	return fk_shoulder_at(fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT]),
+			p.v[FighterPose.CLAV_L + side], side)
+
+
+## The same for a chest transform (fk_chest) and clavicle channel.
+func fk_shoulder_at(ch: Transform3D, clav: Vector3, side: int) -> Vector3:
+	return ch.origin + ch.basis * _c_clav_off[side] + (ch.basis * _clav_basis(clav, side)) * _c_sh_off[side]
 
 
 ## Model-space position of the hip joint (thigh) for a pose.
 func fk_hip(p: FighterPose, side: int) -> Vector3:
-	var q := Basis.from_euler(p.v[FighterPose.HIP_ROT], EULER_ORDER_YXZ)
-	return p.v[FighterPose.HIP_POS] + q * _c_thigh_off[side]
+	return fk_hip_at(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], side)
+
+
+func fk_hip_at(hip_pos: Vector3, hip_rot: Vector3, side: int) -> Vector3:
+	return hip_pos + Basis.from_euler(hip_rot, EULER_ORDER_YXZ) * _c_thigh_off[side]
 
 
 ## Model-space head centre (between the eyes, slightly back) for a pose without gaze effects.
@@ -251,6 +260,27 @@ func max_leg_reach(side: int) -> float:
 	return leg_l1[side] + leg_l2[side]
 
 
+## Hurt-volume points (HurtProxy.P_*, HurtProxy.REST_POINTS on their bones) of the last
+## apply(), model space: the body as it is drawn, for the opponent's strikes (StrikeContact).
+func body_points(out: PackedVector3Array) -> void:
+	out.resize(HurtProxy.COUNT)
+	for i: int in [HurtProxy.P_HEAD_A, HurtProxy.P_HEAD_B, HurtProxy.P_NECK_B]:
+		out[i] = head_pos + head_basis * (HurtProxy.REST_POINTS[i] - rest_g[b_head].origin)
+	out[HurtProxy.P_NECK_A] = neck_pos + _d_neck * (HurtProxy.REST_POINTS[HurtProxy.P_NECK_A] - rest_g[b_neck].origin)
+	for i: int in [HurtProxy.P_CHEST_L, HurtProxy.P_CHEST_R]:
+		out[i] = chest_xf * (HurtProxy.REST_POINTS[i] - rest_g[b_spine[2]].origin)
+	out[HurtProxy.P_ABD_A] = pelvis_pos + _d_pelvis * (HurtProxy.REST_POINTS[HurtProxy.P_ABD_A] - rest_g[b_pelvis].origin)
+	out[HurtProxy.P_ABD_B] = _d_s2 * (HurtProxy.REST_POINTS[HurtProxy.P_ABD_B] - rest_g[b_spine[1]].origin)
+	for s in 2:
+		var o := s * 3
+		out[HurtProxy.P_HIP_L + o] = hip_joint_pos[s]
+		out[HurtProxy.P_KNEE_L + o] = knee_pos[s]
+		out[HurtProxy.P_ANKLE_L + o] = ankle_pos[s]
+		out[HurtProxy.P_SH_L + o] = shoulder_pos[s]
+		out[HurtProxy.P_EL_L + o] = elbow_pos[s]
+		out[HurtProxy.P_FIST_L + o] = fist_pos[s]
+
+
 ## Applies the pose to the skeleton.
 func apply(p: FighterPose) -> void:
 	_applied_floor_on = floor_on
@@ -267,6 +297,7 @@ func apply(p: FighterPose) -> void:
 	# Pelvis.
 	var q := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
 	_g_pelvis = Transform3D(q * rest_g[b_pelvis].basis, hip_pos)
+	_d_pelvis = q
 	pelvis_pos = hip_pos
 	var local_pelvis := _c_root_inv * _g_pelvis
 	sk.set_bone_pose_position(b_pelvis, local_pelvis.origin)
@@ -282,6 +313,8 @@ func apply(p: FighterPose) -> void:
 		q = q * e
 		sk.set_bone_pose_rotation(b, (_c_spine_pinv[i] * e * rest_g[b].basis).get_rotation_quaternion())
 		prev = b
+		if i == 1:
+			_d_s2 = Transform3D(q, o)
 	chest_xf = Transform3D(q, o)
 	var s3 := b_spine[2]
 	_g_s3 = Transform3D(q * rest_g[s3].basis, o)
@@ -303,7 +336,8 @@ func apply(p: FighterPose) -> void:
 	sk.set_bone_pose_rotation(b_head, (_c_neck_inv * Basis(e_head) * rest_g[b_head].basis).get_rotation_quaternion())
 	var neck_o := o + q * _c_neck_off
 	neck_pos = neck_o
-	head_pos = neck_o + (q * bn) * _c_head_off
+	_d_neck = q * bn
+	head_pos = neck_o + _d_neck * _c_head_off
 
 	# Arms.
 	for s in 2:

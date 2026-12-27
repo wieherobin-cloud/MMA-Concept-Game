@@ -350,7 +350,7 @@ func _clip_info() -> void:
 
 
 func _hip_scale_info() -> float:
-	var ps := load(FighterVisual.BODY_SCENE) as PackedScene
+	var ps := load(FighterVisual.scene_path(&"striker")) as PackedScene
 	var inst := ps.instantiate()
 	var sk := inst.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	var s := UalClipSampler.new(lib_path)

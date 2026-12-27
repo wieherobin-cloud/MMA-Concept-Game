@@ -19,7 +19,9 @@ extends RefCounted
 ## its "life" (breathing, attempts to move) takes over. The simulation timing is untouched.
 ## Variants (latched once per fall from the state at its start, see _latch):
 ##   back     head knockdown: knees go first, sits down, reflexive hand post, rolls onto the back.
-##   back_ko  head KO (procedural fallback when the Death01 clip is off): no posting, head whips.
+##   back_ko  head KO: the tone goes at once, the knees fold and the body drops (accelerating,
+##            nothing brakes it): seat, shoulders, head and limbs hit the mat one after the
+##            other (KO_SEAT .. KO_LIMBS), see _fall_back_ko.
 ##   body     body knockdown: rear knee, lead knee, folds over the liver, posts a hand, curls
 ##            onto the side.
 ##   leg      leg knockdown: the dead leg buckles, its knee hits the mat, hands catch: ends on
@@ -90,8 +92,14 @@ var quad_leg: Array[FighterPose] = [FighterPose.new(), FighterPose.new()]
 var prone_ko := FighterPose.new()
 var bk_buckle := FighterPose.new()
 var bk_sit: Array[FighterPose] = [FighterPose.new(), FighterPose.new()]
+## Back KO, in the order of the fall: lights out, buckling, seat on the mat, rolling back,
+## shoulders on the mat, head on the mat (limbs of the last three: KO_LIMB_AT).
+var ko_out := FighterPose.new()
 var ko_buckle := FighterPose.new()
-var ko_sit := FighterPose.new()
+var ko_seat := FighterPose.new()
+var ko_roll := FighterPose.new()
+var ko_flat := FighterPose.new()
+var ko_head := FighterPose.new()
 var fb_knee := FighterPose.new()
 var fb_kneel := FighterPose.new()
 var fb_post := FighterPose.new()
@@ -392,31 +400,6 @@ func _build_back(st: FighterPose) -> void:
 		var og := 1.0 if o == 0 else -1.0
 		_arm(p, o, Vector3(0.08 * og, 0.66, -0.12), Vector3(0.8 * og, -0.6, -0.2))
 
-	# KO: everything lets go at once (no anticipation, no bracing).
-	p = ko_buckle
-	p.assign(st)
-	_torso(p, Vector3(0.0, 0.6, -0.08), Vector3(-0.05, -0.35, 0.0), Vector3(-0.1, -0.05, 0.0),
-			Vector3(-0.3, 0.0, 0.25), 0.0)
-	_s(p, FighterPose.KNEE_L, Vector3(0.1, 0.0, 1.0))
-	_s(p, FighterPose.KNEE_R, Vector3(-0.2, 0.0, 1.0))
-	_s(p, FighterPose.TOES, Vector3.ZERO)
-	for s in 2:
-		var sg := 1.0 if s == 0 else -1.0
-		# Tone gone: the arms hang from the shoulders (the springs make them flop).
-		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.12 * sg, -0.3, 0.12), Vector3(0.5 * sg, -0.3, -1.0),
-				Vector3(0.0, 0.3, 0.0))
-	_s(p, FighterPose.CLAV_L, Vector3(-0.1, -0.08, 0.0))
-	_s(p, FighterPose.CLAV_R, Vector3(-0.1, -0.08, 0.0))
-	p = ko_sit
-	p.assign(ko_buckle)
-	_torso(p, Vector3(0.0, 0.13, -0.32), Vector3(-0.5, -0.25, 0.1), Vector3(-0.15, 0.0, 0.0),
-			Vector3(-0.4, 0.0, 0.3), 0.0)
-	_fit_seat(p)
-	_leg(p, 0, Vector3(lead.x + 0.04, PoseLibrary.ANKLE_Y, lead.z + 0.05), Vector3(0.7, 0.3, 1.0), Vector3(-0.3, -0.5, 0.0))
-	_leg(p, 1, Vector3(-0.22, 0.085, 0.0), Vector3(-0.9, 0.3, 0.6), Vector3(-0.2, -0.6, -0.5))
-	_arm(p, 0, Vector3(0.36, 0.5, -0.2), Vector3(0.5, -1.0, 0.0), Vector3(0.0, 0.8, 0.0))
-	_arm(p, 1, Vector3(-0.36, 0.48, -0.25), Vector3(-0.5, -1.0, 0.0), Vector3(0.0, 0.8, 0.0))
-
 	# Lying on the back (body space; root pitched -90 deg about the seat): one knee up, the
 	# other leg out, one forearm by the face, the other arm out on the mat. A fist on the mat
 	# has body z = -(pelvis height - R_FIST) relative to the pelvis.
@@ -433,15 +416,143 @@ func _build_back(st: FighterPose) -> void:
 	_arm(p, 0, Vector3(0.1, 1.5, 0.2), Vector3(1.0, -0.3, 0.3), Vector3(0.4, 0.3, 0.0))
 	_arm(p, 1, Vector3(-0.46, 1.08, mat), Vector3(-1.0, -0.3, 0.1), Vector3(-0.6, 0.0, 0.0))
 
-	# KO on the back: limp, arms thrown out above the shoulders (one forearm still stiffly up,
-	# it relaxes over the first seconds, see _down_life), head rolled to the side, legs out.
+	_build_back_ko(st)
+
+
+## Times (s after the hit) at which the parts of a KO'd body reach the mat.
+const KO_SEAT := 0.45
+const KO_FLAT := 0.66
+const KO_HEAD := 0.74
+const KO_LIMBS := 0.96
+## Pelvis on the mat (z): seat first contact, lying.
+const KO_PEL_Z := Vector2(-0.34, -0.42)
+
+
+## Lying rotation of a KO: like back_basis, more turned away from the strike (`sd`); `tip` =
+## how far the body has gone over (rad), `roll` = how far it is rolled onto the far shoulder,
+## `over` = the same without a side (over the collapsed rear leg: onto the right shoulder).
+static func ko_basis(sd: float, tip := PI * 0.5, roll := 0.2, yaw := 0.5, over := 0.0) -> Basis:
+	return Basis(Vector3.UP, sd * yaw) * Basis(Vector3.RIGHT, -tip) * Basis(Vector3.UP, -sd * roll - over)
+
+
+## Limbs of the last keys of a KO (rolling back, shoulders down, head down): ankle and knee
+## direction of the lead / rear leg, fist and elbow direction of the left / right arm. In the
+## heading of the falling body, seen from the pelvis: x = his left, y = height ABOVE THE MAT,
+## z = towards the feet. Placed at run time: the body may be rolled onto a shoulder, the limbs
+## must not follow that roll into the mat. KO_LIMB_N entries per key (flat on purpose: packed
+## arrays nested in a constant are read as garbage).
+const KO_LIMB_N := 8
+const KO_LIMB_AT: Array[Vector3] = [
+	Vector3(0.2, 0.24, 0.68), Vector3(0.35, 0.8, 0.5), Vector3(-0.26, 0.2, 0.44), Vector3(-0.9, 0.7, 0.3),
+		Vector3(0.42, 0.62, -0.24), Vector3(0.9, -0.3, -0.3), Vector3(-0.5, 0.52, -0.28), Vector3(-0.9, -0.3, -0.3),
+	Vector3(0.22, 0.3, 0.8), Vector3(0.4, 1.0, 0.0), Vector3(-0.24, 0.2, 0.54), Vector3(-1.0, 0.9, 0.0),
+		Vector3(0.44, 0.48, -0.56), Vector3(1.0, -0.2, 0.0), Vector3(-0.58, 0.29, -0.52), Vector3(-1.0, -0.2, 0.0),
+	Vector3(0.24, 0.22, 0.84), Vector3(0.5, 1.0, 0.0), Vector3(-0.22, 0.15, 0.58), Vector3(-1.0, 0.6, 0.0),
+		Vector3(0.36, 0.42, -0.66), Vector3(1.0, -0.1, 0.0), Vector3(-0.6, 0.15, -0.54), Vector3(-1.0, 0.1, 0.0),
+]
+
+
+## Key `i` of KO_LIMB_AT on the trunk pose `src` (scratch pose `k`) for a body with root
+## rotation `rot`, heading `yaw` and pelvis `pel`.
+func _ko_key(k: int, src: FighterPose, i: int, rot: Basis, yaw: float, pel: Vector3) -> FighterPose:
+	var p := _pool[k]
+	p.assign(src)
+	var n: Vector3 = p.v[FighterPose.NECK_ROT]
+	p.v[FighterPose.NECK_ROT] = Vector3(n.x, n.y * fall_sgn, n.z * fall_sgn)
+	var h := Basis(Vector3.UP, yaw)
+	var inv := rot.transposed()
+	var o := _pel(p)
+	var drop := Vector3(0.0, pel.y, 0.0)
+	for s in 2:
+		var j := i * KO_LIMB_N + s * 2
+		p.v[FighterPose.FOOT_L + s] = o + inv * (h * KO_LIMB_AT[j] - drop)
+		p.v[FighterPose.KNEE_L + s] = inv * (h * KO_LIMB_AT[j + 1])
+		p.v[FighterPose.HAND_L + s] = o + inv * (h * KO_LIMB_AT[j + 4] - drop)
+		p.v[FighterPose.ELBOW_L + s] = inv * (h * KO_LIMB_AT[j + 5])
+		_safe_pole(p, s)
+	return p
+
+
+## Head KO, backwards. Nothing is braked or posted: the body is in free fall from the moment
+## the lights go out, so the arms float up beside it instead of hanging.
+func _build_back_ko(st: FighterPose) -> void:
+	var lead: Vector3 = st.v[FighterPose.FOOT_L]
+	# Lights out (0.13 s): the head is still on its way back from the strike, the knees give,
+	# the guard opens. Feet as they stood (replaced by the live feet at run time).
+	var p := ko_out
+	p.assign(st)
+	_torso(p, Vector3(-0.01, 0.78, -0.085), Vector3(-0.13, -0.42, 0.04), Vector3(-0.14, -0.08, 0.0),
+			Vector3(-0.62, 0.0, 0.0), 0.0)
+	_s(p, FighterPose.KNEE_L, Vector3(0.2, 0.0, 1.0))
+	_s(p, FighterPose.KNEE_R, Vector3(-0.35, 0.0, 1.0))
+	_arm(p, 0, rig.fk_shoulder(p, 0) + Vector3(0.1, -0.16, 0.28), Vector3(0.7, -0.7, -0.2), Vector3(0.0, 0.2, 0.0))
+	_arm(p, 1, rig.fk_shoulder(p, 1) + Vector3(-0.08, -0.2, 0.26), Vector3(-0.7, -0.7, -0.2), Vector3(0.0, 0.2, 0.0))
+	_s(p, FighterPose.CLAV_L, Vector3(0.0, 0.06, 0.0))
+	_s(p, FighterPose.CLAV_R, Vector3(0.0, 0.06, 0.0))
+	# Buckling (0.29 s): the hips drop between the feet, the trunk slumps, the head lolls.
+	p = ko_buckle
+	p.assign(ko_out)
+	_torso(p, Vector3(-0.04, 0.5, -0.2), Vector3(-0.42, -0.34, 0.16), Vector3(0.24, -0.05, 0.1),
+			Vector3(0.06, 0.1, 0.24), 0.0)
+	_s(p, FighterPose.KNEE_L, Vector3(0.45, 0.0, 1.0))
+	_s(p, FighterPose.KNEE_R, Vector3(-0.75, 0.0, 0.8))
+	_arm(p, 0, rig.fk_shoulder(p, 0) + Vector3(0.2, -0.16, 0.3), Vector3(0.8, -0.7, -0.2), Vector3(0.0, 0.6, 0.0))
+	_arm(p, 1, rig.fk_shoulder(p, 1) + Vector3(-0.22, -0.2, 0.26), Vector3(-0.8, -0.7, -0.2), Vector3(0.0, 0.6, 0.0))
+	_s(p, FighterPose.CLAV_L, Vector3(0.05, 0.16, 0.0))
+	_s(p, FighterPose.CLAV_R, Vector3(0.05, 0.16, 0.0))
+	# Seat on the mat (KO_SEAT): the trunk is well past upright, it folds under the jolt and
+	# the chin drops to the chest. Lead foot still where it stood, the rear leg collapsed
+	# outwards with the foot under the thigh.
+	p = ko_seat
+	p.assign(ko_buckle)
+	_torso(p, Vector3(-0.05, 0.13, KO_PEL_Z.x), Vector3(-0.86, -0.22, 0.16), Vector3(0.44, 0.0, 0.06),
+			Vector3(0.5, 0.1, 0.28), 0.0)
+	_fit_seat(p)
+	_leg(p, 0, Vector3(lead.x, PoseLibrary.ANKLE_Y, lead.z), Vector3(0.5, 0.5, 1.0), Vector3(-0.1, -0.3, 0.0))
+	_leg(p, 1, Vector3(-0.28, 0.085, -0.02), Vector3(-1.0, 0.35, 0.35), Vector3(0.5, -0.6, -0.4), 0.4)
+	_arm(p, 0, rig.fk_shoulder(p, 0) + Vector3(0.28, -0.04, 0.3), Vector3(0.8, -0.8, -0.1), Vector3(0.0, 0.9, 0.0))
+	_arm(p, 1, rig.fk_shoulder(p, 1) + Vector3(-0.32, -0.1, 0.22), Vector3(-0.8, -0.8, -0.1), Vector3(0.0, 0.9, 0.0))
+
+	# Lying: limp, one arm thrown out, the other forearm still stiffly up (it drops later, see
+	# _fence), the head rolled to the side, the lead leg out, the rear knee fallen outwards.
+	var hp := Vector3(0.0, 0.92, 0.0)
+	var mat := -(R_PELVIS - POST_Y)
 	p = lie_back_ko
 	p.assign(lie_back)
-	_torso(p, hp, Vector3(0.0, 0.0, 0.0), Vector3(-0.05, 0.0, 0.0), Vector3(0.2, 0.75, 0.3), 1.0)
+	# (Neck: for a strike from his left, the head falls to the right; mirrored by fall_sgn.)
+	_torso(p, hp, Vector3(0.0, 0.0, 0.0), Vector3(-0.05, 0.0, 0.0), Vector3(0.2, -0.75, -0.3), 1.0)
 	_arm(p, 0, Vector3(0.3, 1.62, 0.3), Vector3(1.0, 0.2, -0.3), Vector3(1.2, 0.6, 0.0))
 	_arm(p, 1, Vector3(-0.56, 1.42, mat), Vector3(-1.0, 0.3, 0.1), Vector3(-1.4, 0.4, 0.0))
 	_leg(p, 0, Vector3(0.25, 0.06, -0.05), Vector3(0.5, 0.0, 1.0), Vector3(0.9, 0.9, 0.0))
-	_leg(p, 1, Vector3(-0.27, 0.07, -0.05), Vector3(-0.5, 0.0, 1.0), Vector3(0.9, -0.95, 0.0))
+	_leg(p, 1, Vector3(-0.17, 0.3, -0.04), Vector3(-1.0, 0.0, 0.25), Vector3(0.7, -1.1, 0.0))
+
+	# Rolling back over the seat: the legs are thrown up, the arms float overhead.
+	p = ko_roll
+	p.assign(lie_back_ko)
+	_torso(p, hp, Vector3.ZERO, Vector3(0.24, 0.0, 0.0), Vector3(0.42, -0.1, 0.0), 0.0)
+	_s(p, FighterPose.FOOT_L_ROT, Vector3(0.3, 0.2, 0.0))
+	_s(p, FighterPose.FOOT_R_ROT, Vector3(0.3, -0.4, 0.0))
+	_s(p, FighterPose.MISC, Vector3(0.0, 0.6, 0.6))
+	_s(p, FighterPose.WRIST_L, Vector3(0.4, 0.9, 0.0))
+	_s(p, FighterPose.WRIST_R, Vector3(-0.4, 0.9, 0.0))
+	# Shoulders on the mat: the head is still off it (the neck lags), legs at their highest.
+	p = ko_flat
+	p.assign(ko_roll)
+	_torso(p, hp, Vector3.ZERO, Vector3(-0.02, 0.0, 0.0), Vector3(0.36, -0.15, -0.1), 0.0)
+	_s(p, FighterPose.FOOT_L_ROT, Vector3(0.6, 0.4, 0.0))
+	_s(p, FighterPose.FOOT_R_ROT, Vector3(0.6, -0.7, 0.0))
+	_s(p, FighterPose.MISC, Vector3(0.0, 0.5, 0.5))
+	_s(p, FighterPose.WRIST_L, Vector3(0.9, 0.7, 0.0))
+	_s(p, FighterPose.WRIST_R, Vector3(-1.0, 0.6, 0.0))
+	# Head on the mat (whipped back over the shoulders), the loose arm slaps down.
+	p = ko_head
+	p.assign(ko_flat)
+	_torso(p, hp, Vector3.ZERO, Vector3(-0.07, 0.0, 0.0), Vector3(-0.02, -0.3, -0.2), 0.5)
+	_s(p, FighterPose.FOOT_L_ROT, Vector3(0.8, 0.6, 0.0))
+	_s(p, FighterPose.FOOT_R_ROT, Vector3(0.7, -0.9, 0.0))
+	_s(p, FighterPose.MISC, Vector3(0.5, 0.3, 0.3))
+	_s(p, FighterPose.WRIST_L, Vector3(1.1, 0.6, 0.0))
+	_s(p, FighterPose.WRIST_R, Vector3(-1.3, 0.5, 0.0))
 
 
 ## Puts a seated pose's pelvis on the mat (pelvis centre R_PELVIS high).
@@ -938,7 +1049,9 @@ func _lying_raw(out: FighterPose) -> Transform3D:
 			return _root_at(face_basis(fall_sgn), _face_pel(), out)
 		V_BACK_KO:
 			out.assign(lie_back_ko)
-			return _root_at(back_basis(_fall_side), Vector3(_fall_side * 0.12, R_PELVIS - 0.01, -0.36), out)
+			var nk: Vector3 = out.v[FighterPose.NECK_ROT]
+			out.v[FighterPose.NECK_ROT] = Vector3(nk.x, nk.y * fall_sgn, nk.z * fall_sgn)
+			return _root_at(ko_basis(_fall_side), Vector3(_fall_side * 0.14, R_PELVIS - 0.01, KO_PEL_Z.y), out)
 	out.assign(lie_back)
 	return _root_at(back_basis(_fall_side), Vector3(_fall_side * 0.12, R_PELVIS - 0.01, -0.42), out)
 
@@ -968,7 +1081,7 @@ func fall_length() -> float:
 		V_FLASH:
 			return 0.68
 		V_BACK_KO:
-			return 1.0
+			return 1.3
 	return 1.1
 
 
@@ -1055,6 +1168,11 @@ func evaluate(anim: CombatAnimState, standing: FighterPose, out: FighterPose, t:
 		if fw.y < FOOT_SOFT_MIN + FOOT_SOFT_R:
 			fw.y = FOOT_SOFT_MIN + FOOT_SOFT_R * exp((fw.y - FOOT_SOFT_MIN) / FOOT_SOFT_R - 1.0)
 			out.v[FighterPose.FOOT_L + s] = root.affine_inverse() * fw
+		if variant == V_BACK_KO and sec_tau >= KO_SEAT:
+			# Loose limbs land ON the mat: an elbow or a knee that would go under it turns up
+			# (otherwise the whole body would be lifted off the mat to clear it).
+			_limb_floor(out, root, s, false)
+			_limb_floor(out, root, s, true)
 	return root
 
 
@@ -1068,6 +1186,15 @@ const STOP_ALL := 1
 const STOP_PEL := 2
 ## The segment ending at this key turns the body about the knees (see _tk_eval).
 const ARC_KNEES := 4
+## The pelvis FALLS onto the mat at this key: it comes in with IMPACT_PEL x the mean speed of
+## the segment and stops dead (vertically), instead of easing to a stop.
+const HIT_PEL := 8
+## The same for the rotation of the body (the back slaps the mat) and for the neck (the head
+## whips back onto it).
+const HIT_ROT := 16
+const HIT_NECK := 32
+const IMPACT := 1.5
+const IMPACT_PEL := 1.22
 const TK_MAX := 8
 var _tk_t := PackedFloat32Array()
 var _tk_p: Array[FighterPose] = []
@@ -1121,6 +1248,22 @@ static func _herm(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t0: float,
 			+ p2 * (-2.0 * x3 + 3.0 * x2) + m2 * (h * (x3 - x2))
 
 
+## Segment p1 -> p2 that starts from rest after a hit (from_hit) and / or runs into one
+## (into_hit: end speed `gain` x the mean speed, no braking).
+static func _hit(p0: Vector3, p1: Vector3, p2: Vector3, t0: float, t1: float, t2: float, x: float,
+		from_hit: bool, into_hit: bool, gain := IMPACT) -> Vector3:
+	var h := maxf(t2 - t1, 1e-5)
+	var dl := (p2 - p1) / h
+	var m1 := Vector3.ZERO if from_hit or t2 - t0 < 1e-5 or t1 - t0 < 1e-5 else (p2 - p0) / (t2 - t0)
+	for k in 3:
+		m1[k] = _limit_tan(m1[k], p1[k] - p0[k], dl[k])
+	var m2 := dl * gain if into_hit else Vector3.ZERO
+	var x2 := x * x
+	var x3 := x2 * x
+	return p1 * (2.0 * x3 - 3.0 * x2 + 1.0) + m1 * (h * (x3 - 2.0 * x2 + x)) \
+			+ p2 * (-2.0 * x3 + 3.0 * x2) + m2 * (h * (x3 - x2))
+
+
 static func _limit_tan(m: float, before: float, after_slope: float) -> float:
 	# Turning point (direction changes) or flat neighbour: stop there.
 	if before * after_slope <= 0.0:
@@ -1154,6 +1297,9 @@ func _tk_eval(out: FighterPose, tau: float) -> Transform3D:
 	# Raw channels (all keys are in the unshifted body frame; _root_at shifts the result).
 	for c in FighterPose.COUNT:
 		out.v[c] = _herm(a0.v[c], a1.v[c], a2.v[c], a3.v[c], t0, t1, t2, t3, x, z1, z2)
+	if (_tk_f[i] | _tk_f[i + 1]) & HIT_NECK:
+		out.v[FighterPose.NECK_ROT] = _hit(a0.v[FighterPose.NECK_ROT], a1.v[FighterPose.NECK_ROT],
+				a2.v[FighterPose.NECK_ROT], t0, t1, t2, x, (_tk_f[i] & HIT_NECK) != 0, (_tk_f[i + 1] & HIT_NECK) != 0)
 	# Elbow / knee poles: directions, turned (slerp) rather than blended through zero.
 	var xs := x * x * (3.0 - 2.0 * x)
 	for pc: int in [FighterPose.ELBOW_L, FighterPose.ELBOW_R, FighterPose.KNEE_L, FighterPose.KNEE_R]:
@@ -1194,6 +1340,10 @@ func _tk_eval(out: FighterPose, tau: float) -> Transform3D:
 		var v1 := 0.0 if z1 or t2 - t0 < 1e-5 else (_tk_q[i0].angle_to(q1) + ang) / (t2 - t0)
 		var v2 := 0.0 if z2 or t3 - t1 < 1e-5 else (ang + q2.angle_to(_tk_q[i3])) / (t3 - t1)
 		var h := t2 - t1
+		if _tk_f[i] & HIT_ROT:
+			v1 = 0.0
+		if _tk_f[i + 1] & HIT_ROT:
+			v2 = IMPACT * ang / h
 		var x2 := x * x
 		var x3 := x2 * x
 		s = (-2.0 * x3 + 3.0 * x2) + (v1 * h / ang) * (x3 - 2.0 * x2 + x) + (v2 * h / ang) * (x3 - x2)
@@ -1206,6 +1356,9 @@ func _tk_eval(out: FighterPose, tau: float) -> Transform3D:
 		# STOP_PEL only stops the vertical motion: horizontal flows on.
 		var pf := _herm(_tk_pel[i0], _tk_pel[i], _tk_pel[i + 1], _tk_pel[i3], t0, t1, t2, t3, x, z1, z2)
 		pel = Vector3(pf.x, pel.y, pf.z)
+	if (_tk_f[i] | _tk_f[i + 1]) & HIT_PEL:
+		pel.y = _hit(_tk_pel[i0], _tk_pel[i], _tk_pel[i + 1], t0, t1, t2, x, (_tk_f[i] & HIT_PEL) != 0,
+				(_tk_f[i + 1] & HIT_PEL) != 0, IMPACT_PEL).y
 	if (_tk_f[i + 1] & ARC_KNEES) != 0:
 		# Rolling up onto the knees: the body turns about the knees (they stay near the mat),
 		# so the pelvis travels on an arc around them instead of the knees swinging through
@@ -1217,6 +1370,8 @@ func _tk_eval(out: FighterPose, tau: float) -> Transform3D:
 	if q1.is_equal_approx(Quaternion.IDENTITY) and q2.is_equal_approx(Quaternion.IDENTITY):
 		# Upright keys: the pelvis is exactly where the body-space pose puts it, so planted
 		# feet stay planted (separately limited curves would drift apart).
+		if (_tk_f[i] | _tk_f[i + 1]) & HIT_PEL:
+			out.v[FighterPose.HIP_POS] = pel - (out.v[FighterPose.ADD_HIP_POS] as Vector3)
 		pel = _pel(out)
 	return _root_at(Basis(q), pel, out)
 
@@ -1235,16 +1390,16 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 	var s0 := top_kneel if variant == V_TOP_KO else standing
 	_tk_add(0.0, s0, I, _pel(s0))
 	match variant:
-		V_BACK, V_BACK_KO:
-			var ko := variant == V_BACK_KO
-			# Knees first (no anticipation in a knockdown), drops onto the seat, rolls back
-			# over it; a flash knockdown posts a hand, a KO does not brace at all.
-			var k1 := _scratch(0, ko_buckle if ko else bk_buckle, 3)
-			var k2 := _scratch(1, ko_sit if ko else bk_sit[1 if _fall_side < 0.0 else 0], 1)
-			_tk_add(0.16 if ko else 0.2, k1, I, _pel(k1))
-			_tk_add(0.5 if ko else 0.52, k2, I, _pel(k2), STOP_PEL)
-			land = 0.82 if ko else 0.9
-			amp = 1.4 if ko else 1.0
+		V_BACK_KO:
+			return _fall_back_ko(out, tau, lr, lp)
+		V_BACK:
+			# Knees first (no anticipation in a knockdown), drops onto the seat, posts a hand,
+			# rolls back over the seat.
+			var k1 := _scratch(0, bk_buckle, 3)
+			var k2 := _scratch(1, bk_sit[1 if _fall_side < 0.0 else 0], 1)
+			_tk_add(0.2, k1, I, _pel(k1))
+			_tk_add(0.52, k2, I, _pel(k2), STOP_PEL)
+			land = 0.9
 		V_BODY:
 			# Rear knee, lead knee, folds over the liver, posts a hand, topples onto the side.
 			var k1 := _scratch(0, fb_knee, 1)
@@ -1300,6 +1455,64 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 	out.assign(_c)
 	_impact(out, (tau - land) / maxf(fall_length() - land, 0.01), amp)
 	return _root_at(lr.basis, lp, out)
+
+
+## Back KO (the first key, the standing pose, is already in the track; `lr`, `lp` = root and
+## pelvis of the lying pose in _c). Turned and tipped away from the strike by _fall_side: a
+## straight shot drops him on the spot, a hook spins him down onto the far shoulder, from
+## which he rolls onto his back while the limbs settle.
+func _fall_back_ko(out: FighterPose, tau: float, lr: Transform3D, lp: Vector3) -> Transform3D:
+	var I := Basis.IDENTITY
+	var sd := _fall_side
+	var k1 := _scratch(0, ko_out, 3)
+	k1.v[FighterPose.NECK_ROT] += Vector3(0.0, -0.5 * sd, 0.2 * sd)
+	k1.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.1 * sd, 0.05 * sd)
+	var k2 := _scratch(1, ko_buckle, 3)
+	k2.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.25 * sd, 0.14 * sd)
+	k2.v[FighterPose.NECK_ROT] += Vector3(0.0, -0.3 * sd, 0.2 * sd)
+	var k3 := _scratch(2, ko_seat, 1)
+	k3.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.25 * sd, 0.24 * sd)
+	k3.v[FighterPose.HIP_POS] += Vector3(0.08 * sd, 0.0, 0.0)
+	_tk_add(0.13, k1, I, _pel(k1))
+	_tk_add(0.29, k2, I, _pel(k2))
+	_tk_add(KO_SEAT, k3, I, _pel(k3), HIT_PEL)
+	# Rolling back: he goes over the collapsed rear leg, so also a straight shot lands on that
+	# shoulder first. A rolled trunk lies higher (its shoulder is under it).
+	var y1 := sd * 0.35
+	var r1 := ko_basis(sd, 1.18, 0.38, 0.35, 0.14)
+	var p1 := Vector3(0.11 * sd - 0.03, R_PELVIS + 0.01, lerpf(KO_PEL_Z.x, KO_PEL_Z.y, 0.5))
+	_tk_add(lerpf(KO_SEAT, KO_FLAT, 0.52), _ko_key(3, ko_roll, 0, r1, y1, p1), r1, p1)
+	var up := 0.1 * absf(sd * 0.38 + 0.14)
+	var y2 := sd * 0.46
+	var r2 := ko_basis(sd, PI * 0.5, 0.38, 0.46, 0.14)
+	var p2 := Vector3(lp.x, lp.y + up, KO_PEL_Z.y)
+	_tk_add(KO_FLAT, _ko_key(4, ko_flat, 1, r2, y2, p2), r2, p2, HIT_ROT)
+	var r3 := ko_basis(sd, PI * 0.5, 0.36, 0.48, 0.12)
+	_tk_add(KO_HEAD, _ko_key(5, ko_head, 2, r3, sd * 0.48, p2), r3, p2, HIT_NECK)
+	_tk_add(KO_LIMBS, _c, lr.basis, lp, STOP_ALL)
+	var root := _tk_eval(out, tau)
+	if tau > KO_SEAT:
+		_ko_bounce(out, tau)
+	return root
+
+
+## What the mat gives back: the head rebounds twice, the ribcage jolts, all of it over at
+## fall_length().
+func _ko_bounce(p: FighterPose, tau: float) -> void:
+	var h := _hop(tau - KO_HEAD, 0.17) + 0.3 * _hop(tau - KO_HEAD - 0.17, 0.12)
+	p.v[FighterPose.NECK_ROT] += Vector3(0.24 * h, 0.0, 0.0)
+	var c := _hop(tau - KO_FLAT, 0.16)
+	p.v[FighterPose.SPINE_ROT] += Vector3(-0.07 * c, 0.0, 0.0)
+	p.v[FighterPose.CLAV_L] += Vector3(0.0, 0.1 * c, 0.0)
+	p.v[FighterPose.CLAV_R] += Vector3(0.0, 0.1 * c, 0.0)
+
+
+## One bounce: a parabola of height 1 over `len` s, 0 outside.
+static func _hop(t: float, len: float) -> float:
+	if t <= 0.0 or t >= len:
+		return 0.0
+	var x := t / len
+	return 4.0 * x * (1.0 - x)
 
 
 ## Landing secondary motion (x = 0..1 over the settle): the head rebounds off the mat, the
@@ -1783,7 +1996,8 @@ func _sec_apply(out: FighterPose, root: Transform3D, tau: float) -> void:
 	var inv := root.affine_inverse()
 	for i in SEC_N:
 		# Face down the legs lie on the knees: a swinging ankle would dig a knee into the mat.
-		var vm := 0x13 if variant == V_FACE_KO else 0x1f
+		# (Back KO: the head is keyed, it leads the fall instead of lagging.)
+		var vm := 0x13 if variant == V_FACE_KO else 0x0f
 		if not (sec_mask & vm & (1 << i)):
 			continue
 		var o := _sec_o0[i].lerp(_sec_o1[i], f) * w
