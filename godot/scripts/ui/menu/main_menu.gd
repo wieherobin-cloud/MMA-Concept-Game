@@ -86,7 +86,7 @@ var current: StringName = &""
 var hud: CanvasLayer
 
 var red_id: StringName = &"striker"
-var blue_id: StringName = &"wrestler"
+var blue_id: StringName = &"striker"
 var blue_control: StringName = &"ai"
 var ai_level := 1
 

@@ -75,6 +75,7 @@ const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
 const CORNER_TAGS: Array[String] = ["RED", "BLUE", "REF"]
 const GRAPPLE_TOP := 74.0
 const CHOKE_W := 360.0
+const HINT_BOTTOM := 92.0
 
 const QUALITY_NAMES: Array[String] = ["Low", "Medium", "High", "Ultra"]
 const FIGHTER_IDS: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
@@ -117,6 +118,20 @@ const HELP_PAD: Array[String] = [
 	"hold [R2] + [R-STICK] flick: slip any way",
 	"ground: [R-STICK] ← → advance / escape / hands",
 ]
+## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
+const HINTS := {
+	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
+	&"clinch": ["[E] break free   [F] trip   [J] strike", "[R-STICK] ↑ break free   ↓ trip   {sq} strike"],
+	&"guard": ["[E] stand up   [F] sweep   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   hold [R2] cover"],
+	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],
+	&"escape": ["[G] escape   hold [Space] cover", "[R-STICK] ← → escape   hold [R2] cover"],
+	&"choke": ["CHOKE!   tap [G] fast   + hold [Space]", "CHOKE!   flick [R-STICK] ← → fast   + hold [R2]"],
+	&"top": ["[J] strike   [G] better position   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↑ stand up"],
+	&"top_choke": ["[G] choke   [J] strike   [E] stand up", "[R-STICK] ← → choke   {sq} strike   ↑ stand up"],
+	&"dive": ["[G] follow to the ground", "[R-STICK] ← → follow to the ground"],
+}
+## Hints that need an answer at once (red frame, pulsing).
+const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke"]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
 const PAD_GLYPHS := {"sq": 0, "tri": 1, "x": 2, "o": 3}
@@ -257,6 +272,13 @@ var _g_choke_pm := 0
 var _g_choke_corner: StringName = &""
 var _g_tap_hot := false
 
+# Grapple hint near the bottom centre: one prebuilt line per hint and input.
+var _hint_panel: PanelContainer
+var _hint_lines := {} # id -> [keyboard line, controller line]
+var _hint_sb: Array[StyleBoxFlat] = [] # [normal, urgent]
+var _hint: StringName = &""
+var _hint_pad := false
+
 
 static func to_permille(v: float, max_v: float) -> int:
 	var r := v / max_v if max_v > 0.0 else 0.0
@@ -288,6 +310,7 @@ func _ready() -> void:
 	_plates.append(_build_plate(true))
 	_build_center_badge()
 	_build_grapple()
+	_build_hint()
 	_build_help()
 	_build_settings()
 
@@ -403,6 +426,28 @@ func update_grapple(state: StringName, top_corner: StringName, choke: float) -> 
 		_choke_tap.modulate.a = lerpf(0.45, 1.0, 0.5 + 0.5 * cos(Time.get_ticks_msec() / 220.0 * PI))
 	elif _choke_tap.modulate.a != 1.0:
 		_choke_tap.modulate.a = 1.0
+
+
+## Which buttons help right now (GrappleHints id, &"" hides it). Call every frame.
+func set_hint(id: StringName, pad: bool) -> void:
+	if id != _hint or pad != _hint_pad:
+		if _hint != &"":
+			(_hint_lines[_hint][1 if _hint_pad else 0] as Control).visible = false
+		_hint = id
+		_hint_pad = pad
+		_hint_panel.visible = id != &""
+		if id != &"":
+			(_hint_lines[id][1 if pad else 0] as Control).visible = true
+			_hint_panel.add_theme_stylebox_override(&"panel", _hint_sb[1 if id in HINTS_URGENT else 0])
+			_hint_panel.reset_size()
+	if _hint in HINTS_URGENT:
+		_hint_panel.modulate.a = lerpf(0.65, 1.0, 0.5 + 0.5 * cos(Time.get_ticks_msec() / 180.0 * PI))
+	elif _hint_panel.modulate.a != 1.0:
+		_hint_panel.modulate.a = 1.0
+
+
+func current_hint() -> StringName:
+	return _hint
 
 
 ## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).
@@ -1145,6 +1190,34 @@ func _build_grapple() -> void:
 	_grapple_box.add_child(_choke_panel)
 
 
+func _build_hint() -> void:
+	for c: Color in [Color(1, 1, 1, 0.22), Color(1.0, 0.8, 0.25)]:
+		var sb := _flat(Color(0.045, 0.05, 0.065, 0.88), c, 2, 5)
+		sb.content_margin_left = 20
+		sb.content_margin_right = 20
+		sb.content_margin_top = 9
+		sb.content_margin_bottom = 10
+		_hint_sb.append(sb)
+	_hint_panel = PanelContainer.new()
+	_hint_panel.name = "Hint"
+	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint_panel.offset_bottom = -HINT_BOTTOM
+	_hint_panel.add_theme_stylebox_override(&"panel", _hint_sb[0])
+	for id: StringName in HINTS:
+		var both: Array[Control] = []
+		for spec: String in HINTS[id]:
+			var line := _help_line(spec, 24)
+			line.visible = false
+			_hint_panel.add_child(line)
+			both.append(line)
+		_hint_lines[id] = both
+	_hint_panel.visible = false
+	_root.add_child(_hint_panel)
+
+
 func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	var n: String = str(def.get(&"name", def.get("name", "Fighter")))
 	var a: String = str(def.get(&"archetype", def.get("archetype", "")))
@@ -1152,7 +1225,7 @@ func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	p.arch_label.text = ("%s  ·  %s" % [a.to_upper(), corner]) if a != "" else corner
 
 
-func _keycap(text: String) -> PanelContainer:
+func _keycap(text: String, font_size := 13) -> PanelContainer:
 	var pc := PanelContainer.new()
 	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := _flat(Color(0.12, 0.125, 0.155), Color(1, 1, 1, 0.26), 1, 3)
@@ -1163,7 +1236,7 @@ func _keycap(text: String) -> PanelContainer:
 	sb.content_margin_bottom = 0
 	pc.add_theme_stylebox_override(&"panel", sb)
 	pc.custom_minimum_size.x = 24
-	var l := _label(text, _font_bold, 13, TEXT)
+	var l := _label(text, _font_bold, font_size, TEXT)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pc.add_child(l)
 	return pc
@@ -1179,7 +1252,7 @@ func _help_block(lines: Array[String]) -> VBoxContainer:
 
 
 ## `[Key]` becomes a keycap, `{sq}` / `{tri}` / `{x}` / `{o}` a drawn DualShock face button.
-func _help_line(spec: String) -> HBoxContainer:
+func _help_line(spec: String, font_size := 14) -> HBoxContainer:
 	var h := _hbox(3)
 	var i := 0
 	var buf := ""
@@ -1188,7 +1261,7 @@ func _help_line(spec: String) -> HBoxContainer:
 		if ch == "[" or ch == "{":
 			var j := spec.find("]" if ch == "[" else "}", i + 1)
 			if buf.strip_edges() != "":
-				h.add_child(_label(" " + buf.strip_edges() + " ", _font_reg, 14, Color(1, 1, 1, 0.78)))
+				h.add_child(_label(" " + buf.strip_edges() + " ", _font_reg, font_size, Color(1, 1, 1, 0.78)))
 			elif buf != "" and h.get_child_count() > 0:
 				h.add_child(_spacer(4))
 			buf = ""
@@ -1196,7 +1269,7 @@ func _help_line(spec: String) -> HBoxContainer:
 			if ch == "{":
 				h.add_child(PadGlyph.new(PAD_GLYPHS[token]))
 			else:
-				var cap := _keycap(token)
+				var cap := _keycap(token, font_size - 1)
 				cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				h.add_child(cap)
 			i = j + 1
@@ -1204,7 +1277,7 @@ func _help_line(spec: String) -> HBoxContainer:
 			buf += ch
 			i += 1
 	if buf.strip_edges() != "":
-		h.add_child(_label(" " + buf.strip_edges(), _font_reg, 14, Color(1, 1, 1, 0.78)))
+		h.add_child(_label(" " + buf.strip_edges(), _font_reg, font_size, Color(1, 1, 1, 0.78)))
 	return h
 
 

@@ -523,6 +523,9 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 - **Camera punch-in** (`CameraController.punch`): a short zoom on heavy hits, drawing only.
 - **Slipped striker**: `off_balance` until OFF_BALANCE s after the strike (no strike, guard or
   evade); the counter does EVADE_COUNTER_MUL damage.
+- **Beginner rules** (`AIStyles` `grapple_delay`, `tell`, `let_up`): `AIController.tell_left` > 0 while
+  a shoot is announced; a hit cancels it. `GrappleHints` picks the hint for `Hud.set_hint` (texts in
+  `Hud.HINTS`) and keeps a sprawl pressed during the announcement until the shoot starts.
 - **Player tactics**: `tests/ai_tactics.gd` plays simple tactics against the AI. Run it after
   every combat or AI change: one-button play must lose, "smart" must beat "mash" on Normal.
   AI-vs-AI leagues do not show such holes.

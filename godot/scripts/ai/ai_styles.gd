@@ -37,22 +37,25 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ##   itself, Hard keeps something for the choke defence and the scrambles)
 ## - ground_floor: stamina it never spends on ground actions, whatever the style (Hard keeps
 ##   enough to fight the hands of a choke)
+## - grapple_delay: no shoot or clinch in the first seconds of a fight
+## - tell: seconds it announces a shoot (drops its level) before it starts; a hit stops it
+## - let_up: seconds after which it lets go of a clinch or a top position (0 = never)
 const LEVELS: Array[Dictionary] = [
-	{ reaction = 0.45, think = 0.45, block = 0.18, evade = 0.1, slip = 0.2, read = 0.3, counter = 0.0, range_error = 0.22,
-		aggression = 0.55, max_combo = 2, guard_up = 0.2, finish = 0.35, retreat_hurt = 0.3,
-		sprawl = 0.3, choke_presses = 3.0, ground_think = 0.8, grapple = 1.1, cover_hurt = 0.35,
+	{ reaction = 0.45, think = 0.5, block = 0.12, evade = 0.06, slip = 0.2, read = 0.15, counter = 0.0, range_error = 0.22,
+		aggression = 0.24, max_combo = 2, guard_up = 0.2, finish = 0.15, retreat_hurt = 0.3,
+		sprawl = 0.3, choke_presses = 3.0, ground_think = 1.2, grapple = 0.35, cover_hurt = 0.35,
 		ground_block = 0.15, back_guard = 0.2, ground_iq = 0.0, ground_reserve = 1.8,
-		ground_floor = 0.0 },
+		ground_floor = 0.0, grapple_delay = 12.0, tell = 0.9, let_up = 7.0 },
 	{ reaction = 0.26, think = 0.28, block = 0.4, evade = 0.2, slip = 0.5, read = 0.75, counter = 0.25, range_error = 0.12,
 		aggression = 0.8, max_combo = 3, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6,
 		sprawl = 0.55, choke_presses = 5.0, ground_think = 0.38, grapple = 1.0, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
-		ground_floor = 25.0 },
+		ground_floor = 25.0, grapple_delay = 5.0, tell = 0.0, let_up = 0.0 },
 	{ reaction = 0.16, think = 0.16, block = 0.6, evade = 0.34, slip = 0.6, read = 1.0, counter = 0.5, range_error = 0.04,
 		aggression = 1.0, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
 		sprawl = 0.95, choke_presses = 7.0, ground_think = 0.22, grapple = 0.9, cover_hurt = 0.95,
 		ground_block = 0.6, back_guard = 0.9, ground_iq = 1.0, ground_reserve = 0.3,
-		ground_floor = 35.0 },
+		ground_floor = 35.0, grapple_delay = 0.0, tell = 0.0, let_up = 0.0 },
 ]
 
 ## Hand-fighting presses slow down as stamina runs out: rate x (CHOKE_FATIGUE_MIN + (1 -

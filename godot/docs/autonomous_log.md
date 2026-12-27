@@ -81,3 +81,9 @@
 - Smoke „both AIs fight“ beobachtet 25 statt 15 s, weil Hard seltener zuschlägt; weiterhin mindestens 6 Treffer.
 - Offen: Wrestler gegen BJJ 73–77 % (Ziel 55–65), BJJ-Schwierigkeitsstufen liegen zu nah beieinander (Normal gegen Easy ca. 48 %). Kommt mit Schritt 2 (Boden).
 - Tests 320/0, Smoke 38/38.
+
+## 27.12.2026, Einstieg fair (auf Auftrag des Nutzers)
+- Anlass: Ein simulierter Anfänger, der am Boden nur „Befreien“ drückt, gewann auf Easy 0 von 24 gegen Wrestler und BJJ.
+- Easy: 12 s keine Takedowns, danach angekündigt (0,9 s), lässt nach ca. 7 s am Boden los, schlägt seltener. Normal: erster Takedown frühestens nach 5 s.
+- Tasten-Hinweise bei Takedown, Clinch, Boden und Würgegriff, für Tastatur und Controller. Zu früh gedrückte Abwehr zählt trotzdem.
+- Voreingestellter Gegner ist der Striker.

@@ -43,6 +43,7 @@ func test_wrestler_shoots_on_a_dummy_at_1_3_m() -> void:
 	var shots := 0
 	for t in 5:
 		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.3, 20 + t)
+		duel.ai_a._fight_time = float(AIStyles.LEVELS[AIStyles.Level.NORMAL].grapple_delay)
 		var shot := false
 		for i in 300:
 			if _step(duel) == &"takedown":
@@ -52,6 +53,58 @@ func test_wrestler_shoots_on_a_dummy_at_1_3_m() -> void:
 		if shot:
 			shots += 1
 	assert_ge(shots, 4, "wrestler shot within 5 s in %d of 5 fights" % shots)
+
+
+## Easy: no takedown early in the fight, every shoot is announced, and it lets go again.
+func test_easy_wrestler_is_beginner_friendly() -> void:
+	var p: Dictionary = AIStyles.LEVELS[AIStyles.Level.EASY]
+	var shots := 0
+	for t in 12:
+		var duel := _vs_dummy(&"wrestler", AIStyles.Level.EASY, 1.3, 40 + t)
+		var told := 0.0
+		var was := false
+		for i in 60 * 40:
+			var telling := duel.ai_a.tell_left > 0.0
+			_step(duel)
+			told = told + 1.0 / 60.0 if telling or duel.ai_a.tell_left > 0.0 else told
+			var shooting := duel.a.combat.g_action == &"shoot"
+			if shooting and not was:
+				shots += 1
+				assert_gt(i / 60.0, float(p.grapple_delay), "no early takedown")
+				assert_gt(told, float(p.tell) - 0.1, "announced")
+				told = 0.0
+			was = shooting
+			if duel.combat.grapple.active():
+				break
+	assert_gt(shots, 2, "it still shoots now and then")
+	# On top it stands up again after let_up.
+	var d2 := _vs_dummy(&"wrestler", AIStyles.Level.EASY, 1.0, 5)
+	d2.combat.grapple.debug_enter(&"half_guard", 0, d2.a, d2.b)
+	var free_at := -1.0
+	for i in 60 * 14:
+		_step(d2)
+		if not d2.combat.grapple.active():
+			free_at = i / 60.0
+			break
+	assert_true(free_at > 0.0 and free_at < float(p.let_up) + 4.0, "lets go again (%.1f s)" % free_at)
+
+
+## A sprawl pressed during the announcement counts when the shoot starts.
+func test_early_sprawl_waits_for_the_shoot() -> void:
+	var h := GrappleHints.new()
+	var c := CombatCommands.new()
+	var opp := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"wrestler"].attributes)
+	c.grapple = &"takedown"
+	h.step(c, opp, true)
+	assert_eq(c.grapple, &"", "no shoot of his own during the announcement")
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"")
+	opp.g_action = &"shoot"
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"takedown", "sprawls on the shoot")
+	c.grapple = &""
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"", "once")
 
 
 func test_striker_never_shoots() -> void:

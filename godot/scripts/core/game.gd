@@ -68,10 +68,12 @@ var step_count := 0
 var p2_manual := false
 ## Phase 4: the AI drives the blue fighter (and the red one too in demo mode).
 var ai_level: int = AIStyles.Level.NORMAL
-var ai_blue := AIController.new(&"wrestler", AIStyles.Level.NORMAL, 1)
+var ai_blue := AIController.new(&"striker", AIStyles.Level.NORMAL, 1)
 var ai_red: AIController = null
 var red_id: StringName = &"striker"
-var blue_id: StringName = &"wrestler"
+var blue_id: StringName = &"striker"
+## Buttons that help the player in a grapple, and the early sprawl.
+var hints := GrappleHints.new()
 var auto_block := false
 ## PS4 / DualShock 4 pads: device 0 drives red, device 1 drives blue (when blue is manual).
 var pad1 := PadInput.new(0)
@@ -152,7 +154,7 @@ func _ready() -> void:
 	body_collision.measure_after = false
 	if "--demo" in OS.get_cmdline_user_args() or "--benchmark" in OS.get_cmdline_user_args():
 		set_demo(true)
-	set_fighters(&"striker", &"wrestler")
+	set_fighters(red_id, blue_id)
 
 	if "--benchmark" in OS.get_cmdline_user_args():
 		_benchmark = Benchmark.new(self)
@@ -244,6 +246,7 @@ func set_demo(on: bool) -> void:
 func reset_fight() -> void:
 	_fight_seed += 1
 	ai_blue.reset(_fight_seed * 2)
+	hints.reset()
 	if ai_red:
 		ai_red.reset(_fight_seed * 2 + 1)
 	_demo_rematch_us = -1
@@ -400,6 +403,8 @@ func _physics_process(dt: float) -> void:
 		_apply_pad(pad2, blue, basis)
 	else:
 		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
+	if not ai_red:
+		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
 		blue.commands.block = true
 
@@ -433,6 +438,11 @@ func _physics_process(dt: float) -> void:
 			_hitstop_next = 0
 			_frozen = true
 		_hitstop_wait -= 1
+
+
+## The AI opponent is about to shoot (Easy announces it).
+func _shoot_announced() -> bool:
+	return not p2_manual and ai_blue.tell_left > 0.0
 
 
 ## The pad adds to the keyboard: stick movement wins when it is pushed, buttons are OR-ed.
@@ -672,3 +682,7 @@ func _process(delta: float) -> void:
 		top_corner = &"red" if g.top == 0 else &"blue"
 	# Keep the meter full at the tap (the choke is released when the fight ends).
 	hud.update_grapple(g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
+	var hint: StringName = &""
+	if not ai_red and not combat.fight_over:
+		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
+	hud.set_hint(hint, pad1.connected())

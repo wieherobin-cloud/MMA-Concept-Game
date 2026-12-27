@@ -50,6 +50,8 @@ const CLINCH_DESIRED := 0.65
 const DIVE_GO := 1.85
 const DIVE_DESIRED := 1.2
 const PLAN_TIMEOUT := 1.3
+## An announced shoot (level `tell`) ducks this long before it starts.
+const TELL_DUCK := 0.3
 const DIVE_PLAN_TIMEOUT := 2.5
 ## Stamina kept back on the ground (x the style's stamina_reserve).
 const GROUND_RESERVE_MUL := 1.0
@@ -106,6 +108,11 @@ var _pgact: Array[StringName] = []
 var _pgtime := PackedFloat32Array()
 ## Planned standing grapple entry: &"" / &"shoot" / &"clinch" / &"dive".
 var grapple_plan: StringName = &""
+## Announced shoot (level `tell`): seconds left, 0 = none.
+var tell_left := 0.0
+## Seconds since the fight started / in the current grapple.
+var _fight_time := 0.0
+var _grapple_time := 0.0
 var _plan_time := 0.0
 var _g_think := 0.0
 var _g_block_timer := 0.0
@@ -147,6 +154,9 @@ func configure(p_archetype: StringName, p_level: int) -> void:
 
 
 func reset(seed: int) -> void:
+	tell_left = 0.0
+	_fight_time = 0.0
+	_grapple_time = 0.0
 	_rng.seed = seed
 	_head = -1
 	_count = 0
@@ -199,11 +209,14 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	cmd.evade_grapple = &""
 	intent.set_to(0.0, 0.0, false)
 	_state_time += dt
+	_fight_time += dt
 	_block_timer = maxf(0.0, _block_timer - dt)
 	_evade_timer = maxf(0.0, _evade_timer - dt)
 	_defend_cooldown = maxf(0.0, _defend_cooldown - dt)
 	_g_block_timer = maxf(0.0, _g_block_timer - dt)
 	_choke_cd = maxf(0.0, _choke_cd - dt)
+	if fight_over or DamageSystem.is_down(s) or s.g_state != &"":
+		tell_left = 0.0
 	if fight_over or DamageSystem.is_down(s):
 		_set_state(&"outside")
 		_combo_len = 0
@@ -595,6 +608,7 @@ func _ground_interval() -> float:
 
 func _enter_grapple_mode() -> void:
 	_was_grappling = true
+	_grapple_time = 0.0
 	_set_state(&"outside")
 	_combo_len = 0
 	grapple_plan = &""
@@ -610,6 +624,8 @@ func _enter_grapple_mode() -> void:
 
 ## Shoot / clinch decision while outside (called from _think). Rates are per second.
 func _roll_grapple_plan(s: FighterCombatState, d: float, opp_hurt: bool) -> bool:
+	if _fight_time < float(params.grapple_delay):
+		return false
 	var interval: float = params.think
 	var g := float(params.grapple) * (2.0 if opp_hurt else 1.0)
 	var reserve: float = style.stamina_reserve
@@ -629,7 +645,7 @@ func _roll_grapple_plan(s: FighterCombatState, d: float, opp_hurt: bool) -> bool
 ## Shoot right behind a combination (mainly behind a jab).
 func _shoot_behind_combo(s: FighterCombatState, d: float) -> void:
 	var follow: float = style.shoot_follow
-	if follow <= 0.0 or _combo_len <= 0 or d > SHOOT_GO + 0.3:
+	if _fight_time < float(params.grapple_delay) or follow <= 0.0 or _combo_len <= 0 or d > SHOOT_GO + 0.3:
 		return
 	if s.stamina < float(style.stamina_reserve) + GrappleData.SHOOT_COST:
 		return
@@ -666,6 +682,7 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 	var new_hit := s.last_hit_age <= 0.0 and _prev_hit_age > 0.0 and s.last_hit_zone != &"" \
 			and not s.last_hit_blocked
 	_prev_hit_age = s.last_hit_age
+	new_hit = new_hit and _fight_time >= float(params.grapple_delay)
 	var after_hit: float = style.shoot_after_hit
 	if new_hit and after_hit > 0.0 and grapple_plan == &"" and not opp_down and d < SHOOT_GO + 0.5 \
 			and s.stamina >= float(style.stamina_reserve) + GrappleData.SHOOT_COST \
@@ -689,6 +706,22 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 		if grapple_plan == &"dive":
 			grapple_plan = &""
 
+	if tell_left > 0.0:
+		# Announced: drops its level, then shoots. A hit or a step away stops it.
+		var before := tell_left
+		tell_left = maxf(0.0, tell_left - dt)
+		if grapple_plan != &"shoot" or s.hitstun > 0.0 or DamageSystem.incapacitated(s) or opp_down:
+			tell_left = 0.0
+			grapple_plan = &""
+			return
+		if before > TELL_DUCK and tell_left <= TELL_DUCK:
+			cmd.evade = &"duck"
+		if tell_left <= 0.0:
+			if d <= SHOOT_GO:
+				cmd.grapple = &"takedown"
+				cmd.strike = &""
+			grapple_plan = &""
+		return
 	if grapple_plan == &"":
 		return
 	_plan_time += dt
@@ -705,6 +738,9 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 	var go := false
 	if grapple_plan == &"shoot":
 		go = d <= SHOOT_GO and os.down_state == &""
+		if go and float(params.tell) > 0.0:
+			tell_left = params.tell
+			return
 		if go:
 			cmd.grapple = &"takedown"
 	elif grapple_plan == &"clinch":
@@ -726,6 +762,7 @@ func _grapple_step(dt: float, opp: Variant, cmd: CombatCommands, s: FighterComba
 	var os: FighterCombatState = opp.combat
 	var gs := s.g_state
 	_g_think -= dt
+	_grapple_time += dt
 	if s.ko or DamageSystem.incapacitated(s):
 		_prev_choke = s.g_choke
 		return
@@ -738,6 +775,11 @@ func _grapple_step(dt: float, opp: Variant, cmd: CombatCommands, s: FighterComba
 		else:
 			_bottom_step(dt, cmd, s, gs, p)
 	_prev_choke = s.g_choke
+
+
+## Held on long enough for its level (`let_up`).
+func _lets_up() -> bool:
+	return float(params.let_up) > 0.0 and _grapple_time >= float(params.let_up)
 
 
 ## Cover up against a grapple strike (clinch or ground) it sees start, by the level's chance.
@@ -792,6 +834,10 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 	_watch_grapple_strike(p)
 	if busy:
 		return
+	if _lets_up():
+		_grapple_time -= 1.0  # a failed break is tried again
+		cmd.grapple = &"clinch"
+		return
 	if _g_think <= 0.0:
 		_g_think = _ground_interval()
 		_g_cover = _rng.randf() < float(params.guard_up) * float(style.guard_mul)
@@ -822,7 +868,10 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 		_choke_cd = maxf(_choke_cd, GrappleData.SINK_FAIL_COOLDOWN)
 	if _prev_choke > 0.0 and s.g_choke <= 0.0 and gs == &"back":
 		_choke_cd = maxf(_choke_cd, GrappleData.CHOKE_BREAK_COOLDOWN)
-	if _g_busy(s):
+	if _g_busy(s) or s.g_choke > 0.0:
+		return
+	if _lets_up():
+		cmd.grapple = &"clinch"  # stands up again
 		return
 	# Timing (level): follow up at once on a new position (no time for the bottom to settle).
 	if s.g_time <= 1.5 * DT_NOMINAL and _rng.randf() < float(params.ground_iq):

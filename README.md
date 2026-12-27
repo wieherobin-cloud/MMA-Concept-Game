@@ -121,6 +121,8 @@ Without an opponent AI, the damage numbers are only checked against an opponent 
   - Wrestler: walks the opponent down behind a high guard, with hooks and uppercuts.
   - BJJ: patient at 1.5 m, jabs, leg kicks and body kicks.
 - **Difficulty:** Easy, Normal and Hard also differ in block and counter chance, how often it attacks, combination length and how readily it goes for the finish.
+- **Beginner friendly Easy:** no takedown in the first 12 s, every shoot is announced about a second ahead, and the opponent lets go again after about 7 s on the ground. Normal waits 5 s before its first takedown.
+- **Hints:** in a grapple, and when a takedown is coming, the useful buttons are shown at the bottom of the screen (keyboard or pad).
 - **Determinism:** all randomness comes from a seeded generator, so the same seed gives the same fight.
 
 AI-vs-AI results (`tests/ai_league.gd`, 30 fights per pairing, at most 180 s, a fight without a finish goes to the fighter with more health left):

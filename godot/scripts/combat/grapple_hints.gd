@@ -1,0 +1,57 @@
+class_name GrappleHints
+extends RefCounted
+## Which grapple buttons help the player right now (shown by Hud.set_hint), and the early sprawl:
+## a sprawl pressed while the opponent still announces its shoot counts when the shoot starts.
+
+## Sprawl pressed during the announcement, waiting for the shoot.
+var _sprawl := false
+
+
+func reset() -> void:
+	_sprawl = false
+
+
+## Call before CombatSystem.pre_step. `telling`: the opponent announces a shoot (AIController).
+func step(cmd: CombatCommands, opp: FighterCombatState, telling: bool) -> void:
+	if telling:
+		if cmd.grapple == &"takedown":
+			_sprawl = true
+			cmd.grapple = &""
+	elif _sprawl:
+		if opp.g_action == &"shoot":
+			cmd.grapple = &"takedown"
+			_sprawl = false
+		elif not opp.g_state.is_empty() or opp.hitstun > 0.0 or opp.g_action != &"":
+			_sprawl = false
+		elif _wait > SPRAWL_WAIT:
+			_sprawl = false
+	_wait = _wait + 1 if _sprawl and not telling else 0
+
+
+## Steps an early sprawl waits for the shoot after the announcement.
+const SPRAWL_WAIT := 6
+var _wait := 0
+
+
+## Hint id for fighter `s` against `os` (&"" = none); the texts are Hud.HINTS.
+static func hint(s: FighterCombatState, os: FighterCombatState, telling: bool) -> StringName:
+	if s.ko or os.ko:
+		return &""
+	if telling or os.g_action == &"shoot" or os.g_action == &"trip":
+		return &"" if s.g_action == &"sprawl" else &"sprawl"
+	match s.g_state:
+		&"":
+			return &"dive" if os.down_state == &"down" else &""
+		&"clinch":
+			return &"clinch"
+		&"takedown", &"standup":
+			return &""
+	if s.g_role == &"top":
+		if s.g_state == &"back":
+			return &"top_choke" if s.g_choke <= 0.0 else &""
+		return &"top"
+	if s.g_choke > 0.0:
+		return &"choke"
+	if s.g_state == &"guard":
+		return &"guard"
+	return &"half_guard" if s.g_state == &"half_guard" else &"escape"

@@ -143,3 +143,33 @@ func test_submission_banner() -> void:
 	assert_eq(b._result_detail.text, "Submission  ·  Rear-naked choke  ·  3:12")
 	assert_true(b.is_result_visible())
 	b.free()
+
+
+## Every hint the rules can give has a text for keyboard and pad; one line shows at a time.
+func test_grapple_hints() -> void:
+	var h := _hud()
+	var attrs: Dictionary = FighterAttributes.ARCHETYPES[&"striker"].attributes
+	var me := FighterCombatState.new(attrs)
+	var op := FighterCombatState.new(attrs)
+	assert_eq(GrappleHints.hint(me, op, false), &"", "nothing while just standing")
+	assert_eq(GrappleHints.hint(me, op, true), &"sprawl", "announced shoot")
+	op.g_action = &"shoot"
+	assert_eq(GrappleHints.hint(me, op, false), &"sprawl")
+	op.g_action = &""
+	me.g_role = &"bottom"
+	for st: Array in [[&"guard", &"guard"], [&"half_guard", &"half_guard"], [&"mount", &"escape"], [&"back", &"escape"]]:
+		me.g_state = st[0]
+		assert_eq(GrappleHints.hint(me, op, false), st[1])
+	me.g_choke = 0.3
+	assert_eq(GrappleHints.hint(me, op, false), &"choke")
+	for id: StringName in Hud.HINTS:
+		for pad in [false, true]:
+			h.set_hint(id, pad)
+			assert_true(h._hint_panel.visible)
+			var n := 0
+			for c: Control in h._hint_panel.get_children():
+				n += 1 if c.visible else 0
+			assert_eq(n, 1, "one line for %s" % id)
+	h.set_hint(&"", false)
+	assert_false(h._hint_panel.visible)
+	h.free()
