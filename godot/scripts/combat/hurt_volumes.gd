@@ -34,6 +34,13 @@ var leg_r_b: Vector3
 ## Tools: true = the old fixed volumes everywhere (A/B comparisons, tools/hitbox).
 static var legacy := false
 
+## World shift of the head / trunk by an evade (EvadeSystem). Strikes aim at where the body was
+## (HitDetection.aim_offset), so head movement makes them miss.
+var evade_head := Vector3.ZERO
+var evade_trunk := Vector3.ZERO
+## Place the volumes as if the fighter did not evade (would the strike have landed?).
+var ignore_evade := false
+
 var _proxy := HurtProxy.new()
 
 
@@ -46,12 +53,19 @@ func _init() -> void:
 ## stop of a landing strike).
 func update_combatant(c: Variant, opp: Variant = null) -> void:
 	origin = Vector3(c.movement.x, 0.0, c.movement.z)
+	evade_head = Vector3.ZERO
+	evade_trunk = Vector3.ZERO
 	var m: FighterMovement = c.movement
 	if legacy or not _proxy.evaluate(c, opp):
 		update_legacy(m.x, m.z, m.yaw, c.height_scale)
 		return
 	scale = c.height_scale
 	legacy_shape = false
+	var s: FighterCombatState = c.combat
+	if s.evade != &"" and not ignore_evade:
+		var shift := _proxy.apply_evade(s.evade, EvadeSystem.weight(s.evade_time))
+		evade_head = Basis(Vector3.UP, m.yaw) * shift * scale
+		evade_trunk = evade_head * (EvadeSystem.CHEST_SHARE + EvadeSystem.HIP_SHARE) * 0.5
 	_proxy.to_world(m.x, m.z, m.yaw, scale, p)
 	_sync_legacy_fields()
 
@@ -59,6 +73,8 @@ func update_combatant(c: Variant, opp: Variant = null) -> void:
 ## Default stance at a position (no fighter state): the striker's guard stance.
 func update(x: float, z: float, yaw: float, height_scale: float) -> void:
 	origin = Vector3(x, 0.0, z)
+	evade_head = Vector3.ZERO
+	evade_trunk = Vector3.ZERO
 	if legacy:
 		update_legacy(x, z, yaw, height_scale)
 		return

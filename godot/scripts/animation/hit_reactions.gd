@@ -127,6 +127,16 @@ static func _env(t: float, a: float, h: float, r: float) -> float:
 	return 1.0 - _smooth((t - a - h) / r)
 
 
+## Like _env, but at full speed from the first frame (ease-out rise): the head is struck, it
+## does not start moving by itself.
+static func _env_hit(t: float, a: float, h: float, r: float) -> float:
+	if t <= 0.0:
+		return 0.0
+	if t < a:
+		return sin(t / a * PI * 0.5)
+	return 1.0 - _smooth((t - a - h) / r)
+
+
 ## Critically damped follow (same closed form as FighterAnimator._follow), rate w (1/s).
 static func _follow(s: Vector2, target: float, dt: float, w: float) -> Vector2:
 	var a := s.x - target
@@ -261,8 +271,8 @@ func _head(t: float, d: FighterPose) -> void:
 		&"uppercut":
 			snap = 0.12; turn = 0.08; tilt = 0.05; t_back = 0.2; h_back = 0.05; lift = 0.5; dur = 0.52
 		&"head_kick":
-			snap = 0.1; turn = 0.55; tilt = 0.34; t_back = 0.06; t_turn = 0.22; h_back = 0.02
-			h_side = 0.06; dur = 0.6; shrug = 0.12
+			snap = 0.16; turn = 0.55; tilt = 0.42; t_back = 0.12; t_turn = 0.26; h_back = 0.05
+			h_side = 0.09; dur = 0.45; shrug = 0.12
 		&"":
 			# Unknown strike (grapple / older state): straight shots snap, side shots turn.
 			var straight := 1.0 - absf(_side)
@@ -283,10 +293,10 @@ func _head(t: float, d: FighterPose) -> void:
 	# knocked back for a beat before it comes back). A flat gain: the bank scales linearly.
 	k *= HEAD_GAIN
 	var hold := HEAD_HOLD + 0.03
-	var a_h := 0.085
-	var e_head := _env(t, a_h, hold, dur)
-	var e_torso := _env(t - 0.02, 0.11, hold + 0.01, dur * 1.1)
-	var e_hips := _env(t - 0.035, 0.14, hold + 0.02, dur * 1.25)
+	var a_h := 0.07
+	var e_head := _env_hit(t, a_h, hold + 0.015, dur)
+	var e_torso := _env_hit(t, 0.1, hold + 0.02, dur * 1.1)
+	var e_hips := _env(t - 0.01, 0.13, hold + 0.02, dur * 1.25)
 	# Guard reflex: hands back up and tighter as hitstun runs out, then relax.
 	var e_guard := _env(t - _hs0 * 0.6, 0.1, 0.12, 0.3)
 	# Chin tucks after the snap ("eyes back on the opponent").

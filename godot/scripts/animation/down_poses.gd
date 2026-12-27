@@ -60,6 +60,10 @@ const V_FACE_KO := &"face_ko"
 ## Flash knockdown to the front (head shot, fall_kind &"front"): a knee and a glove touch the
 ## mat, quick get-up.
 const V_FLASH := &"flash"
+## Knocked out from underneath while on top (grapple_prev_role &"top"): slumps off sideways.
+const V_TOP_KO := &"top_ko"
+## Back fall that would cross the fence: against the fence, sliding down into a sit.
+const V_FENCE := &"fence"
 ## After a KO: seconds after the landing at which the fighter comes round (sits up).
 const COME_AT := 5.0
 
@@ -114,6 +118,10 @@ var ff_up := FighterPose.new()
 var ff_knee := FighterPose.new()
 ## Height of the flash touch glove above the mat (0 = it reaches the mat; > 0 = short of it).
 var flash_glove_gap := 0.0
+## Top fighter knocked out from underneath: astride (start), folding off, limp on the side.
+var top_kneel := FighterPose.new()
+var top_slump := FighterPose.new()
+var ko_side: Array[FighterPose] = [FighterPose.new(), FighterPose.new()]
 ## Build report: contact points that could not be placed exactly (name -> metres off).
 var contact_errors := {}
 ## Knee midpoint of fk_knees (pivot of the face-first fall).
@@ -858,6 +866,11 @@ func _latch(anim: CombatAnimState, standing: FighterPose, t := -1.0) -> void:
 		# fighter straight into &"down" without a fall; the down timeline skips the fall.
 		_grounded = st == &"down" and dt < 0.5 and anim.ko \
 				and (anim.grapple != &"" or anim.grapple_prev != &"")
+		# Knocked out from underneath while on top: released into &"down", slumps off onto
+		# his side (no come-round, no grounded start).
+		if st == &"down" and dt < 0.5 and anim.ko and anim.grapple == &"" and anim.grapple_prev_role == &"top":
+			variant = V_TOP_KO
+			_grounded = false
 		_have_feet = standing != null and st == &"falling"
 		if _have_feet:
 			for s in 2:
@@ -911,6 +924,9 @@ func _lying_raw(out: FighterPose) -> Transform3D:
 		V_BODY:
 			out.assign(side_on[0 if fall_sgn > 0.0 else 1])
 			return _root_at(side_basis(fall_sgn), Vector3(-0.28 * fall_sgn, R_PELVIS, -0.02), out)
+		V_TOP_KO:
+			out.assign(ko_side[0 if fall_sgn > 0.0 else 1])
+			return _root_at(side_basis(fall_sgn), Vector3(0.3 * fall_sgn, R_PELVIS, -0.05), out)
 		V_FLASH:
 			out.assign(ff_touch)
 			return Transform3D.IDENTITY
@@ -945,6 +961,8 @@ func fall_length() -> float:
 			return 1.45
 		V_LEG:
 			return 0.98
+		V_TOP_KO:
+			return 1.15
 		V_FACE_KO:
 			return 1.05
 		V_FLASH:
@@ -979,7 +997,9 @@ func evaluate(anim: CombatAnimState, standing: FighterPose, out: FighterPose, t:
 		&"down":
 			var fl := fall_length()
 			# Stopped on the ground (no fall): the timeline starts at the lying pose.
-			var tau := fl + dt if _grounded else FALL_TIME + dt
+			# (A top fighter knocked out from underneath slumps off from the grapple pose: his
+			# timeline starts at the release.)
+			var tau := fl + dt if _grounded else (dt if variant == V_TOP_KO else FALL_TIME + dt)
 			var since := tau - fl
 			if tau < fl:
 				root = _fall(standing, out, tau, t)
@@ -1212,7 +1232,8 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 	var land := 0.0
 	var amp := 1.0
 	_tk_clear()
-	_tk_add(0.0, standing, I, _pel(standing))
+	var s0 := top_kneel if variant == V_TOP_KO else standing
+	_tk_add(0.0, s0, I, _pel(s0))
 	match variant:
 		V_BACK, V_BACK_KO:
 			var ko := variant == V_BACK_KO
@@ -1250,6 +1271,14 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 			_tk_add(0.34, ff_knee, I, _pel(ff_knee), STOP_PEL)
 			land = 0.52
 			amp = 0.3
+		V_TOP_KO:
+			# Knocked out from underneath while on top: the trunk folds forward and topples
+			# off to the side (fall_sgn, away from the winner), limp, onto that side.
+			var sg := fall_sgn
+			var tip := Basis(Vector3(0.0, 0.0, 1.0), -sg * 0.75) * Basis(Vector3(1.0, 0.0, 0.0), 0.3)
+			_tk_add(0.4, top_slump, tip, _pel(top_slump) + Vector3(0.12 * sg, -0.1, 0.04))
+			land = 0.85
+			amp = 0.9
 		V_FACE_KO:
 			# Knees buckle, knees hit, timbers face first over them (the pelvis swings on an
 			# arc about the knees), no arm braking.
@@ -1906,6 +1935,7 @@ func _build_after(st: FighterPose) -> void:
 	_arm(p, 0, hd + Vector3(0.12, -0.28, 0.2), Vector3(0.5, -1.0, -0.2))
 	_arm(p, 1, hd + Vector3(-0.1, -0.28, 0.14), Vector3(-0.5, -1.0, -0.1))
 	_build_situp()
+	_build_round7()
 
 
 ## Flash knockdown kneel: rear knee on the mat at `kr`, lead foot planted where it stood, the
@@ -1986,6 +2016,7 @@ func _come_round(out: FighterPose, since: float) -> Transform3D:
 	var t_end := 0.0
 	var head_till := 0.0
 	_su_on = false
+	_sw_on = false
 	_tk_clear()
 	if variant == V_FACE_KO:
 		var yaw := Basis(Vector3.UP, fall_sgn * 0.8)
@@ -2000,10 +2031,17 @@ func _come_round(out: FighterPose, since: float) -> Transform3D:
 		_tk_add(c + 1.4, cr_push, lr.basis, lp, STOP_PEL)
 		_tk_add(c + 2.8, quad, yaw, pq, ARC_KNEES)
 		_tk_add(c + 4.0, gk_rock, yaw, pk, STOP_ALL)
-		_tk_add(c + 5.2, zsit, yaw, ps + yaw * (_pel(zsit) - p0), STOP_PEL)
-		_tk_add(c + 6.1, zsit2, yaw, ps + yaw * (_pel(zsit2) - p0))
-		_tk_add(c + 7.0, cr_sit, yaw, ps, STOP_ALL)
-		t_end = c + 7.0
+		# The side sit, held (SW_HOLD s: getting the breath), then the right leg swings round
+		# in front on an arc (_swing) into the sit.
+		_tk_add(c + 5.2, zsit, yaw, ps + yaw * (_pel(zsit) - p0), STOP_ALL)
+		_sw_on = true
+		_sw_t0 = c + 5.2 + SW_HOLD
+		_sw_a = _root_at(yaw, ps + yaw * (_pel(zsit) - p0), zsit)
+		_sw_b = _root_at(yaw, ps, cr_sit)
+		_sw_pa = ps + yaw * (_pel(zsit) - p0)
+		_sw_pb = ps
+		_sw_yaw = yaw
+		t_end = _sw_t0 + SW_LEN
 		head_till = c + 1.4
 	else:
 		var k0 := _cr0
@@ -2048,6 +2086,8 @@ func _come_round(out: FighterPose, since: float) -> Transform3D:
 
 ## Come-round evaluation at `x`: the key track, or the weight-driven sit-up after _su_t1.
 func _cr_eval(out: FighterPose, x: float) -> Transform3D:
+	if _sw_on and x > _sw_t0:
+		return _swing(out, x - _sw_t0)
 	if _su_on and x > _su_t1:
 		return _situp(out, x - _su_t1)
 	return _tk_eval(out, x)
@@ -2174,3 +2214,97 @@ func cover(p: FighterPose, amount: float) -> void:
 		var pole: Vector3 = p.v[FighterPose.ELBOW_L + s]
 		p.v[FighterPose.ELBOW_L + s] = pole.normalized().slerp(Vector3(sg, -0.4, -0.2).normalized(), a)
 		_safe_pole(p, s)
+
+
+# -----------------------------------------------------------------------------
+# Round 7: top fighter knocked out from underneath, knockdowns against the fence
+# -----------------------------------------------------------------------------
+
+## Builds the top-KO poses (identity root; the side lie is body space as side_on).
+func _build_round7() -> void:
+	var st := lib.stance
+	# Astride, just knocked out: knees wide on the mat, hips up off the heels (sitting on the
+	# opponent), trunk upright but gone, head dropped, arms hanging.
+	var p := top_kneel
+	p.assign(st)
+	_torso(p, Vector3(0.0, 0.6, 0.0), Vector3(0.15, 0.0, 0.0), Vector3(0.2, 0.0, 0.0), Vector3(0.75, 0.0, 0.15), 0.0)
+	_fit_hip_y(p, _kneel_height(0.45))
+	_kneel(p, 0, Vector2(0.55, 0.85), Vector2(0.15, -1.0), KNEEL_ANKLE, "top_kneel")
+	_kneel(p, 1, Vector2(-0.55, 0.85), Vector2(-0.15, -1.0), KNEEL_ANKLE, "top_kneel")
+	_s(p, FighterPose.TOES, Vector3.ZERO)
+	for s in 2:
+		var sg := 1.0 if s == 0 else -1.0
+		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.06 * sg, -0.5, 0.14), Vector3(0.6 * sg, -0.3, -0.6))
+	# Folding off: trunk over the knees, head hanging, arms trailing.
+	p = top_slump
+	p.assign(top_kneel)
+	_torso(p, top_kneel.v[FighterPose.HIP_POS], Vector3(0.45, 0.0, 0.0), Vector3(0.5, 0.0, 0.0), Vector3(0.9, 0.0, 0.25), 0.0)
+	for s in 2:
+		var sg := 1.0 if s == 0 else -1.0
+		_arm(p, s, rig.fk_shoulder(p, s) + Vector3(0.1 * sg, -0.45, 0.25), Vector3(0.6 * sg, -0.3, -0.6))
+	# Limp on the side (b = the side lain on): as the curled side lie, but nothing held: the
+	# upper arm falls along the flank, the hand onto the front of the thigh, the head on the mat.
+	for b in 2:
+		var sb := 1.0 if b == 0 else -1.0
+		var tp := 1 - b
+		p = ko_side[b]
+		p.assign(side_on[b])
+		_torso(p, side_on[b].v[FighterPose.HIP_POS], Vector3(0.25, 0.0, 0.0), Vector3(0.3, 0.0, sb * 0.3),
+				Vector3(0.3, 0.0, -sb * 0.9), 0.0)
+		_arm(p, tp, Vector3(-sb * 0.02, -0.02, 0.2), Vector3(-sb * 0.6, 0.2, -0.5), Vector3(0.0, 0.3, 0.0))
+		var hb := rig.fk_head(p) + Vector3(0.0, -0.05, 0.32)
+		hb.x = sb * (R_PELVIS - POST_Y)
+		_arm(p, b, hb, Vector3(sb * 0.4, -1.0, -0.3), Vector3(0.0, 0.3, 0.0))
+
+
+# Face-down come-round, the leg swing out of the side sit (`tau` s after the hold): the right
+# foot travels on an arc on the mat round the right hip (outside, never through the body),
+# drawn in a little towards the hip half way with the knee lifted, from behind to in front;
+# the trunk turns square, the left foot and the posted hand slide to their sitting spots.
+const SW_HOLD := 0.6
+const SW_LEN := 1.7
+var _sw_on := false
+var _sw_t0 := 0.0
+var _sw_a := Transform3D.IDENTITY
+var _sw_b := Transform3D.IDENTITY
+var _sw_pa := Vector3.ZERO
+var _sw_pb := Vector3.ZERO
+var _sw_yaw := Basis.IDENTITY
+
+
+func _swing(out: FighterPose, tau: float) -> Transform3D:
+	var w := _smooth(clampf(tau / SW_LEN, 0.0, 1.0))
+	var bump := sin(PI * w)
+	_lerp(out, zsit, cr_sit, w)
+	var root := _root_at(_sw_yaw, _sw_pa.lerp(_sw_pb, w), out)
+	var inv := root.affine_inverse()
+	# Left foot and posted hand: on the mat, straight to their sitting spots.
+	var fl := (_sw_a * (zsit.v[FighterPose.FOOT_L] as Vector3)).lerp(_sw_b * (cr_sit.v[FighterPose.FOOT_L] as Vector3), w)
+	fl.y = maxf(fl.y, PoseLibrary.ANKLE_Y)
+	out.v[FighterPose.FOOT_L] = inv * fl
+	var hl := (_sw_a * (zsit.v[FighterPose.HAND_L] as Vector3)).lerp(_sw_b * (cr_sit.v[FighterPose.HAND_L] as Vector3), w)
+	hl.y = maxf(hl.y, POST_Y)
+	out.v[FighterPose.HAND_L] = inv * hl
+	# Right foot: polar about the right hip's mat point, the short way round the outside.
+	var fa := _sw_a * (zsit.v[FighterPose.FOOT_R] as Vector3)
+	var fb := _sw_b * (cr_sit.v[FighterPose.FOOT_R] as Vector3)
+	var ca := _sw_a * rig.fk_hip(zsit, 1)
+	var cb := _sw_b * rig.fk_hip(cr_sit, 1)
+	var c := ca.lerp(cb, w)
+	var va := Vector2(fa.x - ca.x, fa.z - ca.z)
+	var vb := Vector2(fb.x - cb.x, fb.z - cb.z)
+	var d := wrapf(vb.angle() - va.angle(), -PI, PI)
+	# Outside = away from the pelvis (the hip is on the right of it).
+	var pm := _sw_pa.lerp(_sw_pb, 0.5)
+	var outv := Vector2(ca.x - pm.x, ca.z - pm.z)
+	if Vector2.RIGHT.rotated(va.angle() + d * 0.5).dot(outv) < 0.0:
+		d -= signf(d) * TAU
+	var r := lerpf(va.length(), vb.length(), w) * (1.0 - 0.22 * bump)
+	var ang := va.angle() + d * w
+	var fr := Vector3(c.x + cos(ang) * r, lerpf(fa.y, fb.y, w) + 0.02 * bump, c.z + sin(ang) * r)
+	fr.y = maxf(fr.y, PoseLibrary.ANKLE_Y)
+	out.v[FighterPose.FOOT_R] = inv * fr
+	# The knee lifts as the foot comes round.
+	var kp: Vector3 = out.v[FighterPose.KNEE_R]
+	out.v[FighterPose.KNEE_R] = (kp.normalized() + Vector3(0.0, 1.3 * bump, 0.0)).normalized()
+	return root

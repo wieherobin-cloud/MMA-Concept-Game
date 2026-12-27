@@ -14,3 +14,9 @@ var block: bool = false
 ## &"takedown" (F) or &"advance" (G). Its meaning depends on the grapple state
 ## (docs/phase5_grappling.md, section 2). GrappleSystem consumes it (sets it back to &"").
 var grapple: StringName = &""
+## Head movement pressed since the last step (edge), &"" for none: an EvadeSystem.KINDS id.
+## CombatSystem consumes it.
+var evade: StringName = &""
+## What the same press means as a grapple command. Used instead of the evade while the pair is
+## in a grapple state or the opponent shoots (block + stick down is then the sprawl).
+var evade_grapple: StringName = &""

@@ -383,6 +383,34 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 	return true
 
 
+## Moves the upper body of the last evaluate() off the line (EvadeSystem). The feet stay
+## planted, the knees follow the hips half way. Returns the head shift (body frame).
+func apply_evade(kind: StringName, w: float) -> Vector3:
+	if w <= 0.0:
+		return Vector3.ZERO
+	var head: Vector3 = EvadeSystem.HEAD_SHIFT[kind] * w
+	var chest := head * EvadeSystem.CHEST_SHARE
+	var hips := head * (EvadeSystem.DUCK_HIP_SHARE if kind == &"duck" else EvadeSystem.HIP_SHARE)
+	if kind == &"duck":
+		chest = head * 0.9
+	body[P_HEAD_A] += head
+	body[P_HEAD_B] += head
+	body[P_NECK_A] += chest.lerp(head, 0.5)
+	body[P_NECK_B] += chest.lerp(head, 0.85)
+	body[P_CHEST_L] += chest
+	body[P_CHEST_R] += chest
+	body[P_ABD_A] += hips
+	body[P_ABD_B] += hips.lerp(chest, 0.5)
+	for i in 2:
+		var o := i * 3
+		body[P_HIP_L + o] += hips
+		body[P_KNEE_L + o] += hips * 0.5
+		body[P_SH_L + o] += chest
+		body[P_EL_L + o] += chest
+		body[P_FIST_L + o] += chest
+	return head
+
+
 ## World-space points of the last evaluate() for a fighter at (x, z), yaw, height scale.
 func to_world(x: float, z: float, yaw: float, height_scale: float, out: PackedVector3Array) -> void:
 	var c := cos(yaw) * height_scale
@@ -502,6 +530,8 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 	var cs := strike_contact(s.def, body_lvl, wl, h, op, oyaw, opp.height_scale, opp.combat.guard, eff)
 	# The strike layer (contact included) cross-fades in over STRIKE_XFADE from its start.
 	cs *= _smooth(s.elapsed / STRIKE_XFADE)
+	if not body_lvl and s.def.zone == &"head" and opp.combat.evade != &"":
+		cs *= 1.0 - EvadeSystem.weight(opp.combat.evade_time)
 	if cs == Vector3.ZERO:
 		return
 	var hip := Vector3(cs.x, 0.0, cs.z) * CONTACT_HIP

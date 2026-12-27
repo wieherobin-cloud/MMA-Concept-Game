@@ -112,6 +112,9 @@ static func category(f: Fighter, g: GrappleSystem) -> String:
 	if s.won:
 		return "celebrate"
 	var walking := f.movement.speed() > 0.3
+	if s.strike != &"" and s.rocked:
+		# Rocked: the wobble / stumble under the strike runs on render time (see test_hurt_volumes).
+		return "rocked_strike_%s%s_%s" % [s.strike, "_body" if s.level == &"body" else "", s.phase]
 	if s.strike != &"":
 		return "strike_%s%s_%s" % [s.strike, "_body" if s.level == &"body" else "", s.phase]
 	if s.body_hurt > 0.0:

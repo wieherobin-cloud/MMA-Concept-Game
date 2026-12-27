@@ -11,6 +11,10 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - reaction: seconds the AI sees the opponent late (perception delay)
 ## - think: seconds between decisions (x 0.7..1.3)
 ## - block / evade: chance to block / step back from a strike it sees coming
+## - slip: share of its evades against head strikes that are head movement (EvadeSystem)
+##   instead of a step back
+## - read: how well it reads a strike the opponent keeps repeating (more defence, slips on
+##   sight, counters)
 ## - counter: chance to answer a blocked or missed strike with a counter
 ## - range_error: +- metres of error in judging distance (per decision)
 ## - aggression: multiplier on how often it attacks
@@ -34,17 +38,17 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - ground_floor: stamina it never spends on ground actions, whatever the style (Hard keeps
 ##   enough to fight the hands of a choke)
 const LEVELS: Array[Dictionary] = [
-	{ reaction = 0.45, think = 0.45, block = 0.18, evade = 0.1, counter = 0.0, range_error = 0.22,
+	{ reaction = 0.45, think = 0.45, block = 0.18, evade = 0.1, slip = 0.2, read = 0.3, counter = 0.0, range_error = 0.22,
 		aggression = 0.55, max_combo = 2, guard_up = 0.2, finish = 0.35, retreat_hurt = 0.3,
 		sprawl = 0.3, choke_presses = 3.0, ground_think = 0.8, grapple = 1.1, cover_hurt = 0.35,
 		ground_block = 0.15, back_guard = 0.2, ground_iq = 0.0, ground_reserve = 1.8,
 		ground_floor = 0.0 },
-	{ reaction = 0.26, think = 0.28, block = 0.4, evade = 0.2, counter = 0.25, range_error = 0.12,
+	{ reaction = 0.26, think = 0.28, block = 0.4, evade = 0.2, slip = 0.5, read = 0.75, counter = 0.25, range_error = 0.12,
 		aggression = 0.8, max_combo = 3, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6,
 		sprawl = 0.55, choke_presses = 5.0, ground_think = 0.38, grapple = 1.0, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
 		ground_floor = 25.0 },
-	{ reaction = 0.14, think = 0.1, block = 0.8, evade = 0.45, counter = 0.8, range_error = 0.0,
+	{ reaction = 0.14, think = 0.1, block = 0.8, evade = 0.45, slip = 0.65, read = 1.0, counter = 0.8, range_error = 0.0,
 		aggression = 1.15, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
 		sprawl = 0.85, choke_presses = 7.0, ground_think = 0.22, grapple = 0.9, cover_hurt = 0.95,
 		ground_block = 0.6, back_guard = 0.9, ground_iq = 1.0, ground_reserve = 0.3,

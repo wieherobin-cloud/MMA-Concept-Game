@@ -11,6 +11,9 @@ extends TestCase
 ##
 ## The limits cover the states in which the simulation tests strikes against volumes (both
 ## fighters standing, no grapple). Residuals that stay: the render-only gait phase (walk legs),
+## the rocked wobble and stumble (FighterAnimator._damage runs them on render time: the hips
+## lurch up to ~17 cm, so "rocked" and strikes thrown while rocked, "rocked_strike", get
+## their own wider limits until that phase comes from simulation time),
 ## render history the simulation does not keep: a strike cut off by a hit (trades) fades out
 ## over the animator's STRIKE_XFADE, and (most likely) its planted feet / hips stay offset (the
 ## large hit_body / body_hurt samples are all body-kick trades), the carry-over of a reaction
@@ -33,8 +36,9 @@ const LIMITS := [
 	["walk", 13.0, 34.0],
 	["hit_", 11.5, 17.0],
 	["body_hurt", 13.5, 14.0],
-	["rocked", 14.0, 16.0],
-	["strike_ (active)", 12.0, 20.0],
+	["rocked_strike", 22.0, 22.0],
+	["rocked", 15.0, 16.0],
+	["strike_ (active)", 10.0, 18.0],
 	["strike_", 14.0, 37.0],
 	["act_sprawl", 8.0, 17.0],
 	["act_shoot", 12.0, 12.0],

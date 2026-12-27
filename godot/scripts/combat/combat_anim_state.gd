@@ -15,6 +15,11 @@ var strike_time: float = 0.0
 var strike_time_scale: float = 1.0
 ## Guard weight 0..1 (ramps up/down in the simulation).
 var block: float = 0.0
+## Head movement (EvadeSystem.KINDS) or &"", and seconds since it started (interpolated).
+var evade: StringName = &""
+var evade_time: float = 0.0
+## Momentum of the current strike: > 0 stepping in, < 0 backing up (StrikeSystem).
+var momentum: float = 0.0
 ## Last hit received: zone (&"head"/&"body"/&"legs") or &"" if none recent.
 var hit_zone: StringName = &""
 ## Seconds since that hit (interpolated).
@@ -108,6 +113,9 @@ var opp_yaw: float = 0.0
 var opp_height: float = 1.0
 ## Opponent guard weight 0..1 (gloves in front of the face).
 var opp_guard: float = 0.0
+## 0..1 how far the opponent's head is off the line (EvadeSystem.weight): a head strike then
+## goes past instead of stopping where the head was.
+var opp_evade: float = 0.0
 ## Opponent's current grapple action (time interpolated, length, outcome), so this fighter
 ## can react to it (e.g. the shooter flattened by a sprawl, the top lifted by a bridge).
 var opp_grapple_action: StringName = &""

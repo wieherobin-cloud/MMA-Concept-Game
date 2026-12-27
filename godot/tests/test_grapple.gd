@@ -427,6 +427,34 @@ func test_knockdown_on_the_ground_is_rocked_and_ground_and_pound_tko() -> void:
 	assert_true(an.ko and an.down_state == &"down")
 
 
+func test_top_fighter_knocked_out_from_underneath_slumps_off() -> void:
+	var f := _ground(&"guard")
+	f.a.health.head = 0.5
+	f.b.commands.strike = &"jab"
+	_run(f, 0.5)
+	assert_true(f.sys.fight_over, "an up-punch knocks out the empty top head")
+	assert_eq(f.sys.method, &"ko")
+	assert_eq(f.sys.winner, 1)
+	assert_true(f.a.combat.ko)
+	assert_eq(f.a.combat.down_state, &"", "still in the grapple until the winner gets up")
+	_run(f, GrappleData.POST_FIGHT_STANDUP_DELAY + 0.1)
+	var s := f.a.combat
+	assert_eq(s.down_state, &"down", "released like the bottom")
+	assert_eq(s.down_duration, INF)
+	assert_eq(s.g_state, &"")
+	assert_eq(s.g_prev_state, &"guard")
+	assert_eq(s.g_prev_role, &"top")
+	assert_eq(absf(s.fall_side), 0.6)
+	_run(f, GrappleData.STANDUP_TIME + 0.2)
+	# He slumps away from the winner (fall_side + = his left).
+	var m := f.a.movement
+	var to_w := Vector2(f.b.movement.x - m.x, f.b.movement.z - m.z)
+	assert_gt(to_w.length(), 0.3, "the winner stood up beside him")
+	assert_lt(to_w.dot(Vector2(cos(m.yaw), -sin(m.yaw))) * s.fall_side, 0.0, "slumps away from the winner")
+	assert_eq(f.sys.method, &"ko", "the result does not change")
+	assert_eq(s.down_state, &"down", "stays down")
+
+
 func test_rnc_finishes_the_fight() -> void:
 	var f := _ground(&"back", 0, &"bjj", &"striker")
 	f.a.commands.grapple = &"advance"

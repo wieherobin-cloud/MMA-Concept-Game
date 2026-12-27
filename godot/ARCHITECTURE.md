@@ -213,7 +213,7 @@ class_name InputSetup  # static func register_actions() -> void (called once by 
 #   actions: move_up/down/left/right, move_fast, block, body_level, strike_jab, strike_cross,
 #   strike_lead_hook, strike_rear_hook, strike_uppercut, strike_leg_kick, strike_body_kick,
 #   strike_head_kick, grapple_clinch (E), grapple_takedown (F), grapple_advance (G),
-#   p2_* equivalents (arrows / numpad, Num / * -), reset_fight, toggle_perf, toggle_help (F1)
+#   evade (C; P2: Num +), p2_* equivalents (arrows / numpad, Num / * -), reset_fight, toggle_perf, toggle_help (F1)
 #   keys use physical_keycode (layout independent); gamepads are NOT in the InputMap
 class_name PadInput extends RefCounted  # one DualShock 4 per device; Game owns pad1 (red), pad2 (blue if manual)
 #   poll() once per physics step; poll_raw(lx, ly, rx, ry, l2, r2, buttons) holds the logic (tests)
@@ -221,7 +221,8 @@ class_name PadInput extends RefCounted  # one DualShock 4 per device; Game owns 
 #   reset_pressed (Options), help_pressed (Touchpad), demo_pressed (Share); rumble(weak, strong, s)
 #   mapping: □ jab, △ cross, ✕ leg kick, ○ body kick; L1 + □/△/✕/○ = lead hook / rear hook /
 #   uppercut / head kick; right-stick flick ↑ clinch, ↓ takedown, ←/→ advance
-#   (fires at 0.7, re-arms below 0.4); stick deadzone 0.2, trigger threshold 0.35
+#   (fires at 0.7, re-arms below 0.4); ←/→, or any direction with R2 held, also sets `evade`
+#   (screen direction) and `evade_grapple` (the grapple meaning of the same flick); stick deadzone 0.2, trigger threshold 0.35
 #   Game: the pad adds to the keyboard (stick wins when pushed, buttons OR-ed); Options =
 #   pause when the menu exists, else rematch; hits / slams rumble the victim's pad
 class_name Hud extends CanvasLayer
@@ -491,6 +492,31 @@ menu.
 
 Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 `--loops`, `--seq=`, `--cam=side` (AnimLoops) and `--quality=` (frame_probe).
+
+### Head movement, momentum and hit-stop
+
+- **Head movement** (`EvadeSystem`): `CombatCommands.evade` = slip_l / slip_r / duck / lean.
+  `HurtProxy.apply_evade` moves the hurt volumes, `FighterAnimator._evade` the drawn body, both
+  by `EvadeSystem.weight(t)`; `test_evade` keeps the drawn head within 6 cm of the volume. When
+  you change `HEAD_SHIFT`, tune `EVADE_HIP` / `EVADE_SPINE` to match. Strikes aim at the head
+  without its evade (`HurtVolumes.evade_head`). A strike that would have landed emits
+  `&"evaded"` and opens `counter_window`: the next strike is faster and counts as a counter.
+  Being hit while evading also counts as a counter. In a grapple or against a shot the press
+  becomes `evade_grapple` (`CombatSystem._route_evade`).
+- **Momentum** (`StrikeSystem.momentum_for`): the forward speed at the start of a strike changes
+  its damage, stamina cost, knockback and how far the feet carry on.
+- **Hit-stop** (`Game._start_hitstop`): pauses the simulation steps, not their results, so tests
+  and the AI league are unaffected; button edges are still read. Off in the benchmark.
+- **Anti-spam** (`StrikeSystem` REPEAT_* / STALE_*): the third identical strike in a row and
+  every further one is weaker, slower, dearer and stuns less. Quick clean hits stun shorter each
+  time (`CombatSystem.CHAIN_STUN`), except heavy hits and rocked fighters. The AI reads
+  repeated strikes (`AIStyles` `read`) and answers inside its counter window.
+- **Slipped striker**: `off_balance` until OFF_BALANCE s after the strike (no strike, guard or
+  evade); the counter does EVADE_COUNTER_MUL damage.
+- **Player tactics**: `tests/ai_tactics.gd` plays simple tactics against the AI. Run it after
+  every combat or AI change: one-button play must lose, "smart" must beat "mash" on Normal.
+  AI-vs-AI leagues do not show such holes.
+- Visual check: `tools/qa/qa_evade.tscn` (writes `build/qa/evade.png`).
 
 ### Hit volumes (hurt pose bank)
 

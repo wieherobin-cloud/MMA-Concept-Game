@@ -1322,6 +1322,8 @@ var techs := {}
 ## Partner reaction poses (kind -> GKey of the reacting top, same root as his hold): legs
 ## and hips blend in by the reaction's own curve.
 var react_keys := {}
+var mount_step_key: GKey = null
+var mount_step_side := Vector3.LEFT
 const MOUNT_POST_KNEE := Vector2(0.85, 0.6)
 ## Double-leg shot: pelvis (node frame), hip pitch / yaw + spine pitch, spine yaw / roll +
 ## neck yaw, rear foot.
@@ -1625,11 +1627,9 @@ func _build_escape_techs() -> void:
 	rgo.pose.assign(bgk.pose)
 	rgo.root = bgk.root
 	_use(rgo)
-	# Hips shift a little to his left; the left knee (the one he cuts across) falls open
+	# Hips stay pinned under his hands; the left knee (the one he cuts across) falls open
 	# flat to the side, the right foot stays up on his hip.
-	_pelvis(rgo.pose, Vector3(0.06, 0.138, 0.0))
-	_put(rgo.pose, FighterPose.HIP_ROT, Vector3(-0.25, 0.0, 0.0))
-	_leg_keep(rgo.pose, 0, Vector3(0.672, 0.122, 0.2), Vector3(0.75, 1.07, 0.2))
+	_leg_keep(rgo.pose, 0, Vector3(0.58, 0.1, 0.28), Vector3(1.0, 0.25, 0.05))
 	_leg_keep(rgo.pose, 1, Vector3(-0.24, 0.21, 0.56), Vector3(-0.6, 1.15, 0.2))
 	react_keys[RX_GUARD_OPEN] = rgo
 	st = &"mount"
@@ -1646,6 +1646,13 @@ func _build_escape_techs() -> void:
 	rk.pose.v[FighterPose.KNEE_L] = _Ri * Vector3(0.19, -0.19, 0.29)
 	rk.pose.v[FighterPose.KNEE_R] = _Ri * Vector3(0.1, -0.19, 0.29)
 	react_keys[RX_BRIDGE_MOUNT] = rk
+	# While the bottom's knee comes in under his right leg the top steps that foot up
+	# (right knee lifts off the mat), then sits back down into the half guard.
+	mount_step_key = GKey.new()
+	mount_step_key.pose.assign(rk.pose)
+	mount_step_key.root = rk.root
+	_leg_keep(mount_step_key.pose, 1, MOUNT_STEP_FOOT, MOUNT_STEP_KNEE)
+	mount_step_side = (_Ri * Vector3(-1.0, 0.0, 0.3)).normalized()
 	hb = _key(st, &"bottom")
 	m = _pm(st, &"bottom")
 	k1 = _tkey(hb, _rolled_supine(0.5))
@@ -2464,6 +2471,8 @@ static func _react_kind_bottom(st: StringName, id: StringName) -> int:
 ## Reaction weight at the partner's progress u (phased with the partner's keys).
 ## Rigid part of the top's post-up (x, y, z lift; w pitch); the bottom's grips follow it
 ## through _partner_off.
+const MOUNT_STEP_FOOT := Vector3(-0.62, 0.085, -0.1)
+const MOUNT_STEP_KNEE := Vector3(-0.8, -0.2, 0.4)
 const MOUNT_POST := Vector4(0.0, 0.0, 0.0, 0.0)
 
 
@@ -2484,6 +2493,11 @@ static func _react_weight(kind: int, u: float) -> float:
 ## Mount escape, phase 1: the upa bridge tips the top over.
 static func _mount_bridge_w(u: float) -> float:
 	return _smooth(u / 0.3) * (1.0 - _smooth((u - 0.45) / 0.3))
+
+
+## Mount escape: the top's right foot steps up while the bottom's knee slides in under it.
+static func _mount_step_w(u: float) -> float:
+	return _smooth((u - 0.22) / 0.25) * (1.0 - _smooth((u - 0.5) / 0.26))
 
 
 ## Mount escape, phase 2: the top posts up on his knees as the bottom shrimps out under him
@@ -2567,6 +2581,14 @@ func _react(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> 
 				var a0: Vector3 = out.v[ch]
 				var b0: Vector3 = react_keys[kind].pose.v[ch]
 				out.v[ch] = a0.normalized().slerp(b0.normalized(), lw) * lerpf(a0.length(), b0.length(), lw)
+	if kind == RX_BRIDGE_MOUNT and mount_step_key != null:
+		var sw := _mount_step_w(rc.z)
+		if sw > 0.0:
+			out.v[FighterPose.FOOT_R] = (out.v[FighterPose.FOOT_R] as Vector3).lerp(mount_step_key.pose.v[FighterPose.FOOT_R], sw)
+			var a0: Vector3 = out.v[FighterPose.KNEE_R]
+			var b0: Vector3 = mount_step_key.pose.v[FighterPose.KNEE_R]
+			var kd := a0.normalized().slerp(b0.normalized(), sw)
+			out.v[FighterPose.KNEE_R] = kd * lerpf(a0.length(), b0.length(), sw)
 	if kind == RX_HIP_BUMP:
 		# Left hand reaches out to post on the mat.
 		var post := nx.affine_inverse() * Vector3(0.55, 0.07, 0.25)
@@ -2589,7 +2611,7 @@ static func _react_leg_w(kind: int, u: float) -> float:
 		RX_BACK_TURN: return _smooth(u / 0.35)
 		RX_KNEE_SHIELD: return _smooth(u / 0.4)
 		# Guard opens as the top's hips come up, before his knee cuts across.
-		RX_GUARD_OPEN: return _smooth(u / 0.4)
+		RX_GUARD_OPEN: return _smooth(u / 0.6)
 	return 0.0
 
 
@@ -2598,6 +2620,8 @@ static func _react_leg_w(kind: int, u: float) -> float:
 static func _react_hip_w(kind: int, u: float) -> float:
 	if kind == RX_BACK_TURN:
 		return _smooth((u - 0.5) / 0.35)
+	if kind == RX_GUARD_OPEN:
+		return 0.0  # his hands pin the hips; only the legs open
 	return _react_leg_w(kind, u)
 
 

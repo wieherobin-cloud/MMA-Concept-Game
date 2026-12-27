@@ -24,6 +24,7 @@ const PLAYER_KEYS := {
 	&"strike_head_kick": [KEY_L],
 	&"body_level": [KEY_Q],
 	&"block": [KEY_SPACE],
+	&"evade": [KEY_C],
 	# Phase 5 grappling (edge-triggered commands).
 	&"grapple_clinch": [KEY_E],
 	&"grapple_takedown": [KEY_F],
@@ -45,6 +46,7 @@ const P2_KEYS := {
 	&"p2_strike_body_kick": [KEY_KP_8],
 	&"p2_strike_head_kick": [KEY_KP_9],
 	&"p2_block": [KEY_KP_0],
+	&"p2_evade": [KEY_KP_ADD],
 	&"p2_body_level": [KEY_KP_PERIOD],
 	&"p2_grapple_clinch": [KEY_KP_DIVIDE],
 	&"p2_grapple_takedown": [KEY_KP_MULTIPLY],

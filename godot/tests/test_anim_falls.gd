@@ -613,3 +613,72 @@ func test_flash_knee_first_and_moderate_fold() -> void:
 	assert_gt(low, -0.02, "nothing through the mat")
 	assert_gt(gap, -1e-4, "the glove does not go below the mat")
 	v.free()
+
+
+## Top fighter knocked out from underneath (released by the sim into &"down" with
+## grapple_prev_role &"top"): from astride he folds and topples off onto his side, towards
+## fall_side (away from the winner), and stays there. (The first frames are the animator's
+## crossfade from the grapple pose and are not measured here.)
+func test_top_ko_slumps_off_onto_the_side() -> void:
+	var lines := PackedStringArray()
+	for side: float in [0.6, -0.6]:
+		var runs: Array = []
+		var res := {}
+		for run in 2:
+			var v := _make(&"striker")
+			var a := CombatAnimState.new()
+			for k in 10:
+				v.update_visual(DT, 0.0, 0.0, a)
+			a.ko = true
+			a.fall_kind = &"back"
+			a.fall_side = side
+			a.grapple_prev = &"mount"
+			a.grapple_prev_role = &"top"
+			a.down_state = &"down"
+			var prev := PackedVector3Array()
+			var vel := PackedVector3Array()
+			var step := 0.0
+			var jerk := 0.0
+			var low := INF
+			var seq: Array = []
+			var t := 0.0
+			var n := 0
+			while t < 4.0:
+				a.down_time = t
+				v.update_visual(DT, 0.0, 0.0, a)
+				var j := TC.joints(v)
+				if n == 1:
+					vel.resize(j.size())
+				for i in j.size():
+					if n >= 1:
+						var d := j[i] - prev[i]
+						if n >= 2:
+							step = maxf(step, d.length())
+						if n >= 3:
+							jerk = maxf(jerk, (d - vel[i]).length())
+						vel[i] = d
+					low = minf(low, j[i].y)
+				if n % 30 == 0:
+					seq.append(j)
+				prev = j
+				t += DT
+				n += 1
+			var e := TC.joints(v)
+			res = {"step": step, "jerk": jerk, "low": low, "pel": e[0], "head": e[1].y,
+					"variant": v.animator.downs.variant}
+			runs.append(seq)
+			v.free()
+		var same := 0.0
+		for k in mini(runs[0].size(), runs[1].size()):
+			same = maxf(same, TC.max_dist(runs[0][k], runs[1][k]))
+		lines.append("  top KO side %+.1f: max step %.4f m/frame, velocity jump %.4f, lowest %.3f m, end pelvis %.3f m high at x %+.2f, head %.3f m, run-to-run %.6f" % [
+				side, res.step, res.jerk, res.low, res.pel.y, res.pel.x, res.head, same])
+		assert_eq(res.variant, DownPoses.V_TOP_KO)
+		assert_lt(res.step, 0.12, "no pop (%.4f)" % res.step)
+		assert_lt(res.jerk, 0.06, "smooth (%.4f)" % res.jerk)
+		assert_gt(res.low, -0.02, "above the mat (%.3f)" % res.low)
+		assert_lt(same, 1e-4, "deterministic")
+		assert_lt(res.pel.y, 0.25, "lying (pelvis %.3f)" % res.pel.y)
+		assert_lt(res.head, 0.35, "head on the mat (%.3f)" % res.head)
+		assert_gt(res.pel.x * side, 0.05, "slumps towards fall_side (pelvis x %+.2f)" % res.pel.x)
+	print("\n".join(lines))

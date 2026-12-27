@@ -17,6 +17,19 @@ const RESULT_DELAY := 2.2
 ## Demo mode (AI vs AI): seconds after the result before the next fight starts.
 const DEMO_REMATCH_DELAY := 4.0
 
+## Hit-stop: a clean hit freezes both fighters for a few steps, by damage, so it lands with
+## weight. Presentation only (the simulation pauses, its results do not change); presses made
+## meanwhile are kept.
+## The freeze starts this many steps after the contact, with the head already snapping away.
+const HITSTOP_DELAY := 2
+const HITSTOP_DAMAGE := 18.0
+const HITSTOP_MIN := 1.0
+const HITSTOP_MAX := 6.0
+const HITSTOP_HURT := 7
+const HITSTOP_KNOCKDOWN := 9
+## Tremble of the fighter who was hit during the freeze (m).
+const HITSTOP_TREMBLE := 0.012
+
 const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
 	&"strike_rear_hook": &"rear_hook", &"strike_uppercut": &"uppercut",
@@ -69,6 +82,13 @@ var body_collision := BodyCollision.new()
 var hitbox_view := HurtVolumeView.new()
 var pad2 := PadInput.new(1)
 
+var _hitstop := 0
+## Freeze waiting for HITSTOP_DELAY: its length and the steps left until it starts.
+var _hitstop_next := 0
+var _hitstop_wait := 0
+## Drawn at the exact impact state until the next simulation step runs.
+var _frozen := false
+var _hit_victim: Fighter = null
 var _render_time := 0.0
 var _crowd_hype := CROWD_IDLE
 var _benchmark: Benchmark
@@ -236,6 +256,9 @@ func reset_fight() -> void:
 		audio.reset()
 		audio.bell(1)
 	whiffs.reset()
+	_end_hitstop()
+	_hitstop = 0
+	_hitstop_next = 0
 	red.reset_combat()
 	blue.reset_combat()
 	combat.reset(red, blue, _fight_seed)
@@ -273,7 +296,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				if red.commands.grapple == &"":
 					red.commands.grapple = PLAYER_GRAPPLE[action]
 				return
+		if event.is_action_pressed(&"evade"):
+			_evade_towards(red, Input.get_axis(&"move_left", &"move_right"), Input.get_axis(&"move_down", &"move_up"), &"")
+			return
 		if p2_manual:
+			if event.is_action_pressed(&"p2_evade"):
+				_evade_towards(blue, Input.get_axis(&"p2_move_left", &"p2_move_right"),
+						Input.get_axis(&"p2_move_down", &"p2_move_up"), &"")
+				return
 			for action: StringName in P2_GRAPPLE:
 				if event.is_action_pressed(action):
 					if blue.commands.grapple == &"":
@@ -291,7 +321,53 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 
 
+## Head movement in a screen direction (ZERO: slip to the outside of the jab).
+func _evade_towards(f: Fighter, sx: float, sy: float, grapple: StringName) -> void:
+	var kind := &"slip_r"
+	if sx != 0.0 or sy != 0.0:
+		var b := camera.ground_basis()
+		var wx := b[0] * sx + b[2] * sy
+		var wz := b[1] * sx + b[3] * sy
+		var yaw := f.movement.yaw
+		kind = EvadeSystem.kind_for(wx * sin(yaw) + wz * cos(yaw), wx * cos(yaw) - wz * sin(yaw))
+	f.commands.evade = kind
+	f.commands.evade_grapple = grapple
+
+
+func _start_hitstop(steps: int, victim: Fighter) -> void:
+	if _benchmark or steps <= _hitstop_next:
+		return
+	if _hitstop_next == 0:
+		_hitstop_wait = HITSTOP_DELAY
+	_hitstop_next = steps
+	_hit_victim = victim
+
+
+func _end_hitstop() -> void:
+	_frozen = false
+	if is_instance_valid(_hit_victim):
+		_hit_victim.visual.position = Vector3.ZERO
+	_hit_victim = null
+
+
+## One frozen step: only the button edges are read, so nothing pressed is lost.
+func _hitstop_step() -> void:
+	_hitstop -= 1
+	pad1.poll()
+	pad2.poll()
+	_pad_menu(pad1)
+	if not ai_red:
+		_pad_edges(pad1, red)
+	if p2_manual:
+		_pad_edges(pad2, blue)
+
+
 func _physics_process(dt: float) -> void:
+	if _hitstop > 0:
+		_hitstop_step()
+		return
+	if _frozen:
+		_end_hitstop()
 	sim_time += dt
 	step_count += 1
 	var basis := camera.ground_basis()  # [rx, rz, fx, fz]
@@ -344,6 +420,12 @@ func _physics_process(dt: float) -> void:
 	# After the events: a strike that connected this step gets no swoosh.
 	whiffs.step(0, red, blue, audio)
 	whiffs.step(1, blue, red, audio)
+	if _hitstop_next > 0:
+		if _hitstop_wait == 0:
+			_hitstop = _hitstop_next
+			_hitstop_next = 0
+			_frozen = true
+		_hitstop_wait -= 1
 
 
 ## The pad adds to the keyboard: stick movement wins when it is pushed, buttons are OR-ed.
@@ -354,10 +436,18 @@ func _apply_pad(pad: PadInput, f: Fighter, basis: PackedFloat32Array) -> void:
 		_write_intent(f, basis, pad.move.x, pad.move.y, pad.fast)
 	f.commands.block = f.commands.block or pad.block
 	f.commands.body_level = f.commands.body_level or pad.body
+	_pad_edges(pad, f)
+
+
+func _pad_edges(pad: PadInput, f: Fighter) -> void:
+	if not pad.connected():
+		return
 	if pad.strike != &"":
 		f.commands.strike = pad.strike
 	if pad.grapple != &"":
 		f.commands.grapple = pad.grapple
+	if pad.evade != Vector2.ZERO:
+		_evade_towards(f, pad.evade.x, pad.evade.y, pad.evade_grapple)
 
 
 ## Options = rematch (pause menu when the menu is present), Share = AI vs AI demo,
@@ -403,17 +493,25 @@ func _on_combat_event(e: CombatEvent) -> void:
 			_crowd_hype = minf(1.0, _crowd_hype + e.damage / 25.0)
 			hud.show_combat_event(e, att.corner)
 			_rumble_hit(e)
+			_start_hitstop(hitstop_steps(e), dfd)
 		&"blocked":
 			combat_stats.blocked += 1
 			hud.show_combat_event(e, att.corner)
+			_start_hitstop(1, dfd)
+		&"evaded":
+			hud.show_combat_event(e, att.corner)
+			_crowd_hype = maxf(_crowd_hype, 0.5)
 		&"rocked":
 			banner.show_callout("ROCKED", "%s is hurt" % _short_name(dfd), att_color)
+			_start_hitstop(HITSTOP_HURT, dfd)
 			_crowd_hype = 1.0
 		&"body_hurt":
 			banner.show_callout("BODY SHOT", "%s doubles over" % _short_name(dfd), att_color)
+			_start_hitstop(HITSTOP_HURT, dfd)
 			_crowd_hype = maxf(_crowd_hype, 0.8)
 		&"knockdown":
 			var n := dfd.combat.knockdowns
+			_start_hitstop(HITSTOP_KNOCKDOWN, dfd)
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
@@ -441,6 +539,12 @@ func _on_combat_event(e: CombatEvent) -> void:
 			camera.play_finish(e.type, att.position, dfd.position)
 			audio.bell(3)
 			_start_finish_slowmo()
+
+
+## Freeze length (steps) of a clean hit.
+static func hitstop_steps(e: CombatEvent) -> int:
+	var n := lerpf(HITSTOP_MIN, HITSTOP_MAX, clampf(e.damage / HITSTOP_DAMAGE, 0.0, 1.0))
+	return roundi(n) + (1 if e.counter else 0)
 
 
 ## Slow motion at the finish, then the result panel.
@@ -516,13 +620,31 @@ func _write_intent(f: Fighter, b: PackedFloat32Array, sx: float, sy: float, fast
 	f.intent.fast = fast
 
 
+var _drawn_impact := false
+
+
+## Hit-stop: the impact state is drawn once and held; only the fighter who was hit trembles.
+func _render_frozen(delta: float) -> void:
+	if not _drawn_impact:
+		_drawn_impact = true
+		red.render_update(1.0, delta)
+		blue.render_update(1.0, delta)
+		body_collision.resolve(red.visual, blue.visual, delta)
+	if is_instance_valid(_hit_victim):
+		_hit_victim.visual.position = Vector3(sin(_render_time * 110.0) * HITSTOP_TREMBLE, 0.0, 0.0)
+
+
 func _process(delta: float) -> void:
 	_update_slowmo()
 	var alpha := Engine.get_physics_interpolation_fraction()
 	_render_time += delta
-	red.render_update(alpha, delta)
-	blue.render_update(alpha, delta)
-	body_collision.resolve(red.visual, blue.visual, delta)
+	if _frozen:
+		_render_frozen(delta)
+	else:
+		_drawn_impact = false
+		red.render_update(alpha, delta)
+		blue.render_update(alpha, delta)
+		body_collision.resolve(red.visual, blue.visual, delta)
 	var g := combat.grapple
 	if g.state != &"" and g.top >= 0:
 		var gtop := red if g.top == 0 else blue

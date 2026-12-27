@@ -307,10 +307,10 @@ static func aim_offset(vol: HurtVolumes, target: StringName, aim_from := Vector3
 	var c: Vector3
 	var ref_y: float
 	if target == &"head":
-		c = (q[HurtProxy.P_HEAD_A] + q[HurtProxy.P_HEAD_B]) * 0.5
+		c = (q[HurtProxy.P_HEAD_A] + q[HurtProxy.P_HEAD_B]) * 0.5 - vol.evade_head
 		ref_y = HEAD_Y * k
 	else:
-		c = (q[HurtProxy.P_CHEST_L] + q[HurtProxy.P_CHEST_R] + q[HurtProxy.P_ABD_A] + q[HurtProxy.P_ABD_B]) * 0.25
+		c = (q[HurtProxy.P_CHEST_L] + q[HurtProxy.P_CHEST_R] + q[HurtProxy.P_ABD_A] + q[HurtProxy.P_ABD_B]) * 0.25 - vol.evade_trunk
 		ref_y = (TORSO_Y0 + TORSO_Y1) * 0.5 * k
 	var aim := Vector3(0.0, clampf(c.y - ref_y, -AIM_MAX * k, AIM_MAX * k), 0.0)
 	if aim_from.is_finite():

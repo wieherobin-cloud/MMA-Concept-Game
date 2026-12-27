@@ -10,7 +10,9 @@ class_name PadInput extends RefCounted
 ##   left stick move (R1 held: fast) · □ jab · △ cross · ✕ leg kick · ○ body kick
 ##   L1 held + □ / △ / ✕ / ○: lead hook / rear hook / uppercut / head kick
 ##   R2 held block · L2 held body level
-##   right stick flick ↑ clinch · ↓ takedown · ← / → advance
+##   right stick flick ↑ clinch · ↓ takedown · ← / → advance on the ground, head movement
+##   standing (towards the opponent: duck, away: lean back)
+##   R2 held + right stick flick in any direction: head movement (up / down on the screen: slip)
 ##   Options pause menu (rematch with --nomenu) · Touchpad help · Share AI-vs-AI demo
 ##
 ## Call `poll()` once per physics step. `strike`, `grapple` and the `*_pressed` flags are
@@ -45,6 +47,10 @@ var block := false
 var body := false
 var strike: StringName = &""      ## press edge this step
 var grapple: StringName = &""     ## flick edge this step
+## Head movement flick this step: screen direction (x right, y up) or ZERO, and the grapple
+## command of the same flick (CombatCommands.evade_grapple).
+var evade := Vector2.ZERO
+var evade_grapple: StringName = &""
 var reset_pressed := false
 var help_pressed := false
 var demo_pressed := false
@@ -112,6 +118,8 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 
 	# Right stick flicks (hysteresis on the stick length, direction = dominant axis).
 	grapple = &""
+	evade = Vector2.ZERO
+	evade_grapple = &""
 	var r := sqrt(rx * rx + ry * ry)
 	if _flick_armed:
 		if r >= FLICK_ON:
@@ -120,6 +128,11 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 				grapple = &"clinch" if ry < 0.0 else &"takedown"
 			else:
 				grapple = &"advance"
+			if block or grapple == &"advance":
+				evade = Vector2(rx, -ry)
+				evade_grapple = grapple
+				if grapple != &"advance":
+					grapple = &""
 	elif r < FLICK_OFF:
 		_flick_armed = true
 
@@ -132,6 +145,8 @@ func clear() -> void:
 	body = false
 	strike = &""
 	grapple = &""
+	evade = Vector2.ZERO
+	evade_grapple = &""
 	reset_pressed = false
 	help_pressed = false
 	demo_pressed = false

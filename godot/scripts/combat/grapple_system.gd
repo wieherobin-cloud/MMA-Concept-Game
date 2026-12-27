@@ -945,24 +945,28 @@ func _winner_stands_up() -> void:
 	_sx[l] = lx
 	_sz[l] = lz
 	_syaw[l] = _pyaw[l]
-	if l != top:
-		_release_bottom(l)
+	_release_loser(l, p)
 	var keep_choke := choke
 	_set_state(&"standup", top)
 	choke = keep_choke if tapped >= 0 else 0.0
 	prev_choke = choke
 
 
-## A knocked-out / stopped bottom fighter (KO or TKO, not a tap) leaves the grapple when the
-## winner gets up: he lies "down" for good (DownPoses' grounded variant: covering, then
-## coming round and sitting up), and g_prev_state / g_prev_role keep the position he was
-## finished in. After the decision only: outcome, method and timing are unchanged.
-func _release_bottom(l: int) -> void:
+## A knocked-out / stopped fighter (KO or TKO, not a tap) leaves the grapple when the winner
+## gets up: he lies "down" for good, and g_prev_state / g_prev_role keep the position he was
+## finished in. The bottom (DownPoses' grounded variant) covers, comes round and sits up; a
+## top fighter knocked out from underneath slumps off onto his side, away from the winner
+## (fall_side: + = his left). After the decision only: outcome, method and timing unchanged.
+func _release_loser(l: int, winner_at: Vector2) -> void:
 	var s: FighterCombatState = _c[l].combat
 	if not s.ko:
 		return
+	s.g_prev_role = &"top" if l == top else &"bottom"
+	if l == top:
+		var left := Vector2(cos(_pyaw[l]), -sin(_pyaw[l]))
+		var to_w := winner_at - Vector2(_px[l], _pz[l])
+		s.fall_side = -0.6 if to_w.dot(left) >= 0.0 else 0.6
 	s.g_prev_state = state
-	s.g_prev_role = &"bottom"
 	s.g_state = &""
 	s.g_role = &""
 	s.g_time = 0.0

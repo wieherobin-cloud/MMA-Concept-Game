@@ -25,6 +25,19 @@ const SLOPE := 0.0048
 const MIN_FACTOR := 0.85
 const MAX_FACTOR := 1.25
 
+## Strikes thrown while moving. Momentum = forward speed at the start / MOMENTUM_REF, zero below
+## MOMENTUM_MIN m/s. Stepping in carries the body behind the strike (more damage, the feet keep
+## moving, more stamina); backing up takes power off but keeps the retreat going.
+const MOMENTUM_REF := 2.0
+const MOMENTUM_MIN := 0.6
+const MOMENTUM_MAX := 1.5
+const FORWARD_DAMAGE := 0.1
+const BACKWARD_DAMAGE := 0.22
+const FORWARD_COST := 0.15
+## Least movement multiplier until the end of the active phase, forward / backward.
+const FORWARD_CARRY := 0.7
+const BACKWARD_CARRY := 0.8
+
 
 ## Attribute speed -> phase duration multiplier.
 static func strike_speed_factor(speed_attr: float) -> float:
@@ -36,6 +49,47 @@ static func strike_speed_factor(speed_attr: float) -> float:
 static func strike_time_scale(def: Dictionary, s: FighterCombatState) -> float:
 	var attr: float = s.attributes.punch_speed if def.kind == &"punch" else s.attributes.kick_speed
 	return strike_speed_factor(attr) * StaminaSystem.fatigue_time_factor(s.stamina) * (1.0 + DamageSystem.ROCKED_SLOW if s.rocked else 1.0)
+
+
+## Repeating one strike: the first REPEAT_FREE in a row are normal, each further one is weaker,
+## stuns less, is slower and costs more, because the opponent reads it. Another strike or
+## REPEAT_FORGET seconds without one reset it.
+const REPEAT_FREE := 2
+const REPEAT_FORGET := 1.5
+const STALE_DAMAGE := 0.17
+const STALE_DAMAGE_MIN := 0.4
+const STALE_STUN := 0.25
+const STALE_STUN_MIN := 0.25
+const STALE_COST := 0.35
+const STALE_TIME := 0.06
+const STALE_MAX := 4
+
+
+static func stale_damage_factor(n: int) -> float:
+	return maxf(STALE_DAMAGE_MIN, 1.0 - STALE_DAMAGE * n)
+
+
+static func stale_stun_factor(n: int) -> float:
+	return maxf(STALE_STUN_MIN, 1.0 - STALE_STUN * n)
+
+
+static func momentum_for(forward_speed: float) -> float:
+	if absf(forward_speed) < MOMENTUM_MIN:
+		return 0.0
+	return clampf(forward_speed / MOMENTUM_REF, -1.0, MOMENTUM_MAX)
+
+
+static func momentum_damage_factor(momentum: float) -> float:
+	return 1.0 + (FORWARD_DAMAGE if momentum > 0.0 else BACKWARD_DAMAGE) * momentum
+
+
+## Movement multiplier of the current strike: its own, raised by the momentum until the end of
+## the active phase (punches; a kick stands on one leg).
+static func strike_move_mul(s: FighterCombatState) -> float:
+	var base: float = s.def.move_speed_mul
+	if s.momentum == 0.0 or s.phase == &"recovery" or s.def.kind != &"punch":
+		return base
+	return maxf(base, FORWARD_CARRY if s.momentum > 0.0 else BACKWARD_CARRY)
 
 
 ## World-space hit-sphere centre of a strike at active progress p (0..1).
@@ -63,7 +117,19 @@ static func start_strike(s: FighterCombatState, id: StringName, body_level: bool
 	s.prev_elapsed = 0.0
 	s.has_hit = false
 	s.fallback_pending = false
-	var st := s.stamina - StaminaSystem.strike_stamina_cost(def, s.attributes.stamina)
+	s.dodged = false
+	s.momentum = momentum_for(s.forward_speed)
+	s.repeat_count = s.repeat_count + 1 if id == s.repeat_id else 1
+	s.repeat_id = id
+	s.repeat_age = 0.0
+	s.stale = clampi(s.repeat_count - REPEAT_FREE, 0, STALE_MAX)
+	s.time_scale *= 1.0 + STALE_TIME * s.stale
+	s.evade_counter = s.counter_window > 0.0
+	if s.evade_counter:
+		s.counter_window = 0.0
+		s.time_scale *= EvadeSystem.COUNTER_TIME_MUL
+	var st := s.stamina - StaminaSystem.strike_stamina_cost(def, s.attributes.stamina) \
+			* (1.0 + FORWARD_COST * maxf(s.momentum, 0.0)) * (1.0 + STALE_COST * s.stale)
 	s.stamina = 0.0 if st < 0.0 else st
 	s.regen_delay = StaminaSystem.REGEN_DELAY
 
@@ -81,7 +147,9 @@ static func interrupt_strike(s: FighterCombatState) -> void:
 
 ## Whether the buffered strike may start now.
 static func can_start_queued(s: FighterCombatState) -> bool:
-	if s.hitstun > 0.0 or s.blockstun > 0.0:
+	if s.hitstun > 0.0 or s.blockstun > 0.0 or s.off_balance > 0.0:
+		return false
+	if s.evade != &"" and s.evade_time < EvadeSystem.STRIKE_FROM:
 		return false
 	if s.strike == &"":
 		return true
@@ -103,6 +171,13 @@ static func step_strike_machine(s: FighterCombatState, dt: float, cmd: CombatCom
 		s.hitstun = maxf(0.0, s.hitstun - dt)
 	if s.blockstun > 0.0:
 		s.blockstun = maxf(0.0, s.blockstun - dt)
+
+	s.off_balance = maxf(0.0, s.off_balance - dt)
+	if s.strike == &"":
+		s.repeat_age += dt
+		if s.repeat_age > REPEAT_FORGET:
+			s.repeat_id = &""
+			s.repeat_count = 0
 
 	if s.strike != &"":
 		s.elapsed += dt

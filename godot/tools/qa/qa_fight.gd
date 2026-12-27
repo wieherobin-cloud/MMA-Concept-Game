@@ -47,6 +47,7 @@ var _prev_g: StringName = &""
 var _prev_over := false
 var _next_b := 0.0
 var _counts := {}
+var _post_log := 0
 
 
 func _ready() -> void:
@@ -96,6 +97,9 @@ func _process(delta: float) -> void:
 		_finish()
 		return
 	_detect()
+	if _post_log > 0 and fmod(_gt, 1.0) < get_process_delta_time():
+		_post_log -= 1
+		_log.append("%7.2f after            | red %s | blue %s" % [_gt, _desc(game.red), _desc(game.blue)])
 	if _b_kind != "":
 		_burst_frame()
 	elif _gt >= _next_b:
@@ -124,6 +128,8 @@ func _detect() -> void:
 	var over := game.combat.fight_over
 	if over and not _prev_over:
 		_start(&"post", null, POST_LEN, POST_FPS, true)
+		_log.append("%7.2f end              | red %s | blue %s" % [_gt, _desc(game.red), _desc(game.blue)])
+		_post_log = 4
 	_prev_over = over
 
 
@@ -269,4 +275,8 @@ static func _desc(f: Fighter) -> String:
 		s += "KO "
 	if c.won:
 		s += "WON "
+	if c.get(&"lost"):
+		s += "LOST(t %.1f) " % float(f.visual.animator.get(&"_lost_t"))
+	if c.g_state != &"":
+		s += "g %s/%s " % [c.g_state, c.g_role]
 	return s if s != "" else "-"

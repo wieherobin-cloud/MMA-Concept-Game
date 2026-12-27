@@ -6,6 +6,7 @@ extends RefCounted
 ## &"hit", &"blocked", or a Phase 3 state change of the defender (the fighter that was
 ## not `attacker`): &"rocked", &"body_hurt", &"knockdown", &"ko", &"tko". State-change events
 ## follow the hit that caused them in the same step and copy its fields.
+## &"evaded" (EvadeSystem): `attacker` = the fighter whose head movement made `strike` miss.
 ## Phase 5 (GrappleSystem, docs/phase5_grappling.md section 6), `strike` in brackets:
 ## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state),
 ## &"sprawl" (&""; attacker = the shooter), &"stuffed" (&""), &"position" (new state, after an

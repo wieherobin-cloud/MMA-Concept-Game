@@ -42,6 +42,17 @@ const HITSTUN_MOVE_MUL := 0.35
 const BLOCKSTUN_MOVE_MUL := 0.5
 ## Knockback speed (m/s) at strength 1; blocked hits use BLOCKED_KNOCKBACK_MUL of it.
 const KNOCKBACK := 1.0
+## Extra knockback of a clean strike thrown stepping in, per unit of momentum.
+const MOMENTUM_KNOCKBACK := 0.6
+## Stun factor of the 1st, 2nd ... clean hit within CHAIN_TIME s of the last one, so quick
+## hits cannot lock a fighter: from the third on there is time to cover up. Not for heavy
+## hits (HEAVY_DAMAGE) and rocked fighters: they feel the full stun.
+const CHAIN_STUN: Array[float] = [1.0, 0.9, 0.65, 0.45, 0.3]
+const CHAIN_TIME := 0.6
+const HEAVY_DAMAGE := 9.0
+## A strike thrown in the counter window hits harder and stuns longer than a plain counter.
+const EVADE_COUNTER_MUL := 1.6
+const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
 ## Damage giving hit strength 1 for the animation.
 const STRENGTH_REF := 20.0
@@ -53,6 +64,8 @@ var events: Array[CombatEvent] = []
 var _pool: Array[CombatEvent] = []
 var _vol := HurtVolumes.new()
 var _hit := HitDetection.new()
+## The defender without its evade: would the strike have landed (EvadeSystem)?
+var _vol_still := HurtVolumes.new()
 var _down_at_start: Array[bool] = [false, false]
 var _interrupt: Array[bool] = [false, false]
 var _flip := false
@@ -71,6 +84,7 @@ var fight_time := 0.0
 func _init() -> void:
 	for i in 4:
 		_pool.append(CombatEvent.new())
+	_vol_still.ignore_evade = true
 	grapple.bind_events(events, _pool)
 
 
@@ -79,6 +93,8 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	if not fight_over:
 		fight_time += dt
 	_sync_grapple_result()
+	_route_evade(a.commands, 1)
+	_route_evade(b.commands, 0)
 	grapple.pre_step(dt, a, b)
 	_pre_fighter(dt, a, 0)
 	_pre_fighter(dt, b, 1)
@@ -145,6 +161,19 @@ func _reset_fighter(c: Variant) -> void:
 	var cmd: CombatCommands = c.commands
 	cmd.strike = &""
 	cmd.grapple = &""
+	cmd.evade = &""
+	cmd.evade_grapple = &""
+
+
+## In a grapple state, or while the opponent shoots, the head-movement press is the grapple
+## command on the same stick direction instead.
+func _route_evade(cmd: CombatCommands, opponent: int) -> void:
+	if cmd.evade == &"" or not (grapple.active() or grapple.is_shooting(opponent)):
+		return
+	if cmd.grapple == &"":
+		cmd.grapple = cmd.evade_grapple
+	cmd.evade = &""
+	cmd.evade_grapple = &""
 
 
 func _pre_fighter(dt: float, c: Variant, index: int) -> void:
@@ -158,6 +187,8 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 		# No strikes: drop the key press and the buffer.
 		cmd.strike = &""
 		s.queued = &""
+	s.forward_speed = mv.local_forward_speed()
+	EvadeSystem.step(s, dt, cmd, fight_over or grapple.locks_strikes(index))
 	StrikeSystem.step_strike_machine(s, dt, cmd)
 	if DamageSystem.is_down(s):
 		mv.vx = 0.0
@@ -165,7 +196,8 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 
 	var striking := s.strike != &""
 	s.prev_guard = s.guard
-	var guard_held := ((cmd.block and not striking and s.hitstun <= 0.0) or s.blockstun > 0.0) \
+	var guard_held := ((cmd.block and not striking and s.evade == &"" and s.hitstun <= 0.0 \
+			and s.off_balance <= 0.0) or s.blockstun > 0.0) \
 			and not DamageSystem.incapacitated(s)
 	var g_guard := grapple.guard_override(index, cmd.block)
 	if g_guard >= 0:
@@ -183,13 +215,15 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	var spd := 1.0
 	var rotate := true
 	if striking:
-		spd = s.def.move_speed_mul
+		spd = StrikeSystem.strike_move_mul(s)
 		if s.elapsed >= float(s.def.startup) * s.time_scale:
 			rotate = false
 	if s.hitstun > 0.0:
 		spd = minf(spd, HITSTUN_MOVE_MUL)
 	elif s.blockstun > 0.0:
 		spd = minf(spd, BLOCKSTUN_MOVE_MUL)
+	if s.evade != &"" and not striking:
+		spd = minf(spd, EvadeSystem.MOVE_MUL)
 	spd *= 1.0 - (1.0 - DefenseSystem.GUARD_MOVE_MUL) * s.guard
 	spd *= StaminaSystem.fatigue_move_factor(s.stamina)
 	spd *= DamageSystem.move_factor(s, h)
@@ -238,12 +272,17 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	# Body-shaped hurt volumes placed from the defender's simulation state (HurtProxy).
 	_vol.update_combatant(dfd, att)
 	# Raised gloves / forearms count for the strike's zone when the block rules would apply.
-	var guard_arms := target != &"legs" and not grapple.is_shooting(1 - attacker_index) \
+	var evading := EvadeSystem.is_evading(ds)
+	var guard_arms := target != &"legs" and not evading and not grapple.is_shooting(1 - attacker_index) \
 			and DefenseSystem.is_blocked(ds.guard, ds.strike != &"", &"head" if target == &"head" else &"body",
 			dm.x, dm.z, dm.yaw, am.x, am.z)
 	var part := _hit.test_strike(_vol, target, p0, p1, def.hit_radius, guard_arms, Vector3(am.x, 0.0, am.z),
 			HitDetection.arm_root(def, am, att_height))
 	var impact := _hit.impact
+	if target == &"head" and evading and part != HitDetection.PART_HEAD:
+		# Slipped: the glove goes past the head, brushing a shoulder is not a hit.
+		_track_dodge(attacker_index, s, dfd, att, p0, p1, def, am, att_height, t1)
+		return
 	if target == &"head" and part != HitDetection.PART_HEAD:
 		# Torso touched by a head strike: remember it, but give the head the rest of the
 		# active phase (straight punches rise towards the head and graze the chest first).
@@ -268,9 +307,10 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var defender_striking := ds.strike != &""
 	# A shooting defender cannot block; a clean hit stuffs the shot and counts as a counter.
 	var shooting := grapple.is_shooting(1 - attacker_index)
-	var blocked := not shooting \
+	var blocked := not shooting and not evading \
 			and DefenseSystem.is_blocked(ds.guard, defender_striking, zone, dm.x, dm.z, dm.yaw, am.x, am.z)
-	var counter := not blocked and ((defender_striking and ds.phase == &"startup") or shooting)
+	var counter := not blocked and ((defender_striking and ds.phase == &"startup") or shooting \
+			or evading or s.evade_counter)
 
 	var is_punch: bool = def.kind == &"punch"
 	var level_mul := BODY_PUNCH_MUL if is_punch and body else 1.0
@@ -279,7 +319,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var power: float = att_attrs.punch_power if is_punch else att_attrs.kick_power
 	var base_damage: float = def.damage
 	var damage := base_damage * level_mul * fallback_mul * FighterAttributes.attribute_modifier(power) \
-			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina)
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
+			* StrikeSystem.momentum_damage_factor(s.momentum) * StrikeSystem.stale_damage_factor(s.stale)
 	var full_damage := damage
 	var stamina_damage := 0.0
 	if blocked:
@@ -289,11 +330,21 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		ds.regen_delay = StaminaSystem.REGEN_DELAY
 	else:
 		if counter:
-			damage *= COUNTER_MUL
+			damage *= EVADE_COUNTER_MUL if s.evade_counter else COUNTER_MUL
 			_interrupt[1 - attacker_index] = true
 		if zone == &"body":
 			stamina_damage = damage * StaminaSystem.BODY_HIT_DRAIN
-		ds.hitstun = maxf(ds.hitstun, def.hitstun)
+		var recent := ds.last_hit_age < CHAIN_TIME and not ds.last_hit_blocked and ds.last_hit_zone != &""
+		ds.stun_chain = mini(ds.stun_chain + 1, CHAIN_STUN.size() - 1) if recent else 0
+		var full_stun := ds.rocked or damage >= HEAVY_DAMAGE
+		var stun := float(def.hitstun) * (1.0 if full_stun else CHAIN_STUN[ds.stun_chain]) * StrikeSystem.stale_stun_factor(s.stale)
+		if s.evade_counter:
+			stun = float(def.hitstun) * EVADE_COUNTER_STUN
+		ds.hitstun = maxf(ds.hitstun, stun)
+		if evading and zone != &"legs":
+			# Caught: the evade ends here (the pose eases out, FighterAnimator._evade).
+			EvadeSystem.clear(ds)
+			ds.evade_cooldown = EvadeSystem.COOLDOWN
 
 	# Health / stamina.
 	var h: HealthZones = dfd.health
@@ -328,7 +379,8 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		ds.last_hit_seq += 1
 
 	# Knockback along the attacker's facing.
-	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength)
+	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength) \
+			* (1.0 + MOMENTUM_KNOCKBACK * maxf(s.momentum, 0.0))
 	dm.vx += sin(am.yaw) * kb
 	dm.vz += cos(am.yaw) * kb
 
@@ -370,6 +422,36 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	e2.copy_from(e)
 	e2.type = result
 	events.append(e2)
+
+
+## A head strike that misses an evading defender. If it would have landed on the same body
+## standing still it was dodged: at the end of its active phase the defender gets the counter
+## window and an &"evaded" event (attacker = the fighter who evaded).
+func _track_dodge(attacker_index: int, s: FighterCombatState, dfd: Variant, att: Variant, p0: Vector3,
+		p1: Vector3, def: Dictionary, am: FighterMovement, att_height: float, t1: float) -> void:
+	if not s.dodged:
+		_vol_still.update_combatant(dfd, att)
+		s.dodged = _hit.test_strike(_vol_still, &"head", p0, p1, def.hit_radius, false,
+				Vector3(am.x, 0.0, am.z), HitDetection.arm_root(def, am, att_height)) == HitDetection.PART_HEAD
+	if not s.dodged or s.elapsed < t1 - 1e-9:
+		return
+	s.dodged = false
+	var ds: FighterCombatState = dfd.combat
+	ds.counter_window = EvadeSystem.COUNTER_WINDOW
+	ds.evade_cooldown = 0.0
+	ds.evade_hit = true
+	ds.stamina = minf(StaminaSystem.MAX, ds.stamina + EvadeSystem.STAMINA_COST)
+	s.off_balance = StrikeData.strike_duration(def, s.time_scale) - s.elapsed + EvadeSystem.OFF_BALANCE
+	var e := _next_event()
+	e.type = &"evaded"
+	e.attacker = 1 - attacker_index
+	e.strike = def.id
+	e.zone = &"head"
+	e.damage = 0.0
+	e.stamina_damage = 0.0
+	e.counter = false
+	e.position = _vol.head
+	events.append(e)
 
 
 func _next_event() -> CombatEvent:

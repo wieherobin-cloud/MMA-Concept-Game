@@ -48,6 +48,7 @@ QWERTZ and AZERTY.
 | Leg kick / body kick / head kick | N / M / L | Numpad 7 / 8 / 9 |
 | Block | hold Space | hold Numpad 0 |
 | Punches to the body | hold Q | hold Numpad . |
+| Head movement (alone: slip; towards the opponent: duck; away: lean back) | C (+ direction) | Numpad + (+ direction) |
 | Clinch (tie up / break / stand up / get up) | E | Numpad / |
 | Takedown (shoot / sprawl / trip / sweep) | F | Numpad * |
 | Advance (position, escape, choke, fight the hands, dive on a downed opponent) | G | Numpad - |
@@ -74,7 +75,9 @@ it is pushed, buttons are combined with the keys.
 | Punches to the body | hold L2 |
 | Clinch | flick the right stick up |
 | Takedown / sprawl | flick the right stick down |
-| Advance / escape / fight the hands | flick the right stick left or right |
+| Advance / escape / fight the hands (grappling) | flick the right stick left or right |
+| Head movement, standing (towards the opponent: duck; away: lean back) | flick the right stick left or right |
+| Head movement in any direction, slips included | hold R2 + flick the right stick |
 | Pause menu (rematch when the menus are off) | Options |
 | AI vs AI on / off | Share |
 | Help overlay | Touchpad click |

@@ -87,6 +87,11 @@ var _combo_index := 0
 var _combo_len := 0
 var _block_timer := 0.0
 var _evade_timer := 0.0
+## Planned head movement and the seconds until it starts.
+var _slip_kind: StringName = &""
+var _slip_delay := 0.0
+## The current counter window was already judged.
+var _window_seen := false
 var _seen_strike: StringName = &""
 var _seen_elapsed := 0.0
 var _seen_blocked := false
@@ -156,6 +161,9 @@ func reset(seed: int) -> void:
 	_combo_len = 0
 	_block_timer = 0.0
 	_evade_timer = 0.0
+	_slip_kind = &""
+	_slip_delay = 0.0
+	_window_seen = false
 	_seen_strike = &""
 	_seen_elapsed = 0.0
 	_seen_blocked = false
@@ -187,6 +195,8 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	cmd.strike = &""
 	cmd.block = false
 	cmd.grapple = &""
+	cmd.evade = &""
+	cmd.evade_grapple = &""
 	intent.set_to(0.0, 0.0, false)
 	_state_time += dt
 	_block_timer = maxf(0.0, _block_timer - dt)
@@ -227,7 +237,13 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 		_think_timer = float(params.think) * _rng.randf_range(0.7, 1.3)
 		_think(me, s, d, opp_down, opp_hurt)
 
-	_defend(s, p, d)
+	_defend(s, p, d, opp.combat)
+	_counter_window(s, d)
+	if _slip_kind != &"":
+		_slip_delay -= dt
+		if _slip_delay <= 0.0:
+			cmd.evade = _slip_kind
+			_slip_kind = &""
 	_free_grapple(dt, cmd, opp, s, p, d, opp_down)
 
 	# Offence (not while blocking or stepping out of a strike, nor while busy with a grapple
@@ -386,7 +402,28 @@ func _throw(cmd: CombatCommands, id: StringName, body: bool) -> void:
 
 
 ## React to the opponent's strikes as it perceives them.
-func _defend(s: FighterCombatState, p: int, d: float) -> void:
+## Made a strike miss: answer inside the counter window.
+func _counter_window(s: FighterCombatState, d: float) -> void:
+	if s.counter_window <= 0.0:
+		_window_seen = false
+		return
+	if _window_seen:
+		return
+	_window_seen = true
+	if _rng.randf() >= maxf(float(params.counter), float(params.read) * 0.7):
+		return
+	var k := _rng.randi() % _counter_combos.size()
+	if d > AIStyles.reach((style.counters as Array)[k], false):
+		return
+	_block_timer = 0.0
+	_evade_timer = 0.0
+	_combo = _counter_combos[k]
+	_combo_index = 0
+	_combo_len = 1
+	_set_state(&"engage")
+
+
+func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) -> void:
 	var st := _pstrike[p]
 	var el := _pel[p]
 	if st == &"":
@@ -421,6 +458,11 @@ func _defend(s: FighterCombatState, p: int, d: float) -> void:
 	var r := _rng.randf()
 	var block_p := float(params.block) * float(style.block_mul)
 	var evade_p := float(params.evade) * float(style.evade_mul)
+	# A strike repeated over and over is read, not only reacted to.
+	var habit := clampi(os.repeat_count - StrikeSystem.REPEAT_FREE, 0, 3) if os.repeat_id == st else 0
+	var read := float(params.read) * habit / 3.0
+	block_p = lerpf(block_p, 0.5, read) if habit > 0 else block_p
+	evade_p = lerpf(evade_p, 0.5, read) if habit > 0 else evade_p
 	if st == &"leg_kick":
 		block_p = 0.0  # cannot be blocked: step out instead
 		evade_p = minf(1.0, evade_p * 1.5)
@@ -429,9 +471,23 @@ func _defend(s: FighterCombatState, p: int, d: float) -> void:
 		_block_timer = maxf(_block_timer, remaining + 0.15)
 		_seen_blocked = true
 		_abort_attack()
+	elif r < block_p + evade_p and not body and def.zone == &"head" and _rng.randf() < maxf(float(params.slip), read):
+		# Head movement: off the line just before the strike arrives. What it sees is
+		# `reaction` old, so against a fast punch this is late and only meets the next one.
+		_slip_kind = _slip_for(def)
+		_slip_delay = maxf(0.0, float(def.startup) - el - float(params.reaction) - EvadeSystem.RAMP_IN) if habit == 0 else 0.0
+		_abort_attack()
 	elif r < block_p + evade_p:
 		_evade_timer = clampf(remaining + 0.1, 0.2, 0.5)
 		_abort_attack()
+
+
+func _slip_for(def: Dictionary) -> StringName:
+	if def.path == &"hook" or def.kind == &"kick":
+		return &"duck"
+	if def.path == &"uppercut":
+		return &"lean"
+	return &"slip_l" if _rng.randf() < 0.5 else &"slip_r"
 
 
 func _abort_attack() -> void:

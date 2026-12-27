@@ -240,6 +240,10 @@ static func _follow(s: Vector2, target: float, dt: float, slow: bool) -> Vector2
 
 ## Secondary-motion springs: torso and head channels only (hands and feet are absolute IK
 ## goals and stay exact). Frequency (Hz) and damping ratio per channel.
+## A clean hit drives the head and trunk springs harder for HIT_SNAP_TIME s (x HIT_SNAP), so
+## they do not swallow the impact.
+const HIT_SNAP := 2.6
+const HIT_SNAP_TIME := 0.14
 const SEC_CHANNELS: Array[int] = [FighterPose.ADD_HIP_POS, FighterPose.ADD_SPINE_ROT, FighterPose.ADD_HIP_ROT,
 		FighterPose.NECK_ROT, FighterPose.SPINE_ROT, FighterPose.HIP_ROT, FighterPose.CLAV_L, FighterPose.CLAV_R]
 const SEC_HZ: Array[float] = [4.5, 4.5, 4.5, 5.0, 7.0, 7.0, 6.0, 6.0]
@@ -259,9 +263,10 @@ func _secondary(dt: float, p: FighterPose) -> void:
 		for i in FighterPose.COUNT:
 			_sec_x[i] = p.v[i]
 			_sec_v[i] = Vector3.ZERO
+	var snap := lerpf(HIT_SNAP, 1.0, _smooth((_hit_last_age - 0.08) / (HIT_SNAP_TIME - 0.08))) if _hit_snap else 1.0
 	for k in SEC_CHANNELS.size():
 		var i := SEC_CHANNELS[k]
-		var w := TAU * SEC_HZ[k]
+		var w := TAU * SEC_HZ[k] * snap
 		var z := SEC_ZETA[k]
 		var wd := w * sqrt(1.0 - z * z)
 		var e := exp(-z * w * dt)
@@ -276,6 +281,39 @@ func _secondary(dt: float, p: FighterPose) -> void:
 		_sec_x[i] = x
 		var fw := 1.0 - _strike_hold if SEC_STRIKE_OWNED[k] else 1.0
 		p.v[i] = target.lerp(x, fw)
+
+
+## Head movement (EvadeSystem): additive hip shift and trunk bend per kind, on the clock of the
+## simulation so the drawn head is where the hurt volumes are (test_evade measures it). Runs
+## after the secondary springs, which would lag behind the volumes.
+const EVADE_HIP := {
+	&"slip_l": Vector3(0.12, -0.05, 0.02), &"slip_r": Vector3(-0.12, -0.05, 0.02),
+	&"duck": Vector3(0.0, -0.33, -0.02), &"lean": Vector3(0.0, -0.06, -0.16),
+}
+## In the pelvis frame, which the bladed stance turns: a straight bend needs pitch and roll.
+const EVADE_SPINE := {
+	&"slip_l": Vector3(-0.28, -0.12, -0.48), &"slip_r": Vector3(0.33, 0.12, 0.44),
+	&"duck": Vector3(0.27, 0.0, -0.19), &"lean": Vector3(-0.41, 0.0, 0.30),
+}
+var _hit_snap := false
+var _ev_hip := Vector3.ZERO
+var _ev_spine := Vector3.ZERO
+
+
+func _evade(dt: float, p: FighterPose, a: CombatAnimState) -> void:
+	if a != null and a.evade != &"" and a.grapple == &"" and a.down_state == &"":
+		var w := EvadeSystem.weight(a.evade_time)
+		_ev_hip = EVADE_HIP[a.evade] * w
+		_ev_spine = EVADE_SPINE[a.evade] * w
+	elif _ev_hip != Vector3.ZERO:
+		# Cut short (a shot, a knockdown): ease out.
+		var k := exp(-14.0 * dt)
+		_ev_hip = _ev_hip * k if _ev_hip.length_squared() > 1e-6 else Vector3.ZERO
+		_ev_spine *= k
+	else:
+		return
+	p.v[FighterPose.ADD_HIP_POS] += _ev_hip
+	p.v[FighterPose.ADD_SPINE_ROT] += _ev_spine
 
 
 func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimState) -> void:
@@ -361,6 +399,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	# Secondary motion: the torso and head follow their targets through springs (lag,
 	# overshoot, settle), so hits recoil and stance changes carry weight.
 	_secondary(dt, p)
+	_evade(dt, p, anim)
 
 	# 8. Down states replace the pose.
 	if anim != null and anim.down_state != &"":
@@ -1110,6 +1149,8 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 		var c := _contact_point(def, body, tgt, anim)
 		if c.is_finite():
 			contact_shift = (c - tgt) * wl.y
+			if not body and def.zone == &"head":
+				contact_shift *= 1.0 - anim.opp_evade
 			out.v[ch] += contact_shift
 		# Curved paths (hooks, uppercut, kicks) can still cut into the target on the way:
 		# back the goal out along the strike direction until it is clear.
@@ -1235,6 +1276,7 @@ func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 				_stag_a = 0.0
 				_stag_a_to = 0.0
 		_hit_last_age = cs.hit_age
+		_hit_snap = cs.hit_zone == &"head" and not cs.hit_blocked and cs.hit_age < HIT_SNAP_TIME
 		if clip_layer_enabled and clips.ready and cs.hit_age < HIT_END:
 			# Clip recoil detail (the clips start at the peak: ramp in with HIT_ATTACK).
 			var cw := _smooth(cs.hit_age / HIT_ATTACK) * clampf(cs.hit_strength, 0.0, 1.0)
@@ -1242,6 +1284,7 @@ func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
 			clips.hit_delta(cs.hit_zone == &"head", cs.hit_age, cs.hit_side, cw, d)
 	else:
 		_hit_last_age = INF
+		_hit_snap = false
 	_stagger(dt, d, cs)
 	_hit_prev.assign(d)
 	p.add_scaled(d, 1.0)

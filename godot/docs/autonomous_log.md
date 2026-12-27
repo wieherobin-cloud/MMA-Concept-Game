@@ -56,3 +56,18 @@
 - Balance Iteration 3: Ein langsamer reagierender Easy (0,45 s statt 0,36) bringt Striker Normal vs Easy auf 70–75 %, ohne Hard schlechter zu machen. Das wird übernommen. BJJ Normal vs Easy bleibt bei ca. 55 %: Normal spielt am Boden wegen seiner Ausdauer-Untergrenze zu passiv, Easy gewinnt die Positionen (180 zu 62 Sweeps). Iteration 4: Normal soll am Boden klüger spielen statt weniger (Druck auf die Choke-Abwehr nach Ausdauer dosiert, besseres Timing der Aktionen).
 - Spezialist: Ein TKO am Boden spielt jetzt nicht mehr den Stand-KO (der Verlierer bleibt liegen, deckt sich, kommt zu sich), mit neuem Test. Siegesjubel neu: erst Schrei mit Armen im V, dann entweder zum Publikum zeigen oder auf die Knie sinken (kein Drehteller mehr). Harte Low Kicks schieben den Fuß sichtbar weg. Neues QA-Werkzeug nimmt bei jedem Treffer, Knockdown, Takedown und Clinch kurze Bildfolgen auf. Suite 260/2.
 - Balance: Easy reagiert langsamer (0,45 s) übernommen als f99a9d3. Striker Normal vs Easy jetzt 70–75 %. BJJ Normal vs Easy (ca. 55 %) wird in Iteration 4 angegangen.
+- Stürze: Das Aufsetzen nach dem KO wirkt jetzt getragen (erst die Hand auf der Matte, dann hebt sich der Kopf, der Oberkörper rollt über den Stützarm hoch, langsam – schnell – bremsen). Nach einem KO aufs Gesicht endet er sitzend. Beim Flash-Knockdown geht zuerst das Knie runter, er klappt nur noch 51° statt 89° zusammen. Checkpoint 5fe53ed (Suite 260/1).
+- Hitboxen: Schläge kurz nach einem eigenen Treffer stimmen jetzt (Jab 15 → 1,5 cm, Cross 15,4 → 4,1 cm Abweichung). Die Ursache war die gedrehte Schulter, nicht die Dämpfung. Trefferreaktionen werden pro Variante einzeln gebacken, eigene Hitbox-Spur für den KO aufs Gesicht. Offen: angeschlagenes Wackeln (läuft auf Render-Zeit, Spezialist stellt um) und abgebrochene Schläge (Sim-Info nötig).
+- 23.12.: Autonomer Betrieb auf Wunsch des Nutzers beendet (nach dem Limit nicht weitermachen). Heartbeat gelöscht, keine Agenten mehr fortgesetzt. Letzter Checkpoint 5fe53ed; Änderungen danach (Verlierer-Pose, Hitbox-Runde, angefangene Sturz/Grappling-Arbeit) liegen uncommittet im Arbeitsverzeichnis.
+
+## 27.12.2026, Spielgefühl Schritt 1: Stand (auf Auftrag des Nutzers)
+- Trefferwucht: kurzer Stillstand bei Treffern, nach Schaden gestaffelt (nur Darstellung, die Simulation rechnet gleich).
+- Oberkörperpendeln (EvadeSystem): Slip links/rechts, Abducken, Zurücklehnen; Hitbox und Animation bewegen sich gemeinsam (max. ca. 2 cm Abweichung). Ausgewichene Schläge öffnen ein Konterfenster von 0,8 s.
+- Schläge aus der Bewegung: im Vorwärtsgehen härter, im Rückwärtsgehen schwächer. KI, Pad, Tastatur und Hilfe angepasst.
+- Tests 278/0, Smoke 38/38.
+
+## 27.12.2026, Stand repariert (nach ehrlichem Spieltest)
+- Nur Jab gewann gegen Normal und Hard 100 %, jetzt 0 %. Nur Haken (Normal) 62 -> 0 %. Wiederholte Schläge werden schwächer, Treffer betäuben in Serie kürzer, die KI liest Wiederholungen.
+- Ausgewichene Schläge bringen den Angreifer aus dem Gleichgewicht, der Konter macht x1,6 Schaden.
+- Kopf reagiert sofort beim Einschlag (Cross nach 0,1 s: 4 -> 12 cm, Kopfkick 5 -> 21 cm), der Bildstopp beginnt 2 Schritte nach dem Kontakt. Hitboxen neu gebacken.
+- Neu: tests/ai_tactics.gd und tests/test_standup.gd. Tests 284/0, Smoke 38/38.

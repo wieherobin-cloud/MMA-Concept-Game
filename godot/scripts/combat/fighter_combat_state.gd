@@ -50,6 +50,37 @@ var regen_delay: float = 0.0
 var guard: float = 0.0
 var prev_guard: float = 0.0
 
+# --- Head movement (EvadeSystem) and momentum ---------------------------------
+## Current evade (EvadeSystem.KINDS) or &"", and its time (s) with the previous-step copy.
+var evade: StringName = &""
+var evade_time: float = 0.0
+var prev_evade_time: float = 0.0
+var evade_cooldown: float = 0.0
+## The current evade made a strike miss.
+var evade_hit: bool = false
+var queued_evade: StringName = &""
+var queued_evade_age: float = 0.0
+## Seconds left to answer an evaded strike with a counter.
+var counter_window: float = 0.0
+## The current strike was started in that window.
+var evade_counter: bool = false
+## The current strike would have hit without the defender's evade.
+var dodged: bool = false
+## Forward speed (m/s) this step, and the momentum of the current strike fixed at its start:
+## > 0 stepping in, < 0 backing up, 0 standing (StrikeSystem.momentum_for).
+var forward_speed: float = 0.0
+var momentum: float = 0.0
+## Same strike thrown in a row (StrikeSystem.staleness): its id, count and seconds since.
+var repeat_id: StringName = &""
+var repeat_count: int = 0
+var repeat_age: float = 0.0
+## Staleness (0, 1, 2 ...) of the current strike, fixed at its start.
+var stale: int = 0
+## Clean hits taken in quick succession: each one stuns shorter (CombatSystem.CHAIN_STUN).
+var stun_chain: int = 0
+## Seconds left off balance after a strike was slipped: no strike, guard or evade.
+var off_balance: float = 0.0
+
 # --- Last hit received (animation) --------------------------------------------
 var last_hit_zone: StringName = &""
 var last_hit_age: float = 0.0
@@ -153,6 +184,22 @@ func reset() -> void:
 	hitstun = 0.0
 	blockstun = 0.0
 	regen_delay = 0.0
+	EvadeSystem.clear(self)
+	evade_cooldown = 0.0
+	evade_hit = false
+	queued_evade = &""
+	queued_evade_age = 0.0
+	counter_window = 0.0
+	evade_counter = false
+	dodged = false
+	forward_speed = 0.0
+	momentum = 0.0
+	repeat_id = &""
+	repeat_count = 0
+	repeat_age = 0.0
+	stale = 0
+	stun_chain = 0
+	off_balance = 0.0
 	guard = 0.0
 	prev_guard = 0.0
 	last_hit_zone = &""
@@ -240,6 +287,9 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.strike_time = prev_elapsed + (elapsed - prev_elapsed) * alpha if strike != &"" else 0.0
 	out.strike_time_scale = time_scale
 	out.block = prev_guard + (guard - prev_guard) * alpha
+	out.evade = evade
+	out.evade_time = prev_evade_time + (evade_time - prev_evade_time) * alpha if evade != &"" else 0.0
+	out.momentum = momentum if strike != &"" else 0.0
 	var age := prev_last_hit_age + (last_hit_age - prev_last_hit_age) * alpha
 	out.hit_age = age
 	if last_hit_zone != &"" and age < HIT_MEMORY:

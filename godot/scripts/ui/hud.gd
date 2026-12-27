@@ -67,6 +67,7 @@ const GRAPPLE_EVENT_NAMES := {
 	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
 	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
 	&"standup": "STAND-UP", &"choke": "CHOKE LOCKED", &"choke_escape": "CHOKE ESCAPE",
+	&"evaded": "SLIPPED",
 }
 ## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
@@ -86,6 +87,7 @@ const HELP_RED: Array[String] = [
 	"[I] rear hook   [O] uppercut",
 	"[N] leg   [M] body   [L] head kick",
 	"hold [Q] body shots   hold [Space] block",
+	"[C] slip   + direction: duck / lean back",
 	"[E] clinch   [F] takedown / sprawl",
 	"[G] advance / escape / fight hands",
 ]
@@ -93,7 +95,7 @@ const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
 	"Num [1][2][4][5][6] punches",
 	"Num [7][8][9] kicks   [0] block",
-	"Num [.] body level",
+	"Num [.] body level   Num [+] slip",
 	"Num [/] clinch  [*] takedown  [-] advance",
 	"[R] reset  [F2] AI vs AI  [F3] perf  [F1] help",
 ]
@@ -106,7 +108,9 @@ const HELP_PAD: Array[String] = [
 	"hold [L1] + {x} uppercut   {o} head kick",
 	"hold [R2] block   hold [L2] body shots",
 	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
-	"[R-STICK] flick ← → advance / escape / hands",
+	"[R-STICK] flick ← → duck / lean back",
+	"hold [R2] + [R-STICK] flick: slip any way",
+	"ground: [R-STICK] ← → advance / escape / hands",
 ]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
