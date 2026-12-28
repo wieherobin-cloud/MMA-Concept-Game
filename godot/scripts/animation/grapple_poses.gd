@@ -161,6 +161,8 @@ var _keep_arms := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, 
 # frame a stopped technique (or reaction) relaxes from (see _hand_over).
 var _tk := Snap.new()
 var _fin := Snap.new()
+## The last frame he was drawn in before this grapple state (start_from).
+var _from := Snap.new()
 ## The technique playing started while the body was still on its way into the hold (follow-up,
 ## counter): how much of that way was left (0..1). It gets going later (_tech_u), and a way
 ## into a new position takes longer.
@@ -2448,6 +2450,15 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 	return xf
 
 
+## A new grapple state begins: `p`, `xf` = the last frame this fighter was drawn in, `node` = the
+## node it was drawn at (world, model units).
+func start_from(p: FighterPose, xf: Transform3D, node: Transform3D, t: float) -> void:
+	_from.pose.assign(p)
+	_from.xf = xf
+	_from.frame = node
+	_from.t = t
+
+
 ## Right after a change of position the top's node still travels to the new layout
 ## (GrappleSystem moves it at LAYOUT_RATE); his pose is written where the layout puts him.
 ## That frame in his node frame.
@@ -2503,8 +2514,13 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	# Start pose: the previous state (standing, clinch) or lying (dive on a downed fighter).
 	var xf0: Transform3D
 	if a.grapple_role == &"bottom" and from_down:
-		xf0 = downs.lying(a, _kb)
-		xf0 = _centre_on_hips(_kb, xf0)
+		if _from.t >= 0.0:
+			# On the very spot of the mat (his node has moved under his hips meanwhile).
+			_kb.assign(_from.pose)
+			xf0 = _frame_left(_from, 0.0) * _from.xf
+		else:
+			xf0 = downs.lying(a, _kb)
+			xf0 = _centre_on_hips(_kb, xf0)
 	else:
 		xf0 = _prev_hold_pose(a, block, _kb, false)
 	var live0 := live if not (a.grapple_role == &"bottom" and from_down) else 0.0
@@ -2518,13 +2534,8 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 		var r: Transform3D
 		var wl := 0.0
 		if dive:
-			var dk: GKey = actions[&"dive"]
-			if u < 0.3:
-				r = _seg(out, _kb, xf0, live0, dk, _smooth(u / 0.3))
-			else:
-				wl = _smooth((u - 0.3) / 0.7)
-				r = _seg(out, dk.pose, Transform3D.IDENTITY, dk.live, end, wl)
-		elif trip:
+			return _dive_down(a, out, u, end, land, xf0, live0)
+		if trip:
 			# Body lock trip: tip the partner over the reaping leg, follow down onto the knees.
 			var tk: GKey = actions[&"td_trip"]
 			if u < 0.4:
@@ -2561,7 +2572,11 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	# Bottom.
 	var lie: GKey = hold[land][&"bottom"]
 	if from_down:
-		return _seg(out, _kb, xf0, 0.0, lie, _smooth(u / 0.6))
+		live = 0.0
+		# Lying he only settles under the other one; on his knees he is bowled over.
+		var on_knees := downs.variant == DownPoses.V_FLASH or downs.variant == DownPoses.V_LEG
+		var w := _smooth(u / 0.65) if on_knees else _smooth(u)
+		return _blend_arc(out, _kb, xf0, lie.pose, Transform3D(lie.root, Vector3.ZERO), w)
 	var hit: GKey = actions[&"td_hit"]
 	var air: GKey = actions[&"td_air"]
 	var sit: GKey = actions.get(StringName("td_sit_" + String(land)), actions[&"td_sit"])
@@ -2585,6 +2600,53 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	return xf
 
 
+
+
+## The dive on a downed fighter: off the feet he stands on, long and low over the mat, down into
+## the hold beside him (the node flies to the landing state's layout). Each foot stays planted
+## until the body has pushed off over it, trails in the air and comes down with the body.
+const DIVE_PASS := 0.55
+const DIVE_OFF: Array[float] = [0.4, 0.16]
+const DIVE_ON := 0.97
+const DIVE_LIFT := 0.1
+## Share of the leg's length from which on a foot that is out of reach is pulled along.
+const SOFT_REACH := 0.86
+
+func _dive_down(a: CombatAnimState, out: FighterPose, u: float, end: GKey, land: StringName,
+		xf0: Transform3D, live0: float) -> Transform3D:
+	var from := _kb
+	if _from.t >= 0.0:
+		from = _from.pose
+		xf0 = _frame_left(_from, 0.0) * _from.xf
+		live0 = 0.0
+	var dk: GKey = actions[&"dive"]
+	# Stretches out over the mat while the node carries him, holds that for a moment in the
+	# flight and settles into the hold.
+	var r: Transform3D
+	if u < DIVE_PASS:
+		var w := _smooth(u / DIVE_PASS)
+		r = _blend_poses(out, from, xf0, dk.pose, Transform3D(dk.root, Vector3.ZERO), w)
+		live = live0 * (1.0 - w)
+	else:
+		var w := _smooth((u - DIVE_PASS) / (1.0 - DIVE_PASS))
+		r = _blend_poses(out, dk.pose, Transform3D(dk.root, Vector3.ZERO), end.pose, Transform3D(end.root, Vector3.ZERO), w)
+		live = 0.0
+		_apply_grip_fix(out, end, a, w)
+	var spot := _node_fix(a, land, land) * Transform3D(end.root, Vector3.ZERO)
+	var ri := r.affine_inverse()
+	for f in 2:
+		var ch := FighterPose.FOOT_L + f
+		var w := _smooth((u - DIVE_OFF[f]) / (DIVE_ON - DIVE_OFF[f]))
+		var p := (xf0 * (from.v[ch] as Vector3)).lerp(spot * (end.pose.v[ch] as Vector3), w)
+		p.y += DIVE_LIFT * 4.0 * w * (1.0 - w)
+		# As far as the leg reaches; the knee does not snap straight, the foot comes along before.
+		var hip := r * rig.fk_hip(out, f)
+		var reach := rig.leg_l1[f] + rig.leg_l2[f]
+		var far := (p - hip).length() / reach
+		if far > SOFT_REACH:
+			p = hip + (p - hip) * ((1.0 - (1.0 - SOFT_REACH) * exp((SOFT_REACH - far) / (1.0 - SOFT_REACH))) / far)
+		out.v[ch] = ri * p
+	return r
 
 
 ## Where progress u lies in the technique phases `ph`: (index of the key it moves to, blend

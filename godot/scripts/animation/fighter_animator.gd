@@ -100,12 +100,14 @@ var _g_on := false
 var _g_state: StringName = &""
 var _g_role: StringName = &""
 var _g_action: StringName = &""
+## The last frame drawn: standing, lying or grappling.
 var _g_last := FighterPose.new()
 var _g_last_root := Transform3D.IDENTITY
-## Fighter node (body units) at the last grapple frame, and the dead blend's start root in
+## Fighter node (body units) at that frame, and the dead blend's start root in
 ## the world: when GrappleSystem moves the node at a state change (takedown landing in side
 ## control: 0.12 m and 14 deg in one frame) the blend starts from where the body really was.
 var _g_last_node := Transform3D.IDENTITY
+var _g_last_ok := false
 var _g_fix_world := Transform3D.IDENTITY
 var _g_node := Transform3D.IDENTITY
 var _g_fix := FighterPose.new()
@@ -475,6 +477,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		rig.floor_on = false
 		_lift_root()
 		_keep_in_cage(anim)
+		_drawn(p)
 		return
 
 	# 9. Grappling replaces the pose (standing layers added back by weight).
@@ -511,6 +514,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_ease_on = false
 		rig.apply(p)
 		floor_clearance = 1.0
+		_drawn(p)
 
 
 ## Grapple pose: key pose from GrapplePoses + live standing layers + ground layers + the
@@ -518,6 +522,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if not _g_on and _was_down:
 		_from_down = true
+	if _g_last_ok and (not _g_on or a.grapple != _g_state):
+		grapples.start_from(_g_last, _g_last_root, _g_last_node, _time)
 	if a.grapple == &"":
 		_from_down = false
 	var changed := a.grapple != _g_state or a.grapple_role != _g_role or a.grapple_action != _g_action
@@ -539,9 +545,15 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if lw < 0.5:
 		_reset_steps()  # on the ground: he gets up into the stance
 	_apply_fix(dt, p)
+	_drawn(p)
+
+
+## Keeps the frame just drawn: the next grapple state starts from there.
+func _drawn(p: FighterPose) -> void:
 	_g_last.assign(p)
 	_g_last_root = root_xf
 	_g_last_node = _g_node
+	_g_last_ok = true
 
 
 ## Starts a dead blend from the last rendered grapple pose to the new pose `p`.

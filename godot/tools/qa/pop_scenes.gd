@@ -45,8 +45,13 @@ static func all() -> Dictionary:
 		o["combo_" + "_".join(PackedStringArray(c))] = [2.6, 1.05, func(_s: PopProbe.Scene) -> void: pass, _combo.bind(c)]
 	for d: float in [0.8, 1.2, 1.8]:
 		for side in [-1, 0, 1]:
-			o["dive_%d_%s" % [int(d * 100.0), ["r", "m", "l"][side + 1]]] = [3.2, d, _knock_down.bind(float(side), &"back"), _dive]
-	o["dive_front"] = [3.2, 1.2, _knock_down.bind(0.0, &"front"), _dive]
+			o["dive_%d_%s" % [int(d * 100.0), ["r", "m", "l"][side + 1]]] = [3.2, d, _knock_down.bind(float(side), &"back", &"head"), _dive]
+	# Down after a body shot (curled up on either side), an uppercut or counter (on one knee)
+	# and leg kicks (on all fours).
+	o["dive_body_l"] = [3.2, 1.2, _knock_down.bind(1.0, &"front", &"body"), _dive]
+	o["dive_body_r"] = [3.2, 1.2, _knock_down.bind(-1.0, &"front", &"body"), _dive]
+	o["dive_flash"] = [3.2, 1.2, _knock_down.bind(0.0, &"front", &"head"), _dive]
+	o["dive_leg"] = [3.2, 1.2, _knock_down.bind(0.0, &"front", &"legs"), _dive]
 	for role in 2:
 		for id: StringName in [&"jab", &"uppercut", &"leg_kick"]:
 			o["clinch_%s_%s" % [["control", "held"][role], id]] = [2.6, 0.85, _in_clinch, _clinch_strike.bind(role, id)]
@@ -124,7 +129,7 @@ static func _combo(s: PopProbe.Scene, r: Fighter, _b: Fighter, ids: Array) -> vo
 			s._flags[&"n"] = n + 1
 
 
-static func _knock_down(s: PopProbe.Scene, side: float, kind: StringName) -> void:
+static func _knock_down(s: PopProbe.Scene, side: float, kind: StringName, zone: StringName) -> void:
 	s.combat.grapple.force_roll = 0.0
 	var c := s.blue.combat
 	c.down_state = &"falling"
@@ -133,6 +138,7 @@ static func _knock_down(s: PopProbe.Scene, side: float, kind: StringName) -> voi
 	c.down_duration = 6.0
 	c.fall_kind = kind
 	c.fall_side = side
+	c.last_hit_zone = zone
 	c.knockdowns = 1
 
 

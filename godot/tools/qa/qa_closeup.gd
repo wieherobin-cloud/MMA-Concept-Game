@@ -21,8 +21,8 @@ const VIEWS := {
 	headf = [Vector3(1.2, 1.7, 1.2), Vector3(0.1, 1.45, 0.0), 26.0],
 	headb = [Vector3(0.1, 1.6, -1.7), Vector3(0.1, 1.45, 0.0), 26.0],
 	wide = [Vector3(0.8, 1.7, 3.6), Vector3(0.6, 0.6, 0.0), 42.0],
-	mat = [Vector3(0.4, 1.9, 3.4), Vector3(0.4, 0.4, 0.0), 42.0],
-	top = [Vector3(0.4, 4.2, 0.9), Vector3(0.4, 0.2, 0.0), 42.0],
+	mat = [Vector3(0.6, 1.7, 4.0), Vector3(0.6, 0.5, 0.0), 44.0],
+	top = [Vector3(0.6, 4.6, 0.9), Vector3(0.6, 0.2, 0.0), 44.0],
 }
 const EVADES := { slip_l = &"cross", slip_r = &"cross", duck = &"lead_hook", lean = &"jab" }
 

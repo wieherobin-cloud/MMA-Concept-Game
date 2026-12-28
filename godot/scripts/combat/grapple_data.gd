@@ -68,6 +68,10 @@ const SCRAMBLE_BASE := 0.5
 const SCRAMBLE_MUL := 1.0
 const DIVE_RANGE := 2.0
 const DIVE_TIME := 0.5
+## The one who dives covers the whole way himself: from further away it takes longer (mean speed, m/s).
+const DIVE_SPEED := 4.0
+## A fighter dived on while he is on his knees lands on his back, his hips this far behind (m).
+const DIVE_KNOCK_BACK := 0.5
 
 # --- Ground positions -----------------------------------------------------------
 const GROUND_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount", &"back"]
