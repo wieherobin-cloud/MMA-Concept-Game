@@ -38,6 +38,7 @@ Editor binary: `C:\Users\robin\Tools\godot-4.8\Godot_v4.8-stable_win64.exe` (GUI
 | `scripts/ui/*.gd`, `scripts/core/input_setup.gd` | hud | HUD, perf overlay, settings bar, input actions |
 | `scripts/fighter/fighter_visual.gd`, `scripts/animation/*`, `assets/characters/**`, `assets/animations/**` | characters | character model, animation (incl. grapple poses, UAL1 clip tools) |
 | `scripts/combat/grapple_data.gd`, `grapple_system.gd`, `docs/phase5_grappling.md` | logic | Phase 5 grappling (contract in the doc) |
+| `scripts/combat/fight_manager.gd`, `scorecard.gd` | logic | rounds, clock, bell, breaks, judges (master specification part 11) |
 | `scripts/ai/*.gd` | logic | Phase 4 AI + Phase 5 grapple AI |
 | `scripts/core/pad_input.gd` | hud | PS4 / DualShock 4 pad per device |
 | `scripts/ui/menu/*.gd`, `scenes/menu_preview.tscn` | hud | Phase 6 menus |
@@ -157,6 +158,37 @@ In every grapple state GrappleSystem writes `movement.x / z / yaw` itself (absol
 separation and cage constraint have no effect there. On the ground the fighter's root is the
 hips, not the feet.
 
+Rounds and judges. `Game` and `AIDuel.run_rounds()` drive the same `FightManager`; without it
+(AI league, most tests) a fight is one endless round, exactly as before.
+
+```gdscript
+class_name FightManager extends RefCounted  # phases &"round" -> &"bell" -> &"break" -> &"round" ... &"over"
+#   per step: pre_step(a, b) before CombatSystem.pre_step, move(dt, a, b) instead of the two
+#   movement steps, step(dt, combat, a, b) after CombatSystem.post_step
+#   event: &"bell" / &"break" / &"round" / &"decision" in the step it happens, else &""
+#   rounds := 3, round_seconds := 180, break_seconds := 60 (set before reset())
+#   phase, round_no, round_time, clock(), clock_text(s), live(), last_round(), fade(), skip(), saved
+#   card: Scorecard; the decision sets CombatSystem.fight_over, winner and method &"decision"
+CombatSystem.stop_play(a.combat, b.combat), resume_play(), in_play   # the bell and the next round
+class_name Scorecard extends RefCounted     # three judges, 10-9 rounds
+#   tallies[round]: points per category (STRIKING, GRAPPLING, KNOCKDOWNS, SUBMISSIONS) and corner
+#   record(event, top), sample(dt, grapple) while the round runs; end_round(); decide()
+#   round_score(round, judge), middle_score(round), total(judge) -> Vector2i(red, blue)
+#   winner (-1: a draw), verdict_text() -> "Unanimous decision", "Split draw", ...
+```
+
+- **The bell** (`stop_play`) ends what is running without a cut: a strike that has not come out
+  yet is broken off, one that is landing still counts, a choke is let go, a clinch opens, the pair
+  on the ground gets up, a downed fighter gets up in peace. Nobody takes commands
+  (`FightManager._hold`). Each walks off as soon as he is free; when both are, the break follows.
+- **The break** cuts to the corners behind a short fade. `FighterCombatState.new_round()` clears
+  what wears off (daze, stun, knockdown state) and keeps damage and knockdown count. Stamina
+  rises by `RECOVERY` of what is missing, scaled by the `recovery` attribute; skipping the break
+  does not change that. `resting` shows the pose of a beaten fighter (hands on the hips) while
+  they walk off and rest.
+- **Scoring** is in units of damage, never by the number of strikes. Every weight is in the
+  header constants of `scorecard.gd`.
+
 A "combatant" is any object with: `movement: FighterMovement`, `attributes: Dictionary`,
 `health: HealthZones`, `modifiers: MoveModifiers`, `commands: CombatCommands`,
 `height_scale: float`, `combat: FighterCombatState`. `Fighter` (node) provides these; tests
@@ -172,6 +204,7 @@ class_name AIController extends RefCounted
 #   writes me.commands (strike, body_level, block, grapple) and intent, like player input
 #   grapple_plan: StringName  # &"" / &"shoot" / &"clinch" / &"dive" (standing grapple plan)
 class_name AIDuel extends RefCounted  # headless AI-vs-AI fight (tests, tests/ai_league.gd)
+#   run(max_seconds): one endless round; run_rounds(rounds, seconds): the whole fight with a decision
 ```
 
 Grapple AI (Phase 5, `docs/phase5_grappling.md` section 8): the AI reads the grapple state
@@ -240,13 +273,17 @@ class_name Hud extends CanvasLayer
 #   update_combat(red, blue, now_ms: float)          # objects with health: HealthZones, stamina, max_stamina, block_weight()
 #   show_combat_event(e: CombatEvent, attacker_corner: StringName)
 #   update_grapple(state, top_corner: StringName, choke: float)  # every frame: position label + choke meter
+#   update_round(rounds: FightManager)               # every frame: round, clock, dark around the cuts
+#   show_break(rounds, red, blue, names), update_break(rounds, red, blue, players, delta), hide_break(),
+#   cover_break() (pause screen on top)              # RoundPanel: round score, condition of both, totals
 #   update_ground_duel(on, centre, red, blue, players, delta)  # every frame: GroundDuelView, the arrows,
 #   shields and counter ring of the position duel (centre: screen position between the fighters)
 #   set_fight_setup(red_id, blue_id, ai_level), set_pad_connected(p1, p2), set_help_visible(on), is_help_visible()
 #   signals: quality_selected(q: int), perf_toggled, auto_block_toggled(on: bool), p2_control_toggled(on: bool), reset_requested,
 #   fighter_selected(corner, id), ai_level_selected(level)
-class_name FightBanner extends Control  # ROCKED / KNOCKDOWN callouts, KO / TKO / SUBMISSION result panel
-#   show_callout(title, sub, color), show_result(method, winner_name, color, finish, seconds), clear()
+class_name FightBanner extends Control  # ROCKED / KNOCKDOWN / ROUND callouts, KO / TKO / SUBMISSION /
+#   DECISION / DRAW result panel. show_callout(title, sub, color), clear(),
+#   show_result(method, winner_name, color, finish, seconds, round_no)
 class_name PerfOverlay extends Control  # FPS, avg, 1% low, frame ms, draw calls, primitives, VRAM
 ```
 
@@ -261,11 +298,13 @@ class_name MainMenu extends CanvasLayer  # PROCESS_MODE_ALWAYS; built in code on
 #   rematch_requested, resume_requested, quit_requested, pause_requested, main_menu_requested,
 #   quality_selected(q)
 #   input: mouse, keyboard (arrows, Enter / Space, Esc) or pad (D-pad / left stick, ✕, ○)
-class_name MenuSettings extends RefCounted  # fullscreen, vsync, master_volume in user://menu_settings.cfg
+class_name MenuSettings extends RefCounted  # fullscreen, vsync, master_volume, round_minutes (3 or 5) in
+#   user://menu_settings.cfg
 #   (graphics quality stays in GameSettings / user://settings.cfg)
 class_name FightStats extends RefCounted    # reset(), sample(red.combat, blue.combat), record(e),
 #   to_dict(winner, method, finish, time, red_id, blue_id) -> results Dictionary
-#   per corner: thrown, landed, blocked, takedowns, knockdowns
+#   per corner: thrown, landed, blocked, takedowns, knockdowns, submissions, control (s on top);
+#   after a decision also verdict and judges (scores per judge and round, drawn by JudgesRow)
 class_name MenuStyle, MenuOption, AttributeChart, MenuPreview  # look, option rows, attribute chart, test bed
 ```
 
@@ -469,6 +508,9 @@ Animation tools (not used by the game loop):
     - a standing strike: `--strike=<id> --frac=`;
     - `--same`: both fighters the same archetype.
 - Visual QA (`tools/qa/`, GUI exe):
+  - `qa_rounds.tscn -- --qa=<flow|decision|draw|finish|menu|bells> [--only=<situation>]` with
+    `--fixed-fps 60`: pictures of rounds, bell, break and decision in `build/qa/rounds/`. `bells`
+    rings it in every situation (strike, clinch, each ground position, choke, knockdown, fence).
   - `qa_fight.tscn -- --demo [--qa-len=60]` runs a whole AI-vs-AI fight and writes to
     `build/qa/fight/`:
     - broadcast shots every 2 s;
@@ -518,6 +560,7 @@ menu.
 | `--benchmark` | `Benchmark`: AI vs AI, cycles the quality presets, writes FPS stats (`--vsync` keeps vsync on) |
 | `--hitboxes` | starts with the hurt-volume view on (`HurtVolumeView`; F4 toggles it) |
 | `--no-body-collision` | `BodyCollision.enabled = false` (raw animation, for before / after) |
+| `--round-seconds=N` | short rounds for testing, instead of the length set in the menu |
 
 Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 `--loops`, `--seq=`, `--cam=side` (AnimLoops) and `--quality=` (frame_probe).
