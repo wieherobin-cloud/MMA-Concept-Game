@@ -1,0 +1,210 @@
+extends SceneTree
+## Close-ups of single moves from the real simulation (HurtScenarios' step order plus the body
+## collision pass), without arena or HUD, so it also runs on a machine without a GPU:
+##   godot --path godot --script res://tools/qa/qa_closeup.gd -- --case=elbow [--red=striker]
+##       [--blue=wrestler] [--dist=0.8] [--at=-6,-3,0,3] [--view=side,front] [--size=420x420] [--tag=x]
+## Cases: every strike id (add ":body" for body level, ":guard" against a guard), "slip_l",
+## "slip_r", "duck", "lean" (against a cross, "duck" against a hook), "clinch", "ko", "faces"
+## (every face with fixed expressions).
+## `--at`: simulation steps relative to the contact (evades: too) or, for the others, from the
+## start. Writes build/qa/closeup_<case>[_<tag>].png: one row per view, one column per step.
+
+const OUT := "res://build/qa"
+const DT := 1.0 / 60.0
+const VIEWS := {
+	side = [Vector3(0.0, 1.45, 3.0), Vector3(0.0, 1.05, 0.0), 40.0],
+	other = [Vector3(0.0, 1.45, -3.0), Vector3(0.0, 1.05, 0.0), 40.0],
+	front = [Vector3(2.3, 1.7, 1.7), Vector3(0.0, 1.1, 0.0), 40.0],
+	back = [Vector3(-2.3, 1.7, 1.7), Vector3(0.0, 1.1, 0.0), 40.0],
+	head = [Vector3(0.1, 1.6, 1.7), Vector3(0.1, 1.45, 0.0), 26.0],
+	headf = [Vector3(1.2, 1.7, 1.2), Vector3(0.1, 1.45, 0.0), 26.0],
+	headb = [Vector3(0.1, 1.6, -1.7), Vector3(0.1, 1.45, 0.0), 26.0],
+	wide = [Vector3(0.8, 1.7, 3.6), Vector3(0.6, 0.6, 0.0), 42.0],
+}
+const EVADES := { slip_l = &"cross", slip_r = &"cross", duck = &"lead_hook", lean = &"jab" }
+
+
+## The fight without a script: only the commands given by _case().
+class Manual extends HurtScenarios:
+	var guard := false
+
+	func _script(_r: Fighter, b: Fighter) -> void:
+		b.commands.block = guard
+
+
+var _arg := {}
+var _vp: SubViewport
+var _cam: Camera3D
+var _bc := BodyCollision.new()
+var _s: Manual
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=")
+		_arg[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	root.size = Vector2i(64, 64)
+	root.disable_3d = true
+	_stage()
+	_run()
+
+
+func _stage() -> void:
+	var size := String(_arg.get("size", "420x420")).split("x")
+	_vp = SubViewport.new()
+	_vp.size = Vector2i(int(size[0]), int(size[1]))
+	_vp.own_world_3d = true
+	_vp.msaa_3d = Viewport.MSAA_2X
+	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(_vp)
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.20, 0.21, 0.24)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.6, 0.6, 0.66)
+	e.ambient_light_energy = 0.7
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.environment = e
+	_vp.add_child(env)
+	for l: Array in [[Vector3(-0.9, 0.5, 0.0), 1.3, true], [Vector3(-0.5, -2.4, 0.0), 0.6, false]]:
+		var sun := DirectionalLight3D.new()
+		sun.rotation = l[0]
+		sun.light_energy = l[1]
+		sun.shadow_enabled = l[2]
+		sun.directional_shadow_max_distance = 8.0
+		_vp.add_child(sun)
+	var mat := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(9, 9)
+	mat.mesh = pm
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color(0.55, 0.56, 0.56)
+	mat.material_override = fm
+	_vp.add_child(mat)
+	_cam = Camera3D.new()
+	_vp.add_child(_cam)
+	_cam.current = true
+
+
+func _step(n := 1) -> void:
+	for i in n:
+		_s.step()
+		_bc.resolve(_s.red.visual, _s.blue.visual, DT)
+
+
+func _run() -> void:
+	await process_frame
+	for c in String(_arg.get("case", "jab")).split(","):
+		await _case(c)
+	quit()
+
+
+## Every face with fixed expressions [blink, pain]: one row per fighter.
+const EXPRESSIONS := [[0.0, 0.0], [0.5, 0.0], [0.85, 0.15], [1.0, 0.0], [0.43, 1.0], [0.0, 1.0]]
+
+
+func _faces() -> void:
+	var size := _vp.size
+	var sheet := Image.create(size.x * EXPRESSIONS.size(), size.y * 3, false, Image.FORMAT_RGB8)
+	for row in 3:
+		var v := FighterVisual.new()
+		_vp.add_child(v)
+		v.setup(FighterAttributes.ARCHETYPES[HurtProxy.ARCH_IDS[row]])
+		v.update_visual(DT, 0.0, 0.0, CombatAnimState.new())
+		var x := v.skeleton.global_transform * v.skeleton.get_bone_global_pose(v.rig.b_head)
+		var fwd := (x.basis.orthonormalized() * v.rig.rest_g[v.rig.b_head].basis.inverse()) * Vector3(0.0, 0.0, 1.0)
+		var c := x.origin + x.basis.y.normalized() * 0.08
+		_cam.fov = 13.0
+		_cam.position = c + (fwd + Vector3(0.25, 0.0, 0.0)).normalized() * 0.8
+		_cam.look_at(c, x.basis.y.normalized())
+		for col in EXPRESSIONS.size():
+			v.face.show_expression(EXPRESSIONS[col][0], EXPRESSIONS[col][1])
+			_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+			var im := _vp.get_texture().get_image()
+			im.convert(Image.FORMAT_RGB8)
+			sheet.blit_rect(im, Rect2i(Vector2i.ZERO, size), Vector2i(col * size.x, row * size.y))
+		v.free()
+	sheet.save_png(ProjectSettings.globalize_path(OUT.path_join("closeup_faces%s.png" % (("_" + String(_arg.tag)) if _arg.has("tag") else ""))))
+	print("closeup_faces")
+
+
+func _case(name: String) -> void:
+	if name == "faces":
+		await _faces()
+		return
+	var parts := name.split(":")
+	var id := StringName(parts[0])
+	var strike: StringName = EVADES.get(id, id)
+	var is_strike := StrikeData.STRIKES.has(strike)
+	var def: Dictionary = StrikeData.STRIKES[strike] if is_strike else {}
+	_s = Manual.new()
+	_s.start(_vp, StringName(_arg.get("red", "striker")), StringName(_arg.get("blue", "wrestler")), &"manual")
+	_bc = BodyCollision.new()
+	var d := float(_arg.get("dist", "0.95"))
+	_s.red.movement.reset(-d / 2.0, 0.0, PI / 2.0)
+	_s.blue.movement.reset(d / 2.0, 0.0, -PI / 2.0)
+	_s.guard = parts.has("guard")
+	_step(40)
+	var at: Array[int] = []
+	for x in String(_arg.get("at", "-8,-4,-1,0,3,8" if is_strike else "10,20,30,45,60,90")).split(","):
+		at.append(int(x))
+	var hit_at := 0
+	if is_strike:
+		_s.red.commands.strike = strike
+		_s.red.commands.body_level = parts.has("body")
+		hit_at = ceili(StrikeContact.contact_time(def, 1.0) * 60.0)
+	elif id == &"clinch":
+		_s.combat.grapple.force_roll = 0.0
+		_s.red.commands.grapple = &"clinch"
+	elif id == &"ko":
+		_s.blue.health.head = 3.0
+		_s.red.commands.strike = &"cross"
+	var views := String(_arg.get("view", "side,front")).split(",")
+	var size := _vp.size
+	var sheet := Image.create(size.x * at.size(), size.y * views.size(), false, Image.FORMAT_RGB8)
+	var n := 0
+	for k in at.size():
+		var want := hit_at + at[k]
+		while n < want:
+			if EVADES.has(String(id)) and n == maxi(hit_at - int(_arg.get("lead", "9")), 0):
+				_s.blue.commands.evade = id
+			_step()
+			n += 1
+		# After many steps without a picture the first one still culls with the old bounds.
+		_aim(views[0])
+		_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		for v in views.size():
+			_aim(views[v])
+			_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+			var im := _vp.get_texture().get_image()
+			im.convert(Image.FORMAT_RGB8)
+			sheet.blit_rect(im, Rect2i(Vector2i.ZERO, size), Vector2i(k * size.x, v * size.y))
+	var file := "closeup_%s%s.png" % [name.replace(":", "_"), ("_" + String(_arg.tag)) if _arg.has("tag") else ""]
+	sheet.save_png(ProjectSettings.globalize_path(OUT.path_join(file)))
+	print("%s: steps %s, contact at %d, blue zone %s head %.0f body %.0f" % [file, at, hit_at, _s.blue.combat.last_hit_zone,
+			_s.blue.health.head, _s.blue.health.body])
+	_s.finish()
+
+
+## "face_red" / "face_blue" look at that fighter's face from his front; others from VIEWS.
+func _aim(view: String) -> void:
+	if view.begins_with("face"):
+		var f: Fighter = _s.red if view.ends_with("red") else _s.blue
+		var sk := f.visual.skeleton
+		var x := sk.global_transform * sk.get_bone_global_pose(f.visual.rig.b_head)
+		var fwd := (x.basis.orthonormalized() * f.visual.rig.rest_g[f.visual.rig.b_head].basis.inverse()) * Vector3(0.0, 0.0, 1.0)
+		var c := x.origin + x.basis.y.normalized() * 0.07
+		var up := x.basis.y.normalized()
+		_cam.fov = 26.0
+		_cam.position = c + (fwd * 0.75 + up.cross(fwd) * 0.35).normalized() * 0.8
+		_cam.look_at(c, up)
+		return
+	var w: Array = VIEWS[view]
+	_cam.fov = w[2]
+	_cam.position = w[0]
+	_cam.look_at(w[1])
