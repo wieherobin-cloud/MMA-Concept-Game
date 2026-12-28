@@ -1,0 +1,7 @@
+// Tiling pore texture (RG normal, B depth, A drops).
+import {pngN} from './bake.mjs';const N=512;const h=(x,y,s)=>{let v=Math.imul(x,374761393)^Math.imul(y,668265263)^Math.imul(s,1274126177);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967296;};const mod=(a,n)=>((a%n)+n)%n;
+const cells=(x,y,C,s)=>{const X=Math.floor(x*C),Y=Math.floor(y*C);let a=9,b=9;for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const cx=mod(X+i,C),cy=mod(Y+j,C);const dx=X+i+.15+.7*h(cx,cy,s)-x*C,dy=Y+j+.15+.7*h(cx,cy,s+1)-y*C;const d=Math.hypot(dx,dy);if(d<a){b=a;a=d;}else if(d<b)b=d;}return [a,b];};
+const vn=(x,y,C,s)=>{x*=C;y*=C;const X=Math.floor(x),Y=Math.floor(y);let u=x-X,v=y-Y;u=u*u*(3-2*u);v=v*v*(3-2*v);const g=(i,j)=>h(mod(X+i,C),mod(Y+j,C),s);return (g(0,0)*(1-u)+g(1,0)*u)*(1-v)+(g(0,1)*(1-u)+g(1,1)*u)*v;};
+const H=new Float32Array(N*N);for(let y=0;y<N;y++)for(let x=0;x<N;x++){const u=x/N,v=y/N;const [a,b]=cells(u,v,52,3);const [c,d]=cells(u,v,23,9);H[y*N+x]=.55*Math.min(1,(b-a)*2.4)+.45*Math.min(1,(d-c)*3.2)-.55*Math.max(0,1-a*3.2)+.35*vn(u,v,9,5);}
+const o=new Uint8Array(N*N*4);for(let y=0;y<N;y++)for(let x=0;x<N;x++){const i=y*N+x;const dx=H[y*N+mod(x+1,N)]-H[y*N+mod(x-1,N)],dy=H[mod(y+1,N)*N+x]-H[mod(y-1,N)*N+x];o[i*4]=Math.max(0,Math.min(255,128-dx*150));o[i*4+1]=Math.max(0,Math.min(255,128+dy*150));o[i*4+2]=Math.max(0,Math.min(255,H[i]*190+20));const [a]=cells(x/N,y/N,14,21);o[i*4+3]=Math.max(0,Math.min(255,(1-a*2.6)*255));}
+pngN(process.argv[2],N,N,4,o,9);

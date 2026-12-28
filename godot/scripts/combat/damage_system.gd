@@ -1,0 +1,415 @@
+class_name DamageSystem
+extends RefCounted
+## Phase 3: what damage does to a fighter. Hurt states, knockdowns and the end of the fight.
+## Pure static functions and constants, no allocations. State lives in FighterCombatState.
+##
+## Head: short-term "daze"
+##   Each clean head hit adds daze = damage x clamp(damage / DAZE_REF, 0.5, 1.4), so heavy
+##   shots count for much more than jabs. Counters add x DAZE_COUNTER_MUL. Hits of at least
+##   DAZE_RESET_GAIN restart the recovery delay; after DAZE_DELAY s daze falls by
+##   DAZE_DECAY/s x attribute_modifier(recovery).
+##   Thresholds scale with the chin: attribute_modifier(head_defense) x (0.6 + 0.4 x head
+##   health / 100) x (1 - 0.1 x knockdowns so far).
+##   - daze >= ROCKED: rocked. Movement x ROCKED_MOVE_MUL, strikes ROCKED_SLOW slower.
+##   - daze >= KNOCKDOWN on a clean head hit: knocked down backwards.
+##   - That hit also takes daze to KO, or head health reaches 0: knocked out.
+## Body
+##   Clean body hits that take body health below 50 or 25, or hit for >= BODY_HURT_DAMAGE
+##   while below 50, double the fighter over for BODY_HURT_TIME s (not again within
+##   BODY_HURT_COOLDOWN s after it ends, so body kicks cannot stun-lock). They cannot strike or
+##   block, move x BODY_HURT_MOVE_MUL, and the strike in progress is lost.
+##   Max stamina = 100 x (0.6 + 0.4 x body health / 100).
+##   Body health reaching 0 knocks the fighter down (forwards). At 0, every further clean
+##   body hit of >= REPEAT_DOWN_DAMAGE does it again.
+##   Body-shot stun (any body health, standing strikes only): a clean body hit that caused
+##   nothing above may stun ("wind knocked out"). Chance = STUN_CHANCE_KICK / _PUNCH
+##   x clamp(damage / STUN_REF_DAMAGE, 0.3, 1.6) x STUN_COUNTER_MUL on a counter
+##   / attribute_modifier(body_defense) x (1 + STUN_FATIGUE x missing stamina share), at most
+##   STUN_CHANCE_MAX. The roll is a hash of the fight state (deterministic: same fight, same
+##   rolls). Stunned for STUN_TIME_MIN..MAX s (by damage): cannot strike or block (the guard
+##   sinks), move x STUN_MOVE_MUL, the strike in progress is lost. The lowest LIVER_SHARE of
+##   the successful rolls on a liver shot (from the defender's right side, or a counter) are a
+##   liver shot instead: a body hurt (doubled over) if its cooldown allows. Not again within
+##   STUN_COOLDOWN s after the stun ends, nor while doubled over: no stun-lock.
+## Legs
+##   Movement x (0.7 + 0.3 x worse leg / 100); limp shows below 60. A leg reaching 0 health
+##   gives way (knockdown, forwards); later clean hits on it knock down again, like the body.
+## Knockdowns
+##   Fall FALL_TIME s, lie down (head: DOWN_BASE + 0.08 s per daze point above the threshold,
+##   at most DOWN_MAX; body/legs: DOWN_BODY), get up GETUP_TIME s. A fighter on the
+##   ground cannot be hit and cannot act. After a head knockdown they get up unsteady but
+##   no longer rocked (daze GETUP_DAZE x the rocked threshold, recovering after
+##   GETUP_DAZE_DELAY s).
+##   The third knockdown ends the fight (TKO). A head knockdown from an uppercut or a counter
+##   falls forward (flash knockdown, see flash_kind), any other backwards; the times are the same.
+## On the ground (Phase 5, on_clean_hit(..., grounded = true)): nobody falls over. A head
+##   knockdown result becomes &"rocked"; a body knockdown becomes a body hurt. A KO stays a KO
+##   (ko is set, but down_state stays &""). Every clean hit landing while daze >= the knockdown
+##   threshold counts toward ground_hurt (other hits reset it, and so does the bottom improving
+##   position, see GrappleSystem); at GROUND_TKO_HITS the referee stops the fight (&"tko").
+
+const DAZE_REF := 10.0
+## Cap on the heavy-shot weighting (a clean head kick: rocked, a second one: knockdown).
+const DAZE_MAX_WEIGHT := 1.4
+const DAZE_COUNTER_MUL := 1.2
+const DAZE_RESET_GAIN := 4.0
+const DAZE_DELAY := 1.5
+const DAZE_DECAY := 6.0
+const ROCKED := 26.0
+const KNOCKDOWN := 50.0
+const KO := 78.0
+const KNOCKDOWN_CHIN_LOSS := 0.1
+const ROCKED_MOVE_MUL := 0.65
+const ROCKED_SLOW := 0.25
+
+const BODY_HURT_TIME := 0.9
+const BODY_HURT_DAMAGE := 12.0
+const BODY_HURT_MOVE_MUL := 0.4
+const BODY_HURT_COOLDOWN := 2.5
+const REPEAT_DOWN_DAMAGE := 6.0
+
+const STUN_TIME_MIN := 0.4
+const STUN_TIME_MAX := 0.6
+const STUN_MOVE_MUL := 0.5
+const STUN_COOLDOWN := 3.0
+const STUN_CHANCE_KICK := 0.3
+const STUN_CHANCE_PUNCH := 0.08
+const STUN_COUNTER_MUL := 2.0
+const STUN_REF_DAMAGE := 12.0
+const STUN_FATIGUE := 0.6
+const STUN_CHANCE_MAX := 0.7
+## Below this damage a body hit never stuns.
+const STUN_MIN_DAMAGE := 3.0
+const LIVER_SHARE := 0.35
+## hit_side below this (from the defender's right): the liver side.
+const LIVER_SIDE := -0.2
+## Off: no body-shot stun (A/B balance runs).
+static var stun_enabled := true
+
+const LIMP_START := 60.0
+const LEG_MOVE_MIN := 0.7
+
+const FALL_TIME := 0.6
+const GETUP_TIME := 1.1
+const DOWN_BASE := 1.6
+const DOWN_MAX := 3.5
+const DOWN_BODY := 1.8
+const MAX_KNOCKDOWNS := 3
+## After getting up, daze waits this long before it starts to recover.
+const GETUP_DAZE_DELAY := 1.0
+const GETUP_DAZE := 0.85
+## The winner starts celebrating this long after the fight ends, over CELEBRATE_RAMP s.
+const CELEBRATE_DELAY := 1.2
+const CELEBRATE_RAMP := 0.8
+## Clean hits in a row on a grounded fighter whose daze is at the knockdown threshold: TKO.
+const GROUND_TKO_HITS := 3
+
+
+## Chin multiplier for the daze thresholds.
+static func chin(s: FighterCombatState, head_health: float) -> float:
+	var c := FighterAttributes.attribute_modifier(float(s.attributes.head_defense))
+	c *= 0.6 + 0.4 * head_health / FighterAttributes.MAX_HEALTH
+	c *= maxf(0.4, 1.0 - KNOCKDOWN_CHIN_LOSS * s.knockdowns)
+	return c
+
+
+static func daze_gain(damage: float, counter: bool) -> float:
+	var g := damage * clampf(damage / DAZE_REF, 0.5, DAZE_MAX_WEIGHT)
+	return g * DAZE_COUNTER_MUL if counter else g
+
+
+static func is_rocked(s: FighterCombatState, head_health: float) -> bool:
+	return s.down_state == &"" and s.daze >= ROCKED * chin(s, head_health)
+
+
+## 0..1 rocked intensity for the animation (fades in below the threshold, full above it).
+static func rocked_level(s: FighterCombatState, head_health: float) -> float:
+	if s.down_state != &"":
+		return 0.0
+	var t := ROCKED * chin(s, head_health)
+	return clampf((s.daze - 0.75 * t) / (0.5 * t), 0.0, 1.0)
+
+
+static func is_down(s: FighterCombatState) -> bool:
+	return s.down_state != &""
+
+
+## Cannot strike or block (on the ground, doubled over, stunned, or the fight is over).
+static func incapacitated(s: FighterCombatState) -> bool:
+	return s.down_state != &"" or s.body_hurt > 0.0 or s.stun > 0.0
+
+
+static func max_stamina(body_health: float) -> float:
+	return StaminaSystem.MAX * (0.6 + 0.4 * body_health / FighterAttributes.MAX_HEALTH)
+
+
+static func leg_move_factor(h: HealthZones) -> float:
+	var worse := minf(h.leg_l, h.leg_r)
+	return LEG_MOVE_MIN + (1.0 - LEG_MOVE_MIN) * worse / FighterAttributes.MAX_HEALTH
+
+
+static func limp_level(h: HealthZones) -> float:
+	return clampf((LIMP_START - minf(h.leg_l, h.leg_r)) / LIMP_START, 0.0, 1.0)
+
+
+## Movement multiplier from damage states (not counting stuns, guard and fatigue).
+static func move_factor(s: FighterCombatState, h: HealthZones) -> float:
+	if s.down_state != &"":
+		return 0.0
+	var f := leg_move_factor(h)
+	if s.body_hurt > 0.0:
+		f *= BODY_HURT_MOVE_MUL
+	elif s.stun > 0.0:
+		f *= STUN_MOVE_MUL
+	elif is_rocked(s, h.head):
+		f *= ROCKED_MOVE_MUL
+	return f
+
+
+## Strike duration multiplier while rocked.
+static func strike_time_factor(s: FighterCombatState, head_health: float) -> float:
+	return 1.0 + ROCKED_SLOW if is_rocked(s, head_health) else 1.0
+
+
+## Advance timers by one fixed step: daze recovery, body hurt, the knockdown sequence and the
+## winner's celebration. Returns true in the step the fighter is back on their feet.
+static func step(s: FighterCombatState, dt: float, h: HealthZones) -> bool:
+	s.prev_down_timer = s.down_timer
+	s.max_stamina = max_stamina(h.body)
+	if s.stamina > s.max_stamina:
+		s.stamina = s.max_stamina
+	if s.body_hurt > 0.0:
+		s.body_hurt = maxf(0.0, s.body_hurt - dt)
+	elif s.body_hurt_cooldown > 0.0:
+		s.body_hurt_cooldown = maxf(0.0, s.body_hurt_cooldown - dt)
+	if s.stun > 0.0:
+		s.stun = maxf(0.0, s.stun - dt)
+	elif s.stun_cooldown > 0.0:
+		s.stun_cooldown = maxf(0.0, s.stun_cooldown - dt)
+	if s.won:
+		s.celebrate_timer += dt
+	s.rocked = is_rocked(s, h.head)
+	s.rocked_anim = rocked_level(s, h.head)
+	s.limp_anim = limp_level(h)
+	s.limp_leg = 0 if h.leg_l <= h.leg_r else 1
+	if s.daze_delay > 0.0:
+		s.daze_delay = maxf(0.0, s.daze_delay - dt)
+	elif s.down_state == &"" and s.daze > 0.0:
+		var rate := DAZE_DECAY * FighterAttributes.attribute_modifier(float(s.attributes.recovery))
+		s.daze = maxf(0.0, s.daze - rate * dt)
+
+	if s.down_state == &"":
+		return false
+	s.down_timer += dt
+	if s.down_state == &"falling":
+		if s.down_timer >= FALL_TIME:
+			_enter(s, &"down")
+	elif s.down_state == &"down":
+		if not s.ko and s.down_timer >= s.down_duration:
+			_enter(s, &"getting_up")
+	elif s.down_state == &"getting_up":
+		if s.down_timer >= GETUP_TIME:
+			s.down_state = &""
+			s.down_timer = 0.0
+			s.prev_down_timer = 0.0
+			s.daze_delay = GETUP_DAZE_DELAY
+			return true
+	return false
+
+
+static func _enter(s: FighterCombatState, state: StringName) -> void:
+	s.down_state = state
+	s.down_timer = 0.0
+	s.prev_down_timer = 0.0
+
+
+## Apply the consequences of a clean (unblocked) hit after health has been reduced.
+## `leg` is 0 (left) / 1 (right) for leg hits, else -1. Returns the resulting event:
+## &"" (nothing new), &"rocked", &"body_hurt", &"stunned", &"knockdown", &"ko" or &"tko".
+## On a knockdown, s.fall_kind is set; the caller sets fall_side and stops the fighter.
+## `grounded`: the defender lies on the ground in a grapple state (see the header).
+## `strike`: the standing strike id (StrikeData) that landed; &"" (grapple strikes, slams)
+## never rolls the body-shot stun.
+static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName, leg: int,
+		damage: float, counter: bool, body_before: float, grounded: bool = false,
+		strike: StringName = &"") -> StringName:
+	if zone == &"head":
+		var was_rocked := is_rocked(s, h.head)
+		var gain := daze_gain(damage, counter)
+		s.daze += gain
+		if gain >= DAZE_RESET_GAIN:
+			s.daze_delay = DAZE_DELAY
+		var c := chin(s, h.head)
+		if h.head <= 0.0 or s.daze >= KO * c:
+			# Doubled over (body hurt) or stunned when the head shot lands: he folds forward and
+			# falls face down. Visual only (fall_kind drives the animation / hurt volumes).
+			var face_down := s.body_hurt > 0.0 or s.stun > 0.0
+			return _knock_out(s, &"front" if face_down else &"back", &"ko", grounded)
+		if s.daze >= KNOCKDOWN * c:
+			if grounded:
+				return _ground_hurt(s, was_rocked)
+			var down_for := minf(DOWN_MAX, DOWN_BASE + 0.08 * (s.daze - KNOCKDOWN * c))
+			return _knock_down(s, flash_kind(strike, counter), down_for, c, true)
+		if grounded:
+			s.ground_hurt = 0
+		if not was_rocked and is_rocked(s, h.head):
+			return &"rocked"
+		return &""
+	if zone == &"body":
+		if grounded:
+			if s.daze >= KNOCKDOWN * chin(s, h.head):
+				var r := _ground_hurt(s, true)
+				if r == &"tko":
+					return r
+			else:
+				s.ground_hurt = 0
+		if h.body <= 0.0 and grounded and (body_before > 0.0 or damage >= REPEAT_DOWN_DAMAGE):
+			# Nobody falls over on the ground: doubled up instead of a body knockdown.
+			if s.body_hurt_cooldown > 0.0 or s.body_hurt > 0.0:
+				return &""
+			s.body_hurt = BODY_HURT_TIME
+			s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+			return &"body_hurt"
+		if h.body <= 0.0 and (body_before > 0.0 or damage >= REPEAT_DOWN_DAMAGE):
+			return _knock_down(s, &"front", DOWN_BODY, 1.0)
+		var crossed := (body_before >= 50.0 and h.body < 50.0) or (body_before >= 25.0 and h.body < 25.0)
+		if (crossed or (h.body < 50.0 and damage >= BODY_HURT_DAMAGE)) and s.body_hurt_cooldown <= 0.0:
+			s.body_hurt = BODY_HURT_TIME
+			s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+			StrikeSystem.interrupt_strike(s)
+			s.queued = &""
+			return &"body_hurt"
+		if not grounded and strike != &"":
+			return roll_body_stun(s, h, strike, damage, counter)
+		return &""
+	# Legs.
+	if grounded:
+		return &""
+	var leg_health := h.leg_l if leg == 0 else h.leg_r
+	if leg_health <= 0.0:
+		var first := not (s.leg_out_l if leg == 0 else s.leg_out_r)
+		if first or damage >= REPEAT_DOWN_DAMAGE * 0.8:
+			if leg == 0:
+				s.leg_out_l = true
+			else:
+				s.leg_out_r = true
+			return _knock_down(s, &"front", DOWN_BODY, 1.0)
+	return &""
+
+
+## Chance (0..STUN_CHANCE_MAX) that a clean standing body hit stuns (see the header).
+static func stun_chance(s: FighterCombatState, strike: StringName, damage: float, counter: bool) -> float:
+	if damage < STUN_MIN_DAMAGE or not StrikeData.STRIKES.has(strike):
+		return 0.0
+	var kick: bool = StrikeData.STRIKES[strike].kind == &"kick"
+	var p := (STUN_CHANCE_KICK if kick else STUN_CHANCE_PUNCH) * clampf(damage / STUN_REF_DAMAGE, 0.3, 1.6)
+	if counter:
+		p *= STUN_COUNTER_MUL
+	p /= FighterAttributes.attribute_modifier(float(s.attributes.body_defense))
+	var missing := 1.0 - clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
+	p *= 1.0 + STUN_FATIGUE * missing
+	return minf(p, STUN_CHANCE_MAX)
+
+
+## Deterministic 0..1 roll from the fight state (no RNG object, no allocation).
+static func stun_roll(s: FighterCombatState, h: HealthZones, damage: float) -> float:
+	var x := int(damage * 1000.0) * 73856093
+	x ^= int(h.body * 1000.0) * 19349663
+	x ^= int(s.stamina * 1000.0) * 83492791
+	x ^= (s.stun_rolls + 1) * 2654435761
+	s.stun_rolls += 1
+	return float(hash(x) & 0xFFFF) / 65536.0
+
+
+## Body-shot stun or liver shot after a clean standing body hit that caused nothing else.
+## Returns &"stunned", &"body_hurt" (liver shot) or &"".
+static func roll_body_stun(s: FighterCombatState, h: HealthZones, strike: StringName, damage: float,
+		counter: bool) -> StringName:
+	if not stun_enabled or s.down_state != &"" or s.stun > 0.0 or s.stun_cooldown > 0.0 or s.body_hurt > 0.0:
+		return &""
+	var p := stun_chance(s, strike, damage, counter)
+	if p <= 0.0:
+		return &""
+	var r := stun_roll(s, h, damage)
+	if r >= p:
+		return &""
+	StrikeSystem.interrupt_strike(s)
+	s.queued = &""
+	s.stun_cooldown = STUN_COOLDOWN
+	var liver_side := s.last_hit_side < LIVER_SIDE or counter
+	if liver_side and r < p * LIVER_SHARE and s.body_hurt_cooldown <= 0.0:
+		s.last_hit_liver = true
+		s.body_hurt = BODY_HURT_TIME
+		s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+		return &"body_hurt"
+	s.stun_len = lerpf(STUN_TIME_MIN, STUN_TIME_MAX, clampf((damage - 6.0) / 8.0, 0.0, 1.0))
+	s.stun = s.stun_len
+	return &"stunned"
+
+
+## `c` is the chin before this knockdown (used to leave the fighter rocked).
+static func _knock_down(s: FighterCombatState, kind: StringName, down_for: float, c: float,
+		head: bool = false) -> StringName:
+	s.knockdowns += 1
+	if s.knockdowns >= MAX_KNOCKDOWNS:
+		# The stoppage knockdown always falls backwards (a front fall + ko is the face-down KO).
+		return _knock_out(s, &"back" if head else kind, &"tko")
+	_fall(s, kind)
+	s.down_duration = down_for
+	# Gets up still hurt: rocked after a head knockdown.
+	if head:
+		s.daze = ROCKED * c * (1.0 - KNOCKDOWN_CHIN_LOSS) * GETUP_DAZE
+	else:
+		s.daze = 0.0
+	return &"knockdown"
+
+
+## Fall direction of a head knockdown (visual only: same down time, same getup). An uppercut,
+## or a counter straight (jab / cross: walking onto the shot while attacking), folds the knees
+## and drops him forward onto a knee and a glove (flash knockdown, DownPoses V_FLASH). Hooks,
+## kicks and everything else fall backwards.
+static func flash_kind(strike: StringName, counter: bool) -> StringName:
+	if strike == &"uppercut" or (counter and (strike == &"jab" or strike == &"cross")):
+		return &"front"
+	return &"back"
+
+
+## Grounded hit at or above the knockdown threshold: the referee stops it at GROUND_TKO_HITS;
+## otherwise &"rocked" only on the transition (not rocked before, or the first would-be
+## knockdown of the streak), so the callout does not repeat on every hit.
+static func _ground_hurt(s: FighterCombatState, was_rocked: bool) -> StringName:
+	s.ground_hurt += 1
+	if s.ground_hurt >= GROUND_TKO_HITS:
+		return _knock_out(s, &"back", &"tko", true)
+	return &"rocked" if not was_rocked or s.ground_hurt == 1 else &""
+
+
+static func _knock_out(s: FighterCombatState, kind: StringName, method: StringName,
+		grounded: bool = false) -> StringName:
+	if grounded:
+		# Already on the ground (grapple state): no fall, down_state stays &"".
+		s.fall_kind = kind
+		s.body_hurt = 0.0
+		s.stun = 0.0
+		StrikeSystem.interrupt_strike(s)
+		s.queued = &""
+		s.hitstun = 0.0
+		s.blockstun = 0.0
+		s.guard = 0.0
+	else:
+		_fall(s, kind)
+	s.ko = true
+	s.down_duration = INF
+	return method
+
+
+static func _fall(s: FighterCombatState, kind: StringName) -> void:
+	s.fall_kind = kind
+	s.body_hurt = 0.0
+	s.stun = 0.0
+	_enter(s, &"falling")
+	StrikeSystem.interrupt_strike(s)
+	s.queued = &""
+	s.hitstun = 0.0
+	s.blockstun = 0.0
+	s.guard = 0.0

@@ -1,0 +1,293 @@
+extends TestCase
+## Phase 5: AI grappling (docs/phase5_grappling.md section 8).
+
+const DT := 1.0 / 60.0
+
+
+## AI (a) against a passive dummy (b) that only does what the test tells it.
+func _vs_dummy(id: StringName, lvl: int, dist: float, seed: int = 3, dummy: StringName = &"striker") -> AIDuel:
+	var duel := AIDuel.new(id, lvl, dummy, lvl, seed)
+	duel.a.movement.reset(0.0, 0.0, 0.0)
+	duel.b.movement.reset(0.0, dist, PI)
+	return duel
+
+
+## One step; the dummy sends `grapple` / `strike` this step. Returns the AI's grapple
+## command of this step (before the GrappleSystem consumes it).
+func _step(duel: AIDuel, grapple: StringName = &"", block: bool = false) -> StringName:
+	duel.time += DT
+	duel.ai_a.step(DT, duel.a, duel.b, duel.bounds, duel.a.intent, duel.combat.fight_over)
+	var sent := duel.a.commands.grapple
+	duel.b.intent.set_to(0.0, 0.0)
+	duel.b.commands.block = block
+	duel.b.commands.strike = &""
+	duel.b.commands.grapple = grapple
+	duel.combat.pre_step(DT, duel.a, duel.b)
+	duel.a.movement.step(DT, duel.a.intent, duel.b.movement.x, duel.b.movement.z, duel.a.modifiers)
+	duel.b.movement.step(DT, duel.b.intent, duel.a.movement.x, duel.a.movement.z, duel.b.modifiers)
+	FighterMovement.separate_fighters(duel.a.movement, duel.b.movement)
+	duel.bounds.constrain(duel.a.movement)
+	duel.bounds.constrain(duel.b.movement)
+	duel.combat.post_step(DT, duel.a, duel.b)
+	return sent
+
+
+func _has_event(duel: AIDuel, type: StringName) -> bool:
+	for e in duel.combat.events:
+		if e.type == type:
+			return true
+	return false
+
+
+func test_wrestler_shoots_on_a_dummy_at_1_3_m() -> void:
+	var shots := 0
+	for t in 5:
+		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.3, 20 + t)
+		duel.ai_a._fight_time = float(AIStyles.LEVELS[AIStyles.Level.NORMAL].grapple_delay)
+		var shot := false
+		for i in 300:
+			if _step(duel) == &"takedown":
+				shot = true
+			if duel.a.combat.g_action == &"shoot":
+				shot = true
+		if shot:
+			shots += 1
+	assert_ge(shots, 4, "wrestler shot within 5 s in %d of 5 fights" % shots)
+
+
+## Easy: no takedown early in the fight, every shoot is announced, and it lets go again.
+func test_easy_wrestler_is_beginner_friendly() -> void:
+	var p: Dictionary = AIStyles.LEVELS[AIStyles.Level.EASY]
+	var shots := 0
+	for t in 12:
+		var duel := _vs_dummy(&"wrestler", AIStyles.Level.EASY, 1.3, 40 + t)
+		var told := 0.0
+		var was := false
+		for i in 60 * 40:
+			var telling := duel.ai_a.tell_left > 0.0
+			_step(duel)
+			told = told + 1.0 / 60.0 if telling or duel.ai_a.tell_left > 0.0 else told
+			var shooting := duel.a.combat.g_action == &"shoot"
+			if shooting and not was:
+				shots += 1
+				assert_gt(i / 60.0, float(p.grapple_delay), "no early takedown")
+				assert_gt(told, float(p.tell) - 0.1, "announced")
+				told = 0.0
+			was = shooting
+			if duel.combat.grapple.active():
+				break
+	assert_gt(shots, 2, "it still shoots now and then")
+	# On top it stands up again after let_up.
+	var d2 := _vs_dummy(&"wrestler", AIStyles.Level.EASY, 1.0, 5)
+	d2.combat.grapple.debug_enter(&"half_guard", 0, d2.a, d2.b)
+	var free_at := -1.0
+	for i in 60 * 14:
+		_step(d2)
+		if not d2.combat.grapple.active():
+			free_at = i / 60.0
+			break
+	assert_true(free_at > 0.0 and free_at < float(p.let_up) + 4.0, "lets go again (%.1f s)" % free_at)
+
+
+## A sprawl pressed during the announcement counts when the shoot starts.
+func test_early_sprawl_waits_for_the_shoot() -> void:
+	var h := GrappleHints.new()
+	var c := CombatCommands.new()
+	var opp := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"wrestler"].attributes)
+	c.grapple = &"takedown"
+	h.step(c, opp, true)
+	assert_eq(c.grapple, &"", "no shoot of his own during the announcement")
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"")
+	opp.g_action = &"shoot"
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"takedown", "sprawls on the shoot")
+	c.grapple = &""
+	h.step(c, opp, false)
+	assert_eq(c.grapple, &"", "once")
+
+
+func test_striker_never_shoots() -> void:
+	var duel := _vs_dummy(&"striker", AIStyles.Level.HARD, 1.3)
+	for i in 600:
+		_step(duel)
+		assert_ne(duel.a.combat.g_action, &"shoot")
+		assert_ne(duel.a.combat.g_action, &"clinch_reach")
+
+
+## Share of the dummy's shoots that the AI sprawls on. The shoot starts from 1.45 m with the
+## AI idle (no strike of its own that could stuff it instead).
+func _sprawl_rate(lvl: int) -> float:
+	var sprawls := 0
+	for t in 40:
+		var duel := _vs_dummy(&"striker", lvl, 1.45, 200 + t)
+		for i in 20:
+			_step(duel)
+		duel.a.movement.reset(0.0, 0.0, 0.0)
+		duel.b.movement.reset(0.0, 1.45, PI)
+		StrikeSystem.interrupt_strike(duel.a.combat)
+		duel.a.combat.queued = &""
+		_step(duel, &"takedown")
+		for i in 40:
+			_step(duel)
+			if _has_event(duel, &"sprawl"):
+				sprawls += 1
+	return sprawls / 40.0
+
+
+func test_striker_sprawls_more_at_hard_than_at_easy() -> void:
+	var easy := _sprawl_rate(AIStyles.Level.EASY)
+	var hard := _sprawl_rate(AIStyles.Level.HARD)
+	assert_gt(hard, easy + 0.25, "hard %.2f vs easy %.2f" % [hard, easy])
+	assert_gt(hard, 0.6, "hard sprawls most shoots (%.2f)" % hard)
+
+
+func test_ai_on_the_back_chokes() -> void:
+	for id: StringName in [&"bjj", &"wrestler"]:
+		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 0.8)
+		duel.combat.grapple.force_roll = 0.0
+		duel.combat.grapple.debug_enter(&"back", 0, duel.a, duel.b)
+		var locked := false
+		for i in 240:
+			_step(duel)
+			if _has_event(duel, &"choke"):
+				locked = true
+		assert_true(locked, "%s sinks the choke from the back within 4 s" % id)
+
+
+## Presses per second of an AI choked by the dummy (choke and stamina held constant).
+func _press_rate(lvl: int) -> float:
+	var duel := _vs_dummy(&"striker", lvl, 0.8, 7, &"bjj")
+	var g := duel.combat.grapple
+	g.force_roll = 0.0
+	g.debug_enter(&"back", 1, duel.a, duel.b)
+	_step(duel, &"advance")  # the dummy sinks the choke
+	for i in 60:
+		_step(duel)
+	assert_true(g.choke_active, "choke locked")
+	var presses := 0
+	var blocked := 0
+	var steps := 300
+	for i in steps:
+		g.choke = 0.5
+		duel.a.combat.stamina = duel.a.combat.max_stamina
+		duel.b.combat.stamina = duel.b.combat.max_stamina
+		if _step(duel) == &"advance":
+			presses += 1
+		if duel.a.commands.block:
+			blocked += 1
+	assert_eq(blocked, steps, "holds block while choked")
+	return presses / (steps * DT)
+
+
+func test_choked_ai_presses_at_its_level_rate() -> void:
+	var expected := [3.0, 5.0, 7.0]
+	for lvl in 3:
+		var rate := _press_rate(lvl)
+		assert_near(rate, expected[lvl], 0.8, "level %d presses %.2f/s" % [lvl, rate])
+
+
+func test_bottom_ai_escapes_or_gets_up() -> void:
+	for id: StringName in [&"striker", &"wrestler", &"bjj"]:
+		for st: StringName in [&"mount", &"side_control", &"guard"]:
+			var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 0.8, 11, &"wrestler")
+			duel.combat.grapple.force_roll = 0.99  # every attempt fails: it keeps trying
+			duel.combat.grapple.debug_enter(st, 1, duel.a, duel.b)
+			var tried := false
+			for i in 240:
+				_step(duel)
+				var act := duel.a.combat.g_action
+				if act == &"escape" or act == &"getup" or act == &"sweep":
+					tried = true
+			assert_true(tried, "%s tries to get out of %s within 4 s" % [id, st])
+
+
+func test_top_ai_advances_or_strikes() -> void:
+	for id: StringName in [&"wrestler", &"bjj"]:
+		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 0.8)
+		duel.combat.grapple.debug_enter(&"guard", 0, duel.a, duel.b)
+		var advanced := false
+		var struck := false
+		for i in 300:
+			_step(duel)
+			var act := duel.a.combat.g_action
+			if act == &"advance":
+				advanced = true
+			if GrappleData.STRIKES.has(act):
+				struck = true
+		assert_true(advanced and struck, "%s advances and strikes on top" % id)
+
+
+func test_wrestler_dives_on_a_downed_opponent_normal_striker_does_not() -> void:
+	var dives := 0
+	for t in 3:
+		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.6, 40 + t)
+		duel.b.combat.down_state = &"down"
+		duel.b.combat.down_duration = 100.0
+		for i in 180:
+			if _step(duel) == &"advance":
+				dives += 1
+				break
+	assert_ge(dives, 2, "wrestler dived in %d of 3" % dives)
+	var duel2 := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.6)
+	duel2.b.combat.down_state = &"down"
+	duel2.b.combat.down_duration = 100.0
+	for i in 180:
+		assert_eq(_step(duel2), &"")
+
+
+func test_no_grapple_commands_after_the_fight_or_while_incapacitated() -> void:
+	# Fight over, standing in shoot range.
+	var duel := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 1.3)
+	duel.combat.fight_over = true
+	for i in 300:
+		assert_eq(_step(duel), &"")
+	# Fight over on the back.
+	var duel2 := _vs_dummy(&"bjj", AIStyles.Level.HARD, 0.8)
+	duel2.combat.grapple.debug_enter(&"back", 0, duel2.a, duel2.b)
+	_step(duel2)
+	duel2.combat.fight_over = true
+	duel2.combat.winner = 0
+	for i in 120:
+		assert_eq(_step(duel2), &"")
+		assert_eq(duel2.a.commands.strike, &"")
+	# Doubled over (incapacitated), standing and on the ground, top and bottom.
+	for top in [0, 1]:
+		var duel3 := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 0.8)
+		duel3.combat.grapple.debug_enter(&"half_guard", top, duel3.a, duel3.b)
+		for i in 120:
+			duel3.a.combat.body_hurt = 1.0
+			assert_eq(_step(duel3), &"")
+			assert_eq(duel3.a.commands.strike, &"")
+	var duel4 := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 1.3)
+	for i in 180:
+		duel4.a.combat.body_hurt = 1.0
+		assert_eq(_step(duel4), &"")
+
+
+func test_never_sends_a_grapple_command_while_its_own_action_runs() -> void:
+	# On top in guard (rolls forced to fail, so it keeps acting): nothing new while an
+	# advance or a strike of its own still runs.
+	var d2 := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 0.8)
+	d2.combat.grapple.force_roll = 0.99
+	d2.combat.grapple.debug_enter(&"guard", 0, d2.a, d2.b)
+	var during := 0
+	for i in 600:
+		var s2 := d2.a.combat
+		var running := s2.g_action != &"" and s2.g_action_time < s2.g_action_len - 1e-6
+		var follow := s2.g_dir != &""  # a follow-up of its own transition is allowed
+		var sent := _step(d2)
+		if running and ((sent != &"" and not follow) or d2.a.commands.strike != &""):
+			during += 1
+	assert_eq(during, 0, "no new command while its own grapple action runs")
+
+
+func test_same_seed_same_grapple_fight() -> void:
+	var r: Array[String] = []
+	for i in 2:
+		var duel := AIDuel.new(&"wrestler", 1, &"bjj", 1, 77)
+		duel.run(90.0)
+		r.append("%.4f %d %s %.3f %.3f %s %s %s %.3f" % [duel.time, duel.combat.winner, duel.combat.method,
+			duel.a.health.head, duel.b.health.body, duel.takedowns, duel.sweeps, duel.chokes, duel.ground_time])
+	assert_eq(r[0], r[1])
+	assert_gt(AIDuel.new(&"wrestler", 1, &"bjj", 1, 77).ai_a.style.shoot_rate, 0.0)

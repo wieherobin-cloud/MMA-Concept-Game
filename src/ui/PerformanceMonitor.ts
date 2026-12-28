@@ -21,7 +21,12 @@ export interface PerfStats {
   sessionAvgFps: number;
 }
 
-const WINDOW = 600; // ~10 s at 60 FPS
+/** Span (ms) of the Avg FPS and p99 window, as the panel label says. */
+const AVG_WINDOW_MS = 10000;
+/** Ring size: holds 10 s of frames up to 240 FPS. */
+const WINDOW = 2400;
+/** CPU / logic timing ring size (frames). */
+const CPU_WINDOW = 60;
 
 /**
  * Lightweight in-game performance panel. Samples every frame into fixed ring buffers
@@ -30,8 +35,10 @@ const WINDOW = 600; // ~10 s at 60 FPS
 export class PerformanceMonitor {
   private readonly frameTimes = new Float32Array(WINDOW);
   private readonly sorted = new Float32Array(WINDOW);
-  private readonly cpuTimes = new Float32Array(60);
-  private readonly logicTimes = new Float32Array(60);
+  private readonly cpuTimes = new Float32Array(CPU_WINDOW);
+  private readonly logicTimes = new Float32Array(CPU_WINDOW);
+  /** Number of CPU ring slots written since the last reset. */
+  private cpuFilled = 0;
   private index = 0;
   private filled = 0;
   private cpuIndex = 0;
@@ -109,6 +116,7 @@ export class PerformanceMonitor {
     this.cpuTimes[this.cpuIndex] = cpuMs;
     this.logicTimes[this.cpuIndex] = logicMs;
     this.cpuIndex = (this.cpuIndex + 1) % this.cpuTimes.length;
+    if (this.cpuFilled < CPU_WINDOW) this.cpuFilled++;
 
     const info = renderer.info;
     this.stats.drawCalls = info.render.calls;
@@ -133,23 +141,32 @@ export class PerformanceMonitor {
       recentCount++;
     }
     s.fps = recent > 0 ? (recentCount * 1000) / recent : 0;
+    // Avg FPS and p99 over the frames of the last AVG_WINDOW_MS (newest first), so the window
+    // is 10 s at any frame rate.
     let total = 0;
-    for (let i = 0; i < n; i++) total += this.frameTimes[i];
-    s.avgFps = (n * 1000) / total;
+    let m = 0;
+    while (m < n && total < AVG_WINDOW_MS) {
+      const ft = this.frameTimes[(this.index - 1 - m + WINDOW) % WINDOW];
+      this.sorted[m] = ft;
+      total += ft;
+      m++;
+    }
+    s.avgFps = total > 0 ? (m * 1000) / total : 0;
     s.frameMs = recent / Math.max(1, recentCount);
-    for (let i = 0; i < n; i++) this.sorted[i] = this.frameTimes[i];
-    const view = this.sorted.subarray(0, n);
+    const view = this.sorted.subarray(0, m);
     view.sort();
-    s.p99FrameMs = view[Math.min(n - 1, Math.floor(n * 0.99))];
+    s.p99FrameMs = view[Math.min(m - 1, Math.floor(m * 0.99))];
     s.minFps = this.secondFps.length ? Math.min(...this.secondFps) : s.fps;
     let cpu = 0;
     let logic = 0;
-    for (let i = 0; i < this.cpuTimes.length; i++) {
+    // Average only the slots written so far (unwritten slots are 0 and would read low).
+    const cf = this.cpuFilled;
+    for (let i = 0; i < cf; i++) {
       cpu += this.cpuTimes[i];
       logic += this.logicTimes[i];
     }
-    s.cpuMs = cpu / this.cpuTimes.length;
-    s.logicMs = logic / this.logicTimes.length;
+    s.cpuMs = cf > 0 ? cpu / cf : 0;
+    s.logicMs = cf > 0 ? logic / cf : 0;
     s.geometries = renderer.info.memory.geometries;
     s.textures = renderer.info.memory.textures;
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
@@ -180,6 +197,12 @@ export class PerformanceMonitor {
     this.filled = 0;
     this.index = 0;
     this.secondFps.length = 0;
+    // The next frame must not measure the pause before the reset.
+    this.lastFrame = -1;
+    this.secondFrames = 0;
+    this.secondTime = 0;
+    this.cpuFilled = 0;
+    this.cpuIndex = 0;
   }
 
   dispose(): void {
