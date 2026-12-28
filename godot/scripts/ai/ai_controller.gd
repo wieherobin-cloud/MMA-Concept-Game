@@ -58,6 +58,10 @@ const GROUND_RESERVE_MUL := 1.0
 const FRESH_RANGE := 25.0
 ## Hand fighting with less stamina than a press costs: rate x this.
 const EMPTY_PRESS_MUL := 0.3
+## Choke defence pacing (level press_pace): rate x lerp(1, PACE_MIN + (1 - PACE_MIN) x
+## clamp(choke / CHOKE_DANGER, 0, 1), press_pace).
+const PACE_MIN := 0.35
+const CHOKE_DANGER := 0.7
 
 var archetype: StringName
 var level: int
@@ -670,7 +674,7 @@ func _grapple_step(dt: float, opp: Variant, cmd: CombatCommands, s: FighterComba
 		if s.g_role == &"top":
 			_top_step(cmd, s, os, gs)
 		else:
-			_bottom_step(dt, cmd, s, gs, p)
+			_bottom_step(dt, cmd, s, os, gs, p)
 	_prev_choke = s.g_choke
 
 
@@ -818,7 +822,8 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 		cmd.grapple = &"clinch"  # disengage: stand up
 
 
-func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: StringName, p: int) -> void:
+func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState,
+		gs: StringName, p: int) -> void:
 	# Choked: hold block and fight the hands at the level's rate (slower when tired).
 	if gs == &"back" and s.g_choke > 0.0:
 		cmd.block = true
@@ -828,6 +833,11 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 			var frac := clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
 			var rate := float(params.choke_presses) \
 					* (AIStyles.CHOKE_FATIGUE_MIN + (1.0 - AIStyles.CHOKE_FATIGUE_MIN) * frac)
+			# Pacing (level): press harder the closer the choke is to the finish, so the
+			# stamina lasts instead of running out in the first seconds.
+			var pace := float(params.press_pace)
+			var danger := clampf(s.g_choke / CHOKE_DANGER, 0.0, 1.0)
+			rate *= lerpf(1.0, PACE_MIN + (1.0 - PACE_MIN) * danger, pace)
 			if s.stamina < GrappleData.HAND_FIGHT_COST:
 				rate *= EMPTY_PRESS_MUL
 			_press_timer = maxf(_press_timer + _rng.randf_range(0.8, 1.2) / rate, 0.0)
@@ -837,8 +847,12 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 	if _g_busy(s):
 		return
 	var iq: float = params.ground_iq
-	# Timing (level): move while the top is busy with a strike.
-	var scramble := _g_strike_seen and _rng.randf() < iq * 0.8
+	# Timing (level): move while the top is busy with a strike, right after his pass failed,
+	# or while he is tired.
+	var top_failed := os.g_action == &"advance" and os.g_action_len > 0.0 \
+			and os.g_action_time >= os.g_action_len - 1e-4 and not os.g_action_ok
+	var top_tired := os.stamina < 0.3 * os.max_stamina
+	var scramble := (_g_strike_seen or top_failed) and _rng.randf() < iq * 0.8
 	if scramble:
 		_g_think = 0.0
 	if _g_think <= 0.0:
@@ -861,7 +875,10 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 			if gs == &"back" or gs == &"mount":
 				esc *= 1.0 + 2.0 * iq  # get out before the finish
 			var getup: float = float(b.getup) * fresh_esc if can_act and gs == &"guard" else 0.0
-			var sweep: float = float(b.sweep) * fresh if can_act and (gs == &"guard" or gs == &"half_guard") else 0.0
+			var sweep: float = float(b.sweep) * fresh_esc if can_act and (gs == &"guard" or gs == &"half_guard") else 0.0
+			if top_tired or top_failed:
+				esc *= 1.0 + iq
+				sweep *= 1.0 + iq
 			var up: float = float(b.up_punch) * fresh if gs == &"guard" and s.stamina >= GrappleData.STRIKE_COST + 4.0 else 0.0
 			# One pick among escape / get up / sweep / up-punch / idle.
 			var idle := float(b.idle) * (1.5 - iq) * (0.2 if scramble else 1.0)

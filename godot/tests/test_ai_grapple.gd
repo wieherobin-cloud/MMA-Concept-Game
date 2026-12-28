@@ -128,10 +128,16 @@ func _press_rate(lvl: int) -> float:
 
 
 func test_choked_ai_presses_at_its_level_rate() -> void:
-	var expected := [3.0, 5.0, 7.0]
+	# Easy presses flat out; Normal and Hard pace themselves (harder as the choke deepens).
+	var rates: Array[float] = []
 	for lvl in 3:
-		var rate := _press_rate(lvl)
-		assert_near(rate, expected[lvl], 0.8, "level %d presses %.2f/s" % [lvl, rate])
+		rates.append(_press_rate(lvl))
+	assert_near(rates[0], 3.0, 0.8, "Easy presses %.2f/s" % rates[0])
+	for lvl in [1, 2]:
+		var full := float(AIStyles.LEVELS[lvl].choke_presses)
+		assert_gt(rates[lvl], AIController.PACE_MIN * full * 0.5, "level %d presses %.2f/s" % [lvl, rates[lvl]])
+		assert_lt(rates[lvl], full + 0.8, "level %d presses %.2f/s" % [lvl, rates[lvl]])
+	assert_gt(rates[2], rates[1], "Hard fights the hands faster than Normal")
 
 
 func test_bottom_ai_escapes_or_gets_up() -> void:
