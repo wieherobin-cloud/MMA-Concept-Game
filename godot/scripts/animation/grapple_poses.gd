@@ -892,16 +892,18 @@ func _build_clinch() -> void:
 	var pc := rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
 	_lm["clinch_opp_chest"] = Vector3(-pc.origin.x, pc.origin.y - 0.05, 0.6 - pc.origin.z - 0.12)
 	_lm["clinch_pm"] = pm
-	# Control: double collar tie (plum): both palms cupped on the back of the partner's
-	# neck / head, one hand over the other, elbows pinched in front of the chest.
+	# Control: double collar tie (plum): both palms round the back of the partner's neck, each
+	# from its own side (arms that cross push each other off the neck). His arms go under them,
+	# so the elbows lie outside, over his upper arms.
 	p = _clinch_base(_key(&"clinch", &"control"))
 	var nk: Vector3 = pm.neck
 	var hd: Vector3 = pm.head
 	var back: Vector3 = -(pm.fwd as Vector3)
-	_arm(p, 0, _on(nk, hd, R_NECK, nk.lerp(hd, 0.3), back + (pm.left as Vector3) * 0.55, -0.015), Vector3(0.25, -1.0, -0.15))
-	_arm(p, 1, _on(nk, hd, R_NECK, nk.lerp(hd, 0.1), back - (pm.left as Vector3) * 0.55), Vector3(-0.25, -1.0, -0.15))
-	_put(p, FighterPose.WRIST_L, Vector3(0.0, 0.3, 0.0))
-	_put(p, FighterPose.WRIST_R, Vector3(0.0, 0.3, 0.0))
+	var left: Vector3 = pm.left
+	_arm(p, 0, _on(nk, hd, R_NECK, nk, back - left, 0.015), Vector3(0.74, 0.24, 0.63))
+	_arm(p, 1, _on(nk, hd, R_NECK, nk, back + left * 0.8), Vector3(-0.97, -0.21, 0.15))
+	_put(p, FighterPose.WRIST_L, Vector3(-0.7, -0.3, 0.0))
+	_put(p, FighterPose.WRIST_R, Vector3(0.7, -0.3, 0.0))
 	_put(p, FighterPose.CLAV_L, Vector3(0.3, 0.05, 0.0))
 	_put(p, FighterPose.CLAV_R, Vector3(0.3, 0.05, 0.0))
 	# Held: double underhooks, hands clasped on the partner's upper back, head on the
@@ -1008,18 +1010,20 @@ func _build_clinch_strikes(role: StringName) -> void:
 	# (A taller partner bends further away over the grip: measured, not his root distance.)
 	_strike_at(i, Vector3.ZERO, Vector3(0.0, 0.0, 0.75))
 	tab[&"knee"] = [w, i]
-	# Short punch: the right hand slips off the neck to the own ear, elbow out, and hooks back
-	# into the side of his head.
+	# Short punch: the right hand slips off him, swings out past his shoulder and hooks into the
+	# side of his head, all in one arc (SHORT_OUT, SHORT_IN).
 	w = GKey.new()
 	p = _begin(w, base.pose, Basis.IDENTITY, 1.0)
-	_put(p, FighterPose.HIP_ROT, Vector3(0.15, -0.35, 0.0))
-	_put(p, FighterPose.SPINE_ROT, Vector3(0.38, -0.15, -0.1))
-	_arm(p, 1, Vector3(-0.36, 1.42, 0.2), Vector3(-0.7, -0.7, -0.3))
+	_put(p, FighterPose.HIP_ROT, Vector3(0.15, -0.25, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.38, -0.02, -0.13))
+	_put(p, FighterPose.WRIST_R, Vector3(0.6, 0.0, 0.0))
+	_arm(p, 1, Vector3(-0.38, 1.38, 0.32) if role == &"control" else Vector3(-0.43, 1.38, 0.34), Vector3(-0.85, -0.5, -0.2))
 	i = GKey.new()
 	p = _begin(i, base.pose, Basis.IDENTITY, 1.0)
-	_put(p, FighterPose.HIP_ROT, Vector3(0.15, 0.25, 0.0))
-	_put(p, FighterPose.SPINE_ROT, Vector3(0.3, 0.25, -0.1))
-	_arm(p, 1, oh + Vector3(-0.95, -0.15, -0.3).normalized() * (R_HEAD + FIST_R + 0.02), Vector3(-1.0, -0.4, -0.1))
+	_put(p, FighterPose.HIP_ROT, Vector3(0.15, 0.2, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.32, 0.25, -0.1))
+	_put(p, FighterPose.WRIST_R, Vector3(1.0, 0.0, 0.0))
+	_arm(p, 1, oh + Vector3(-0.95, -0.15, -0.3).normalized() * (R_HEAD + FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2))
 	_strike_at(i, Vector3(0.0, 0.0, LAYOUT[&"clinch"].x), oh)
 	tab[&"short_punch"] = [w, i]
 
@@ -1423,6 +1427,11 @@ const WIND_COIL := 0.25
 ## speed over STRIKE_GATHER of its way in time and arrives at full speed.
 const STRIKE_WIND := 0.45
 const STRIKE_GATHER := 0.4
+## The short punch in the clinch is too quick for a wind-up of its own: the hand leaves the hold
+## until SHORT_OUT of the time to the impact and already comes back in from SHORT_IN on, faster
+## and faster. One round arc, and the punch is the fastest part of it.
+const SHORT_OUT := 0.8
+const SHORT_IN := 0.35
 
 
 ## Way of a strike from the wind-up to the impact at `u` of its time.
@@ -2430,9 +2439,9 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 				var cur_live := live
 				var pxf := _prev_hold_pose(a, block, _ka, from_down)
 				var prev_live := live
-				out.lerp_poses(_ka, out, w)
+				_kc.assign(out)
+				xf = _blend_poses(out, _ka, pxf, _kc, xf, w)
 				live = lerpf(prev_live, cur_live, w)
-				xf = blend_xf(pxf, xf, w)
 	xf = _action(a, out, xf, t)
 	xf = _choke(a, out, xf, t)
 	xf = _react(a, out, xf, t)
@@ -3417,13 +3426,21 @@ func _strike(a: CombatAnimState, id: StringName, at: float, out: FighterPose, xf
 	var w := 1.0
 	if at < t_imp:
 		var u := at / t_imp
-		if u < STRIKE_WIND:
+		if id == &"short_punch":
+			w = _smooth(u / SHORT_OUT)
+			e = pow(maxf(u - SHORT_IN, 0.0) / (1.0 - SHORT_IN), 2.0)
+		elif u < STRIKE_WIND:
 			e = 0.0
 			w = _smooth(u / STRIKE_WIND)
 		else:
 			e = _drive((u - STRIKE_WIND) / (1.0 - STRIKE_WIND))
 	else:
-		w = 1.0 - _smooth(((at - t_imp) / t_rec - 0.15) / 0.85)
+		var u := (at - t_imp) / t_rec
+		w = 1.0 - _smooth((u - 0.15) / 0.85)
+		if id == &"short_punch":
+			# (The same way back, past his shoulder.)
+			w = 1.0 - _smooth((u - 0.25) / 0.75)
+			e = 1.0 - _smooth((u - 0.1) / 0.6)
 	var hk: GKey = hold[state].get(role, hold[state].values()[0])
 	_kc.lerp_poses(wk.pose, ik.pose, e)
 	if ik.grip_on:

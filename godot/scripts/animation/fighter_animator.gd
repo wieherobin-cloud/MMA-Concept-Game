@@ -1779,6 +1779,9 @@ const SWING_RATE_STRIKE := 32.0
 ## A folded arm keeps the fist this far from its own shoulder (fraction of the arm); a hand
 ## goal on its way past the shoulder is led round the front of it.
 const MIN_FOLD := 0.26
+## A limb that is almost straight counts as bent this much (sine) for the side its joint is on:
+## the joint itself lies on the line and says nothing about it (the arm used to turn over).
+const MIN_SIDE := 0.3
 var _ease_on := false
 ## Direction joint -> elbow / knee last frame, in the frame of the chest / pelvis.
 var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
@@ -1825,7 +1828,7 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 					e = e0.rotated(u, signf(ang) * lim)
 					p.v[pc] = e
 		var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
-		_ease_mid[i] = b.inverse() * (u * c + e * sqrt(1.0 - c * c))
+		_ease_mid[i] = b.inverse() * (u * c + e * maxf(sqrt(1.0 - c * c), MIN_SIDE))
 	_ease_on = true
 
 

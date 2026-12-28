@@ -24,6 +24,15 @@ const VIEWS := {
 	mat = [Vector3(0.6, 1.7, 4.0), Vector3(0.6, 0.5, 0.0), 44.0],
 	top = [Vector3(0.6, 4.6, 0.9), Vector3(0.6, 0.2, 0.0), 44.0],
 }
+## Views that look at the point between the two heads (clinch, ground): direction to the camera in
+## the red fighter's frame (x = his left, z = forward).
+const HEADS := {
+	heads_r = Vector3(-1.0, 0.2, 0.1),
+	heads_l = Vector3(1.0, 0.2, 0.1),
+	heads_f = Vector3(-0.55, 0.45, 1.0),
+	heads_b = Vector3(-0.55, 0.45, -1.0),
+	heads_t = Vector3(-0.2, 1.0, 0.15),
+}
 const EVADES := { slip_l = &"cross", slip_r = &"cross", duck = &"lead_hook", lean = &"jab" }
 
 
@@ -229,6 +238,14 @@ func _aim(view: String) -> void:
 		_cam.fov = 26.0
 		_cam.position = at + f.global_transform.basis * Vector3(0.55, 0.25, 1.0).normalized() * 1.5
 		_cam.look_at(at)
+		return
+	if HEADS.has(view):
+		var mid := Vector3.ZERO
+		for g: Fighter in [_s.red, _s.blue]:
+			mid += (g.visual.global_transform * g.visual.model.transform) * g.visual.rig.head_pos * 0.5
+		_cam.fov = 26.0
+		_cam.position = mid + _s.red.global_transform.basis * (HEADS[view] as Vector3).normalized() * 2.0
+		_cam.look_at(mid)
 		return
 	if view.begins_with("face"):
 		var sk := f.visual.skeleton
