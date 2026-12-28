@@ -389,7 +389,11 @@ func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l
 	var elbow := root + (u * cos_a + v * sin_a) * l1
 	var end := root + u * d
 	var a := (elbow - root) / l1
-	var p := _ortho(v, a)
+	# The outer side of the joint, in the plane of the limb: `a` turned on by 90 degrees. (Not
+	# `v` made orthogonal to `a`: with the hand so close to the shoulder that the upper arm
+	# points away from it, that is the inner side, and the whole arm turned over by 180 degrees
+	# from one frame to the next.)
+	var p := v * cos_a - u * sin_a
 	var c := (end - elbow).normalized()
 	var n := a.cross(p).normalized()
 	var up0 := _arm_up0[s] if arm else _leg_up0[s]
