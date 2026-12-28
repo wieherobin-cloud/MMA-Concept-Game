@@ -3,6 +3,7 @@ extends RefCounted
 ## Counts the per-fighter numbers of the results screen. Optional helper for Game:
 ##   reset() at every fight start,
 ##   sample(red.combat, blue.combat) once per physics step (counts strikes thrown),
+##   sample_control(dt, grapple) once per physics step (time on top on the ground),
 ##   record(e) for every CombatEvent,
 ##   to_dict(...) -> the Dictionary for MainMenu.show_results().
 ##
@@ -11,7 +12,9 @@ extends RefCounted
 ##   method: StringName   &"ko", &"tko", &"submission", &"decision", ...
 ##   finish: String       finishing move ("Head kick", "Rear-naked choke")
 ##   round: int           1-based round number (default 1)
-##   time: float          seconds into the round / fight
+##   time: float          seconds into the round
+##   verdict: String      after a decision: "Unanimous decision", "Majority draw", ...
+##   judges: Array        after a decision: per judge an Array[Vector2i] with (red, blue) per round
 ##   red_id, blue_id: StringName   FighterAttributes.ARCHETYPES keys (names come from there)
 ##   red_name, blue_name: String   override the names
 ##   red, blue: Dictionary per corner, int values:
@@ -20,8 +23,10 @@ extends RefCounted
 ##     blocked    strikes of the OPPONENT that this fighter blocked (CombatEvent &"blocked")
 ##     takedowns  successful takedowns by this fighter (CombatEvent &"takedown")
 ##     knockdowns knockdowns scored by this fighter (CombatEvent &"knockdown")
+##     submissions chokes locked in by this fighter (CombatEvent &"choke")
+##     control    seconds on top on the ground (float)
 
-const KEYS: Array[String] = ["thrown", "landed", "blocked", "takedowns", "knockdowns"]
+const KEYS: Array[String] = ["thrown", "landed", "blocked", "takedowns", "knockdowns", "submissions", "control"]
 
 var red := {}
 var blue := {}
@@ -34,7 +39,7 @@ func _init() -> void:
 
 
 static func empty_corner() -> Dictionary:
-	return {"thrown": 0, "landed": 0, "blocked": 0, "takedowns": 0, "knockdowns": 0}
+	return {"thrown": 0, "landed": 0, "blocked": 0, "takedowns": 0, "knockdowns": 0, "submissions": 0, "control": 0.0}
 
 
 func reset() -> void:
@@ -66,6 +71,11 @@ func _sample_one(i: int, c: Object) -> void:
 	_last_elapsed[i] = el
 
 
+func sample_control(dt: float, g: GrappleSystem) -> void:
+	if g.top >= 0 and GrappleData.is_ground_state(g.state) and g.in_play and not g.fight_over:
+		corner(g.top).control += dt
+
+
 ## `e`: CombatEvent (type, attacker 0/1).
 func record(e: Object) -> void:
 	var att: int = e.get(&"attacker")
@@ -79,6 +89,8 @@ func record(e: Object) -> void:
 			corner(att).takedowns += 1
 		&"knockdown":
 			corner(att).knockdowns += 1
+		&"choke":
+			corner(att).submissions += 1
 
 
 func to_dict(winner: int, method: StringName, finish: String, time: float,

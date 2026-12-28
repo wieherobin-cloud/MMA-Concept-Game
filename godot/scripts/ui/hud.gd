@@ -1,6 +1,7 @@
 class_name Hud extends CanvasLayer
-## Broadcast-style fight HUD: fighter plates with per-zone health, stamina and guard,
-## pooled hit popups, controls help (F1), settings bar and the performance overlay.
+## Broadcast-style fight HUD: fighter plates with per-zone health, stamina and guard, round
+## and clock, the break between two rounds (RoundPanel), pooled hit popups, controls help (F1),
+## settings bar and the performance overlay.
 ##
 ## Built in code so every node is created once in `_ready()`. Per frame, Controls are only
 ## touched when a displayed (quantised) value changed; the damage trail and the popup fade
@@ -54,7 +55,7 @@ const STRIKE_NAMES := {
 	&"knee": "KNEE", &"short_punch": "SHORT",
 }
 
-## Phase 5 grapple states as shown in the position label under the VS badge.
+## Phase 5 grapple states as shown in the position label under the clock.
 const GRAPPLE_STATE_NAMES := {
 	&"clinch": "CLINCH", &"takedown": "TAKEDOWN", &"guard": "GUARD", &"half_guard": "HALF GUARD",
 	&"side_control": "SIDE CONTROL", &"mount": "MOUNT", &"back": "BACK CONTROL",
@@ -79,6 +80,9 @@ const GRAPPLE_MOVE_NAMES := {
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
 const CORNER_TAGS: Array[String] = ["RED", "BLUE", "REF"]
 const GRAPPLE_TOP := 74.0
+## The clock turns red and pulses for this long before the bell (s).
+const CLOCK_HOT := 10
+const CLOCK_HOT_COLOR := Color(1.0, 0.36, 0.32)
 const CHOKE_W := 360.0
 const HINT_BOTTOM := 92.0
 
@@ -288,6 +292,15 @@ var _g_choke_pm := 0
 var _g_choke_corner: StringName = &""
 var _g_tap_hot := false
 
+# Round and clock in the centre badge, the break, and the dark around its cuts.
+var _round_label: Label
+var _clock_label: Label
+var _clock_key := -1
+var _clock_s := -1
+var _clock_hot := false
+var _fade: ColorRect
+var _round_panel: RoundPanel
+
 # Grapple hint near the bottom centre: one prebuilt line per hint and input.
 var _hint_panel: PanelContainer
 var _hint_lines := {} # id -> [keyboard line, controller line]
@@ -324,6 +337,13 @@ func _ready() -> void:
 	_root.theme = _theme
 	add_child(_root)
 
+	_fade = ColorRect.new()
+	_fade.name = "Fade"
+	_fade.color = Color.BLACK
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade.visible = false
+	_root.add_child(_fade)  # first: it darkens the picture, not the HUD
 	_duel = GroundDuelView.new()
 	_duel.name = "GroundDuel"
 	_duel.colors = [RED, BLUE]
@@ -334,6 +354,10 @@ func _ready() -> void:
 	_build_center_badge()
 	_build_grapple()
 	_build_hint()
+	_round_panel = RoundPanel.new()
+	_round_panel.name = "RoundPanel"
+	_round_panel.setup(_font_name, _font_caps, _font_reg, _health_grad, _help_line("[Enter]  {x}  START NEXT ROUND", 16))
+	_root.add_child(_round_panel)
 	_build_help()
 	_build_settings()
 
@@ -449,6 +473,50 @@ func update_grapple(state: StringName, top_corner: StringName, choke: float) -> 
 		_choke_tap.modulate.a = lerpf(0.45, 1.0, 0.5 + 0.5 * cos(Time.get_ticks_msec() / 220.0 * PI))
 	elif _choke_tap.modulate.a != 1.0:
 		_choke_tap.modulate.a = 1.0
+
+
+## Round, clock and the dark around the cuts between two rounds. Call every frame; Controls
+## are only touched when the shown second (or what it counts) changes.
+func update_round(f: FightManager) -> void:
+	var rest := f.phase == FightManager.BREAK
+	var key := f.round_no * 2 + int(rest)
+	if key != _clock_key:
+		_clock_key = key
+		_round_label.text = "BREAK" if rest else "ROUND %d" % f.round_no
+	var s := ceili(f.clock() - 1e-6)
+	if s != _clock_s:
+		_clock_s = s
+		_clock_label.text = FightManager.clock_text(f.clock())
+	var hot := s <= CLOCK_HOT and f.live()
+	if hot != _clock_hot:
+		_clock_hot = hot
+		_clock_label.add_theme_color_override(&"font_color", CLOCK_HOT_COLOR if hot else TEXT)
+		_clock_label.modulate.a = 1.0
+	if hot:
+		_clock_label.modulate.a = lerpf(0.55, 1.0, fposmod(f.clock(), 1.0))
+	var dark := f.fade()
+	if dark > 0.0 or _fade.visible:
+		_fade.visible = dark > 0.0
+		_fade.modulate.a = dark
+
+
+## The break after the current round: its score and the condition of both. `names`: red, blue.
+func show_break(f: FightManager, red: Object, blue: Object, names: Array[String]) -> void:
+	_round_panel.show_break(f.card, f.round_no, f.rounds, red, blue, names)
+
+
+## Every frame of the break. `players`: somebody is there to press a button.
+func update_break(f: FightManager, red: Object, blue: Object, players: bool, delta: float) -> void:
+	if _round_panel.visible:
+		_round_panel.update_break(red, blue, players and f.can_skip(), delta)
+
+
+func hide_break() -> void:
+	_round_panel.hide_break()
+
+
+func is_break_visible() -> bool:
+	return _round_panel.visible
 
 
 ## Which buttons help right now (GrappleHints id, &"" hides it). Call every frame.
@@ -1168,18 +1236,26 @@ func _build_center_badge() -> void:
 	r.color = RED
 	r.custom_minimum_size = Vector2(6, 26)
 	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var vs := _label("VS", _font_name, 30, TEXT)
+	_round_label = _label("ROUND 1", _font_caps, 15, TEXT_DIM)
+	_round_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_round_label.custom_minimum_size.x = 84
+	_round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Fixed width: the badge does not breathe with the digits.
+	_clock_label = _label("3:00", _font_name, 30, TEXT)
+	_clock_label.custom_minimum_size.x = 66
+	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var b := ColorRect.new()
 	b.color = BLUE
 	b.custom_minimum_size = Vector2(6, 26)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(r)
-	h.add_child(vs)
+	h.add_child(_round_label)
+	h.add_child(_clock_label)
 	h.add_child(b)
 	_root.add_child(badge)
 
 
-## Position label + choke meter, centred under the VS badge (between the two plates).
+## Position label + choke meter, centred under the clock (between the two plates).
 func _build_grapple() -> void:
 	_grapple_box = VBoxContainer.new()
 	_grapple_box.name = "Grapple"

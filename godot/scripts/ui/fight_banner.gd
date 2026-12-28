@@ -1,7 +1,7 @@
 class_name FightBanner
 extends Control
-## Phase 3 centre-screen callouts (ROCKED, KNOCKDOWN) and the fight result (KO / TKO /
-## SUBMISSION).
+## Phase 3 centre-screen callouts (ROCKED, KNOCKDOWN, ROUND 2) and the fight result (KO / TKO /
+## SUBMISSION / DECISION / DRAW).
 ## Added by Game on top of the Hud. Nodes are built once; nothing is created per event.
 
 const RED := Color(0.86, 0.13, 0.18)
@@ -120,22 +120,27 @@ func show_callout(title: String, sub: String, color: Color) -> void:
 
 
 ## Fight result. `method` is &"ko", &"tko" or &"submission"; `finish` is the finishing
-## move given by the caller (e.g. "Head kick", "Rear-naked choke"); `seconds` is the fight time.
-func show_result(method: StringName, winner_name: String, corner_color: Color, finish: String, seconds: float) -> void:
+## move given by the caller (e.g. "Head kick", "Rear-naked choke"); `seconds` is the time in
+## round `round_no` (0: the round is not shown). After the last round `method` is &"decision",
+## or &"draw" (no winner, `winner_name` ""), and `finish` holds what the judges say.
+func show_result(method: StringName, winner_name: String, corner_color: Color, finish: String, seconds: float,
+		round_no: int = 0) -> void:
 	_callout.visible = false
 	_callout_age = INF
 	_result_method.text = method_title(method)
 	# Long titles get a smaller size so the panel keeps its width.
 	_result_method.add_theme_font_size_override(&"font_size", RESULT_METHOD_SIZE if _result_method.text.length() <= 4 else 96)
-	_result_winner.text = "%s WINS" % winner_name.to_upper()
-	var how := method_text(method)
-	_result_detail.text = "%s  ·  %s  ·  %d:%02d" % [how, finish, int(seconds) / 60, int(seconds) % 60]
+	_result_winner.text = "%s WINS" % winner_name.to_upper() if winner_name != "" else "NO WINNER"
+	var judges := method == &"decision" or method == &"draw"
+	var at := "" if round_no < 1 else "Round %d  ·  " % round_no
+	_result_detail.text = finish if judges else "%s  ·  %s  ·  %s%d:%02d" % [method_text(method), finish, at,
+			int(seconds) / 60, int(seconds) % 60]
 	_result_style.border_color = corner_color
 	_result_age = 0.0
 	_result.visible = true
 
 
-## Big result title: "KO", "TKO", "SUBMISSION" (unknown methods: upper-cased id).
+## Big result title: "KO", "TKO", "SUBMISSION", "DECISION" (every other method: upper-cased id).
 static func method_title(method: StringName) -> String:
 	match method:
 		&"ko":
