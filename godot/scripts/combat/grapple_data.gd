@@ -179,6 +179,8 @@ const STANDUP_TIME := 0.8
 const STANDUP_DISTANCE := 1.0
 ## Referee stand-up after this long on the ground without a landed strike or position change.
 const STALL_TIME := 15.0
+## ...and this long after the bell at the end of a round: first they let go.
+const BELL_STANDUP_DELAY := 0.45
 
 # --- Grapple strikes ------------------------------------------------------------
 ## Timed strikes without hit spheres: each lands at `windup` and ends at windup + recovery.
