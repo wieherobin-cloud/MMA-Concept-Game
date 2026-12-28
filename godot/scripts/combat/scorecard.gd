@@ -25,7 +25,7 @@ const CATEGORIES := 4
 const ZONE_VALUE := {&"head": 1.0, &"body": 0.8, &"legs": 0.6}
 const HURT := 6.0
 const STUNNED := 3.0
-const KNOCKDOWN := 14.0
+const KNOCKDOWN := 20.0
 const TAKEDOWN := 5.0
 const REVERSAL := 5.0
 ## Reaching a better position on top (GrappleSystem &"position").
@@ -45,12 +45,12 @@ const EYES: Array[Array] = [
 	[0.9, 1.3, 1.0, 1.2],
 ]
 ## Below this lead (points) nothing separates them.
-const EVEN := 0.5
-## 10-8: a lead of at least this many points, the other has less than this share of the
-## winner's points, and the winner did at least this much damage (without grappling).
-const DOMINANT_LEAD := 45.0
-const DOMINANT_SHARE := 0.4
-const DOMINANT_DAMAGE := 35.0
+const EVEN := 0.1
+## 10-8: a lead of at least this many points, the other has at most this share of the winner's
+## points, and at least this much of the winner's work was damage (not grappling).
+const DOMINANT_LEAD := 75.0
+const DOMINANT_SHARE := 0.25
+const DOMINANT_DAMAGE := 60.0
 
 
 ## One round: points per category and corner, two numbers for the display, and the scores.

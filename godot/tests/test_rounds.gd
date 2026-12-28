@@ -356,24 +356,30 @@ func test_bell_in_the_clinch() -> void:
 func test_bell_on_the_ground() -> void:
 	for state in GROUND:
 		for top in 2:
-			var f := Bout.new(1.0, 0.8)
-			f.sys.grapple.debug_enter(state, top, f.a, f.b)
-			f.run(40)
-			# Both are busy as the bell rings.
-			(f.a if top == 0 else f.b).commands.grapple = &"advance"
-			(f.b if top == 0 else f.a).commands.grapple = &"advance"
-			f.run(20)
-			assert_eq(f.rounds.phase, FightManager.BELL)
-			f.log.clear()
-			f.run(1)
-			assert_eq(f.sys.grapple.action_of(0), &"", "%s: actions are over" % state)
-			assert_eq(f.sys.grapple.action_of(1), &"")
-			assert_true(f.until(FightManager.BREAK, 5.0), "%s: on their feet and off to the corners" % state)
-			assert_false(f.log.has(&"position") or f.log.has(&"hit"), "%s: nothing after the bell" % state)
-			assert_eq(f.log.count(&"standup"), 1, "%s: one stand-up" % state)
-			assert_false(f.sys.grapple.active())
-			assert_eq(f.a.combat.g_state, &"")
-			assert_eq(f.b.combat.g_state, &"")
+			for busy: Array in [[&"advance", &"advance"], [&"clinch", &"takedown"], [&"", &""]]:
+				var f := Bout.new(1.0, 0.8)
+				f.sys.grapple.debug_enter(state, top, f.a, f.b)
+				f.run(52)
+				# Both are busy as the bell rings: with a transition, a choke, or strikes.
+				var t := f.a if top == 0 else f.b
+				var bt := f.b if top == 0 else f.a
+				t.commands.grapple = busy[0]
+				bt.commands.grapple = busy[1]
+				if busy[0] == &"":
+					t.commands.strike = &"cross"
+					bt.commands.strike = &"cross"
+				f.run(8)
+				var what := "%s %s" % [state, busy[0]]
+				assert_eq(f.rounds.phase, FightManager.BELL)
+				f.log.clear()
+				f.run(1)
+				assert_eq(f.sys.grapple.action_of(0), &"", "%s: actions are over" % what)
+				assert_eq(f.sys.grapple.action_of(1), &"", what)
+				assert_true(f.until(FightManager.BREAK, 5.0), "%s: on their feet and off to the corners" % what)
+				assert_eq(f.log, [&"standup", &"break"] as Array[StringName], "%s: nothing else after the bell" % what)
+				assert_false(f.sys.grapple.active())
+				assert_eq(f.a.combat.g_state, &"")
+				assert_eq(f.b.combat.g_state, &"")
 
 
 func test_bell_ends_a_choke() -> void:
@@ -450,40 +456,63 @@ func test_a_downed_fighter_gets_up_in_peace() -> void:
 	assert_eq(f.b.combat.knockdowns, 1)
 
 
-## Rounds that end at odd moments of real fights: whatever is going on, everybody is up, free
-## and unhurt by it when the break starts, and the next round starts clean.
-func test_bell_at_any_moment_of_a_fight() -> void:
-	var states := {}
-	var ids: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
-	for n in 9:
-		var d := AIDuel.new(ids[n % 3], 1, ids[n / 3], 1, 500 + n)
+## What is going on in a fight right now, as far as the bell is concerned.
+static func _situation(d: AIDuel) -> String:
+	if DamageSystem.is_down(d.a.combat) or DamageSystem.is_down(d.b.combat):
+		return "down"
+	var g := d.combat.grapple
+	if g.choke_active:
+		return "choke"
+	var what := String(g.state)
+	for i in 2:
+		if g.action_of(i) != &"":
+			what += " " + String(g.action_of(i))
+	for c: AIDuel.Combatant in [d.a, d.b]:
+		if c.combat.strike != &"":
+			what += " " + String(c.combat.phase)
+		if c.combat.evade != &"":
+			what += " evade"
+	return what
+
+
+## The bell rings in AI fights whenever something new is going on: a strike on its way, a shot,
+## a clinch, every position on the ground with whatever they are trying there, a choke, a
+## knockdown. Everybody is up, free and unhurt by it when the break starts.
+func test_bell_in_the_middle_of_anything() -> void:
+	var seen := {}
+	var ids: Array[StringName] = [&"wrestler", &"bjj", &"striker"]
+	for n in 6:
+		var d := AIDuel.new(ids[n % 3], 1, ids[(n + 1) % 3], 1, 520 + n)
 		d.rounds = FightManager.new()
-		d.rounds.rounds = 40
-		d.rounds.round_seconds = 2.9 + 0.37 * (n % 7)
+		d.rounds.rounds = 1000
+		d.rounds.round_seconds = 1000.0
 		var bell_at := 0.0
-		while not d.combat.fight_over and d.time < 60.0:
-			var health := d.a.health.head + d.a.health.body + d.b.health.head + d.b.health.body
+		var what := ""
+		var health := 0.0
+		while not d.combat.fight_over and d.time < 150.0:
+			var rests := d.rounds.phase == FightManager.BREAK
 			d.step()
 			d.rounds.skip()
-			match d.rounds.event:
-				FightManager.BELL:
-					bell_at = d.time
-					var g := d.combat.grapple
-					var what := String(g.state)
-					if DamageSystem.is_down(d.a.combat) or DamageSystem.is_down(d.b.combat):
-						what = "down"
-					states[what] = int(states.get(what, 0)) + 1
-				FightManager.BREAK:
-					assert_lt(d.time - bell_at, 9.0, "the way to the break")
-					assert_eq(d.combat.grapple.state, &"")
-					for c: AIDuel.Combatant in [d.a, d.b]:
-						assert_eq(c.combat.strike, &"")
-						assert_eq(c.combat.down_state, &"")
-						assert_eq(c.combat.g_state, &"")
-			if d.rounds.phase == FightManager.BREAK:
-				assert_eq(d.a.health.head + d.a.health.body + d.b.health.head + d.b.health.body, health,
-						"nobody is hurt in the break")
-	assert_ge(states.size(), 5, "bells in different situations: %s" % states)
+			var now := d.a.health.head + d.a.health.body + d.b.health.head + d.b.health.body
+			if d.rounds.event == FightManager.BELL:
+				bell_at = d.time
+			elif d.rounds.event == FightManager.BREAK:
+				assert_lt(d.time - bell_at, 9.0, "%s: the way to the break" % what)
+				assert_eq(d.combat.grapple.state, &"", what)
+				assert_eq(d.combat.grapple.action_of(0), &"", what)
+				assert_eq(d.combat.grapple.action_of(1), &"", what)
+				for c: AIDuel.Combatant in [d.a, d.b]:
+					assert_eq(c.combat.strike, &"", what)
+					assert_eq(c.combat.down_state, &"", what)
+					assert_eq(c.combat.g_state, &"", what)
+			elif rests:
+				assert_eq(now, health, "nobody is hurt in the break")
+			elif d.rounds.live() and d.rounds.round_time > 1.0 and not seen.has(_situation(d)):
+				what = _situation(d)
+				seen[what] = true
+				d.rounds.round_time = d.rounds.round_seconds
+			health = now
+	assert_gt(seen.size(), 30, "different situations")
 
 
 # ------------------------------------------------------------------------------ the end
