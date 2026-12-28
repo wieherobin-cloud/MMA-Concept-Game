@@ -22,6 +22,8 @@ extends RefCounted
 ##  - rate limiter (_limit): the correction of each node and the torso shift change by at most
 ##    MAX_RATE per second (4 cm per frame), unless the raw node itself moves faster than
 ##    FAST_RATE; arms whose raw elbow moves faster than WILD_RATE are left alone;
+##  - knocked arms (_hold): an arm that a strike pushed aside starts the next frame from there
+##    and swings back over about ten frames;
 ##  - elbow guard (_guard_elbows): last frame's hand / elbow goals, so an elbow never flips by
 ##    more than ELBOW_JUMP in a frame; a held correction decays by GUARD_DECAY per frame and the
 ##    body keeps being re-solved until it has faded;
@@ -174,11 +176,15 @@ const GUARD_POLE_TURN := 0.25
 const MAX_RATE := 2.4
 ## A strike at full force takes only this share of a push against the partner's arms: they are
 ## knocked aside, it keeps its line and lands where it was thrown. The arms it hits may move
-## this much faster, and come back as fast for this many frames.
+## KNOCK_RATE times as fast as other corrections and get this many sweeps more.
 const STRIKE_GIVE := 0.05
 const KNOCK_RATE := 2.2
-const KNOCK_FRAMES := 8
 const KNOCK_SWEEPS := 3
+## A knocked arm starts the next frame from where the strike pushed it, this share of the way
+## (after 1/60 s): it stays on that side of the strike and swings back over about ten frames
+## instead of flicking out and back within two. Below HOLD_MIN (m) it is let go.
+const KNOCK_HOLD := 0.8
+const HOLD_MIN := 0.004
 ## Raw node speed (m/s, sim scale) above which the rate limit is lifted: 10 cm per frame.
 const FAST_RATE := 6.0
 ## Raw elbow speed (m/s) from which an arm is left uncorrected (15 cm per frame: the authored
@@ -307,12 +313,11 @@ class Body:
 	## a striking limb), and the nodes that a strike knocked aside in this round (bit mask).
 	var give := PackedFloat32Array()
 	var knocked := 0
-	## Frames for which each node still moves at the knock rate.
-	var knock_t := PackedByteArray()
+	## Nodes that a strike knocked aside in the last frames and that swing back (bit mask).
+	var held := 0
 
 	func _init() -> void:
 		give.resize(BodyCollision.N)
-		knock_t.resize(BodyCollision.NODES)
 		a.resize(BodyCollision.N)
 		b.resize(BodyCollision.N)
 		base_a.resize(BodyCollision.N)
@@ -345,6 +350,8 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 			< CLOSE_DIST * CLOSE_DIST * _bodies[0].h * _bodies[1].h
 	_trans = _close and transition_limbs and (_acting(va) or _acting(vb))
 	if enabled and (na or nb):
+		_hold(_bodies[0], dt)
+		_hold(_bodies[1], dt)
 		_candidates(na, nb, CAND_MARGIN)
 		if _cand_n > 0:
 			if _trans:
@@ -362,10 +369,21 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 			_sweep_fix(true)
 			_chain(_bodies[0])
 			_chain(_bodies[1])
-			# An arm knocked against its own chest needs a few more rounds to settle.
+			# An arm knocked against its own chest needs a few more rounds to settle, and it has come
+			# so far that the parts near it are looked up again.
 			var more := KNOCK_SWEEPS if (_bodies[0].knocked | _bodies[1].knocked) != 0 else 0
 			for sweep in SWEEPS - 1 + more:
-				_sweep_fix(false)
+				if more > 0 and sweep == 0:
+					_act_n = 0
+					_sweep_fix(true)
+				else:
+					_sweep_fix(false)
+				_chain(_bodies[0])
+				_chain(_bodies[1])
+			if more > 0:
+				# Caught between a strike and the own ribs it overlaps with the strike that flies
+				# past, not with the ribs.
+				_sweep_fix(false, true)
 				_chain(_bodies[0])
 				_chain(_bodies[1])
 
@@ -703,12 +721,14 @@ func _add_cand(kind: int, i: int, j: int) -> void:
 
 
 ## A fixing pass. `all`: over every candidate, remembering the touching ones in the active
-## list; else over the active list only.
-func _sweep_fix(all: bool) -> void:
+## list; else over the active list only. `own`: only the pairs within one body.
+func _sweep_fix(all: bool, own := false) -> void:
 	var n_items := _cand_n if all else _act_n
 	for n in n_items:
 		var o := (n if all else _act[n]) * 3
 		var kind := _cand[o]
+		if own and kind == 2:
+			continue
 		var i := _cand[o + 1]
 		var j := _cand[o + 2]
 		var x := _bodies[0] if kind != 1 else _bodies[1]
@@ -852,6 +872,21 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float, nrm := Vector3.ZERO) 
 	if wyb > 0.0:
 		_move(y, yb, n * (-lam * wyb))
 	return true
+
+
+## Arms that a strike knocked aside in the last frames start from there (see KNOCK_HOLD). The
+## own strike of such an arm is not held back.
+func _hold(bd: Body, dt: float) -> void:
+	if bd.held == 0 or not bd.on or bd.v != bd.pv:
+		return
+	var keep := pow(KNOCK_HOLD, clampf(dt, 0.0, 0.1) * 60.0)
+	for k in N_ELBOW_R + 1:
+		if bd.held & (1 << k):
+			var side := k % 2  # hand l / r, elbow l / r
+			bd.d[k] = bd.xf.basis * (bd.pd[k] * (keep * bd.give[FORE_L + side]))
+			_refresh_node(bd, k)
+			bd.touched = true
+	_bounds(bd)
 
 
 ## Head node limits of this round (see Body.hreach), from the capsules of the last solve.
@@ -1054,6 +1089,8 @@ func _limit(bd: Body, dt: float) -> void:
 			bd.pd[k] = Vector3.ZERO
 		bd.pshift = Vector3.ZERO
 		bd.stuck = Vector3.ZERO
+		bd.held = 0
+	bd.held |= bd.knocked
 	var step := MAX_RATE * clampf(dt, 0.0, 0.1) / bd.h
 	var fast := FAST_RATE * clampf(dt, 0.0, 0.1) / bd.h
 	var wild := WILD_RATE * clampf(dt, 0.0, 0.1) / bd.h
@@ -1089,13 +1126,10 @@ func _limit(bd: Body, dt: float) -> void:
 		var prev := bd.pd[k]
 		var want := bd.inv * bd.d[k]
 		if want == Vector3.ZERO and prev == Vector3.ZERO:
+			bd.held &= ~(1 << k)
 			continue
 		var dw := want - prev
-		if bd.knocked & (1 << k):
-			bd.knock_t[k] = KNOCK_FRAMES
-		elif bd.knock_t[k] > 0:
-			bd.knock_t[k] -= 1
-		var st := step * KNOCK_RATE if bd.knock_t[k] > 0 else step
+		var st := step * KNOCK_RATE if bd.knocked & (1 << k) else step
 		if not jump and dw.length_squared() > st * st:
 			bd.limited = true
 		# Where the animation itself jumps (a fast strike), a jump of the correction is not seen:
@@ -1105,6 +1139,8 @@ func _limit(bd: Body, dt: float) -> void:
 			got = Vector3.ZERO
 		else:
 			live = true
+		if got.length_squared() < HOLD_MIN * HOLD_MIN:
+			bd.held &= ~(1 << k)
 		bd.pd[k] = got
 		bd.d[k] = basis * got
 	var ws := bd.inv * bd.shift

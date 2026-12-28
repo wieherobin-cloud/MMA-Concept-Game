@@ -3647,7 +3647,7 @@ func _bc_caps(xf: Transform3D) -> Array:
 		a[BC.SHIN_L + s] = xf * rig.knee_pos[s]
 		b[BC.SHIN_L + s] = xf * rig.ankle_pos[s]
 		a[BC.FOOT_L + s] = xf * rig.ankle_pos[s]
-		b[BC.FOOT_L + s] = xf * rig.toe_pos[s]
+		b[BC.FOOT_L + s] = xf * rig.ankle_pos[s].lerp(rig.toe_pos[s], BC.FOOT_LEN)
 	return [a, b]
 
 
