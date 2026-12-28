@@ -165,7 +165,8 @@ export function separateFighters(a: FighterMovement, b: FighterMovement, minDist
   let dist = Math.hypot(dx, dz);
   if (dist >= minDist) return;
   if (dist < 1e-6) {
-    dx = 1;
+    // Coincident: separate along +X (dx / dist must stay a unit vector).
+    dx = 1e-6;
     dz = 0;
     dist = 1e-6;
   }
@@ -184,6 +185,42 @@ export function separateFighters(a: FighterMovement, b: FighterMovement, minDist
     a.vz += nz * imp;
     b.vx -= nx * imp;
     b.vz -= nz * imp;
+  }
+}
+
+/**
+ * Separate two fighters and keep both inside the bounds. When the cage clamps one of them back
+ * (pinned on the fence), the other one takes the rest of the correction, so the pair always
+ * ends at least `minDist` apart unless both are pinned.
+ */
+export function separateFightersInBounds(
+  a: FighterMovement,
+  b: FighterMovement,
+  bounds: OctagonBounds,
+  minDist = MOVE_TUNING.bodyRadius * 2,
+): void {
+  separateFighters(a, b, minDist);
+  bounds.constrain(a);
+  bounds.constrain(b);
+  for (let pass = 0; pass < 2; pass++) {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= minDist - 1e-9 || dist < 1e-9) return;
+    // Move the fighter with more room to the fence away from the other one.
+    const moveB = bounds.distanceToFence(b.x, b.z) >= bounds.distanceToFence(a.x, a.z);
+    const push = minDist - dist;
+    const nx = dx / dist;
+    const nz = dz / dist;
+    if (moveB) {
+      b.x += nx * push;
+      b.z += nz * push;
+      bounds.constrain(b);
+    } else {
+      a.x -= nx * push;
+      a.z -= nz * push;
+      bounds.constrain(a);
+    }
   }
 }
 
