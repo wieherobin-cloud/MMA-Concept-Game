@@ -56,7 +56,7 @@ const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
 ## Head health lost per damage of a standing strike: the stun and the daze (rocked, knockdown)
 ## come from the full damage, the slow wear is lower, so stand-up fights last.
-const HEAD_WEAR := 0.6
+const HEAD_WEAR := 0.5
 ## Loss of lunge speed per repeat of the strike (StrikeSystem stale) and at zero stamina.
 const LUNGE_STALE := 0.18
 const LUNGE_FATIGUE := 0.6
@@ -413,6 +413,9 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	ds.set_hit_detail(def.id, counter, leg)
 	if not blocked:
 		ds.last_hit_seq += 1
+		if zone == &"head":
+			ds.last_hit_flush = _hit.head_flush(_vol, StrikeSystem.strike_sphere_position(def, body, 0.0, am, att_height, gap),
+					StrikeSystem.strike_sphere_position(def, body, 1.0, am, att_height, gap), def.hit_radius, Vector3(am.x, 0.0, am.z))
 
 	# Knockback along the attacker's facing.
 	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength) * float(def.get("knockback", 1.0)) \
@@ -440,7 +443,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	# Phase 3: hurt states, knockdowns, the end of the fight.
 	if blocked or fight_over:
 		return
-	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before, false, def.id)
+	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before, false, def.id, ds.last_hit_flush)
 	if result == &"":
 		return
 	if DamageSystem.is_down(ds):

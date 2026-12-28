@@ -176,7 +176,8 @@ recovering.
 - **Stamina cost:** 3 per strike for the attacker.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
-- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO. If the defender's daze is ≥ the knockdown threshold, the hit also counts toward `ground_hurt`. At 3 such hits in a row without the bottom improving position, the referee stops the fight: `&"tko"`.
+- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount. Punches, up-punches and everything that lands on the cover are too light for it.
+- **Referee stoppage on the ground:** a hit counts toward `ground_hurt` if it does at least `GROUND_TKO_DAMAGE` (4), the defender does not cover up, and he is helpless: daze ≥ the knockdown threshold, or (head hits) head health at 0. At 3 such hits, none more than 3 s after the last and without the bottom improving position, the referee stops the fight: `&"tko"`.
 
 **Rear-naked choke** (`&"advance"` by top in `&"back"`):
 1. **Sink in:** action `&"choke_sink"` for `0.6 × (1.3 - 0.5 × att(submission_attack))` s (BJJ 0.49 s, wrestler 0.59 s). Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8 + (att(submission_attack) - 0.5) * 0.4`, −0.2 if the bottom held block during the sink.

@@ -435,7 +435,14 @@ func test_top_fighter_knocked_out_from_underneath_slumps_off() -> void:
 	f.a.health.head = 0.5
 	f.b.commands.strike = &"jab"
 	_run(f, 0.5)
-	assert_true(f.sys.fight_over, "an up-punch knocks out the empty top head")
+	assert_eq(_first(f, &"hit").strike, &"g_up_punch")
+	assert_false(f.sys.fight_over, "an up-punch is too light for a knockout, even on an empty head")
+	# So the knockout is set here, the way GrappleSystem and CombatSystem do it.
+	assert_eq(DamageSystem.on_clean_hit(f.a.combat, f.a.health, &"head", -1, 12.0, false, 100.0, true), &"ko")
+	f.g._finish_fight(1, &"ko")
+	f.sys.fight_over = true
+	f.sys.winner = f.g.winner
+	f.sys.method = f.g.method
 	assert_eq(f.sys.method, &"ko")
 	assert_eq(f.sys.winner, 1)
 	assert_true(f.a.combat.ko)
@@ -701,16 +708,16 @@ func test_body_hurt_fighter_can_hand_fight_and_block_a_choke() -> void:
 	assert_gt(f.b.combat.guard, 0.9, "block held while doubled over")
 
 
-func test_covered_hits_can_still_knock_out_and_do_not_stop_the_stall_clock() -> void:
+func test_covered_hits_neither_knock_out_nor_stop_the_stall_clock() -> void:
 	var f := _ground(&"mount")
 	f.b.commands.block = true
 	_run(f, 0.2)
 	f.b.health.head = 0.5
-	f.a.commands.strike = &"jab"
-	_run(f, 0.5)
+	f.a.commands.strike = &"rear_hook"
+	_run(f, 0.8)
 	assert_true(_has(f, &"blocked"))
-	assert_true(_has(f, &"ko", 0), "empty head: KO even through the cover")
-	assert_true(f.sys.fight_over)
+	assert_eq(f.b.health.head, 0.0)
+	assert_false(f.sys.fight_over, "empty head, but the elbow landed on the cover")
 
 	var s := _ground(&"guard")
 	s.b.commands.block = true

@@ -1007,9 +1007,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	e.stamina_damage = stamina_damage
 	e.position = _impact_point(j, zone)
 	var grounded := state != &"clinch"
-	# Covered hits on the ground still go through DamageSystem with the reduced damage (daze,
-	# KO at 0 head health); a blocked clinch strike only can knock out an empty head.
-	if blocked and not (grounded or h.head <= 0.0):
+	# Covered hits on the ground still go through DamageSystem with the reduced damage (daze).
+	if blocked and not grounded:
 		return
 	# A clean hit interrupts the defender's own grapple strike before it lands.
 	if not blocked and GrappleData.STRIKES.has(da) and not _act_flag[j] and not _act_done[j]:
