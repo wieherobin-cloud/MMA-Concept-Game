@@ -82,9 +82,9 @@ static func measure(v: FighterVisual, id: StringName, body := false) -> Dictiona
 	a.strike = id
 	a.level = &"body" if body else &"head"
 	a.strike_time_scale = 1.0
-	var t_s := float(def.startup)
-	var t_c := t_s + float(def.active)
-	var t_end := t_c + float(def.recovery)
+	# Fully out when it hits nothing (inside the active phase).
+	var t_c := StrikeContact.contact_time(def, 1.0)
+	var t_end := float(def.startup) + float(def.active) + float(def.recovery)
 	var t := 0.0
 	var guard_max := 0.0
 	var low := INF
@@ -102,11 +102,11 @@ static func measure(v: FighterVisual, id: StringName, body := false) -> Dictiona
 		if lb < low:
 			low = lb
 			r.low_at = "%s t=%.2f" % [_lowest_name(v), t]
-		if t < t_s:
+		if t < t_c:
 			dip = minf(dip, _p(v, v.rig.b_pelvis).y - st_pel.y)
 			if def.kind == &"kick":
 				chamber = maxf(chamber, _p(v, v.rig.b_calf[side]).y)
-		if not contact_done and t >= t_s - 1e-6:
+		if not contact_done and t >= t_c - 1e-6:
 			contact_done = true
 			r.hip = hip_yaw(v) - st_hip
 			r.shoulder = shoulder_yaw(v) - st_sh

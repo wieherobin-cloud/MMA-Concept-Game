@@ -1,0 +1,3 @@
+import {sculptMesh} from './make.mjs';import {layout} from './uv.mjs';import {bake,pngN} from './bake.mjs';import {render,png} from './view.mjs';
+const who=process.argv[2]||'striker';const t0=Date.now();const m=await sculptMesh(who,{verts:46000});const l=layout(m);const t1=Date.now();console.log('mm/texel',l.mmPerTexel.map(v=>v.toFixed(2)));
+for(const s of [0,1]){const b=await bake(who,l,s,m.grids);const n=['body','head'][s];const q=s?1:2;const w=b.W/q,h=b.H/q;const o=new Uint8Array(w*h*3);for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let k=0;k<3;k++){let a=0;for(let j=0;j<q;j++)for(let i=0;i<q;i++)a+=b.col[((y*q+j)*b.W+x*q+i)*4+k];o[(y*w+x)*3+k]=a/(q*q);}png(`out/${who}_${n}_c.png`,w,h,o);console.log(n,Date.now()-t1,'ms');}

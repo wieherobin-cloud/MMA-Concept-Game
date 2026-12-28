@@ -14,6 +14,6 @@ extends Resource
 @export var rate := PackedFloat32Array()
 ## Free text: when and from what the bank was baked.
 @export var info := ""
-## Per pose: the strike's extension-key weight at that sample (strike tracks; 0 elsewhere),
-## for the visual contact stop (HurtProxy.strike_contact).
-@export var ext := PackedFloat32Array()
+## Per pose: how much of the fit to the opponent the strike has at that sample (strike tracks;
+## 0 elsewhere): StrikeTrack.fit, x = limb, y = hips, z = feet, w = follow-through.
+@export var fit := PackedVector4Array()

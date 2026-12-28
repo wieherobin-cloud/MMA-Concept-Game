@@ -139,9 +139,12 @@ static var _arch_cache: Dictionary = {}
 var body := PackedVector3Array()
 var _tmp := PackedVector3Array()
 var _hit_rot := Basis.IDENTITY
-## Kicking leg of a straight kick as baked: knee pole, thigh and shin length (_fold_knee).
+## Kicking leg as baked: knee pole, thigh and shin length (_fold_knee).
 var _pole := Vector3.ZERO
 var _leg_len := Vector2.ZERO
+## Fit of the own strike to the opponent (StrikeContact, as FighterAnimator) and his proxy.
+var _fit: StrikeContact = null
+var _opp: HurtProxy = null
 
 
 func _init() -> void:
@@ -152,7 +155,7 @@ func _init() -> void:
 static func bank() -> HurtPoseBank:
 	if _bank == null:
 		_bank = load(BANK_PATH) as HurtPoseBank
-		if _bank == null or _bank.count.size() != ARCH_IDS.size() * TRACKS or _bank.ext.size() * COUNT * 3 != _bank.pts.size():
+		if _bank == null or _bank.count.size() != ARCH_IDS.size() * TRACKS or _bank.fit.size() * COUNT * 3 != _bank.pts.size():
 			# Missing or baked for another track layout: fall back to the legacy volumes.
 			push_warning("HurtProxy: hurt pose bank missing or stale, re-run tools/hitbox/hurt_bake.gd")
 			_bank = HurtPoseBank.new()
@@ -186,19 +189,6 @@ static func _smooth(x: float) -> float:
 	if x >= 1.0:
 		return 1.0
 	return x * x * (3.0 - 2.0 * x)
-
-
-## Phase-normalised strike time: 0..1 startup, 1..2 active, 2..3 recovery.
-static func strike_phase_time(def: Dictionary, time_scale: float, elapsed: float) -> float:
-	var ts := maxf(time_scale, 1e-6)
-	var t_s := float(def.startup) * ts
-	var t_a := float(def.active) * ts
-	var t_r := float(def.recovery) * ts
-	if elapsed < t_s:
-		return maxf(elapsed, 0.0) / t_s
-	if elapsed < t_s + t_a:
-		return 1.0 + (elapsed - t_s) / t_a
-	return minf(2.0 + (elapsed - t_s - t_a) / t_r, 3.0)
 
 
 ## Seconds since the current / last body hurt started (INF when none is running or easing out).
@@ -269,9 +259,10 @@ static func select_track(s: FighterCombatState, opp_s: FighterCombatState) -> Ve
 
 
 ## Evaluates the body-frame points (`body`) of combatant `c` (opponent `opp` optional, for
-## the takedown variant). Returns false when the bank has no data (then `body` is the
+## the takedown variant and the fit of a strike to him). `react` = false leaves out the
+## reaction to the last hit. Returns false when the bank has no data (then `body` is the
 ## stance of the default rest geometry, see HurtVolumes).
-func evaluate(c: Variant, opp: Variant = null) -> bool:
+func evaluate(c: Variant, opp: Variant = null, react := true) -> bool:
 	var b := bank()
 	if b.count.is_empty():
 		return false
@@ -310,12 +301,17 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		var si := StrikeData.STRIKE_IDS.find(s.strike)
 		var lvl := 1 if s.level == &"body" else 0
 		var tr_s := base + T_STRIKE + si * 2 + lvl
-		var u := strike_phase_time(s.def, s.time_scale, s.elapsed)
+		var low: bool = lvl == 1 and bool(s.def.can_target_body)
+		var share := s.contact_share
+		var seen := opp != null and _see(c, opp, s)
+		if share < 0.0:
+			share = _fit.sim_share(s.def, low, s.time_scale) if seen else StrikeContact.SHARE_FREE
+		var u := StrikeContact.phase_u(s.def, s.time_scale, s.elapsed, share)
 		_sample(b, tr_s, u, body)
-		if StrikeData.straight_kick(s.def):
+		if s.def.kind == &"kick":
 			_store_leg()
-		if opp != null and s.g_state == &"" and not b.ext.is_empty():
-			_apply_contact(c, opp, s, lvl == 1 and bool(s.def.can_target_body), _sample_ext(b, tr_s, u))
+		if seen:
+			_apply_contact(b, base, tr_s, u, s, low)
 	else:
 		_sample(b, base + T_STANCE, 0.0, body)
 		if s.guard > 0.001:
@@ -359,6 +355,8 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 		if b.count[t0] > 0 and b.count[t0 + HIT_VARS] > 0:
 			_add_track(b, t0, st_t, 1.0 - (lf - l0))
 			_add_track(b, t0 + HIT_VARS, st_t, lf - l0)
+	if not react:
+		return true
 	var hs := StrikeData.STRIKE_IDS.find(s.last_hit_strike) if s.last_hit_zone != &"" else -1
 	var htr := -1
 	if hs >= 0:
@@ -383,9 +381,20 @@ func evaluate(c: Variant, opp: Variant = null) -> bool:
 				var t0 := base + T_HIT + z * 3
 				_add_track(b, t0 + int(sb.x), s.last_hit_age, st * (1.0 - sb.z))
 				_add_track(b, t0 + int(sb.y), s.last_hit_age, st * sb.z)
-	if s.strike != &"" and StrikeData.straight_kick(s.def):
+	if s.strike != &"" and s.def.kind == &"kick":
 		_fold_knee()
 	return true
+
+
+## Striker's stance with the guard at `guard_w`: a default opponent (previews, tests).
+func stand(guard_w: float) -> void:
+	var b := bank()
+	if b.count.is_empty():
+		return
+	_sample(b, T_STANCE, 0.0, body)
+	if guard_w > 0.001:
+		_sample(b, T_BLOCK, 0.0, _tmp)
+		_mix(_tmp, clampf(guard_w, 0.0, 1.0))
 
 
 ## Moves the upper body of the last evaluate() off the line (EvadeSystem). The feet stay
@@ -471,8 +480,8 @@ func _store_leg() -> void:
 	_leg_len = Vector2(k.length(), body[P_KNEE_R].distance_to(body[P_ANKLE_R]))
 
 
-## A straight kick stopped short, or thrown with the hips displaced by a reaction, folds at the
-## knee: same two-bone solution as the rig (the ankle is an absolute goal).
+## A kick stopped short, or thrown with the hips displaced by a reaction, folds at the knee:
+## same two-bone solution as the rig (the ankle is an absolute goal).
 func _fold_knee() -> void:
 	var r := body[P_HIP_R]
 	var to := body[P_ANKLE_R] - r
@@ -510,48 +519,22 @@ func _add_delta(b: HurtPoseBank, track_a: int, track_b: int, w: float) -> void:
 		body[k] += (_hit_rot * v if k < P_HIP_L else v) * w
 
 
-# --- Visual contact stop of a strike (mirror of FighterAnimator._build_strike / _contact_point) --
-#
-# The renderer stops a landing glove / foot on the opponent's surface and pulls the body
-# back by 40 % of that correction ("does not lunge as far"). That is a pure function of the
-# strike key target, the extension weight (baked per sample) and the opponent's position,
-# yaw, height and guard - all simulation state - so the proxy reproduces it exactly here.
-# The surfaces used are the opponent's LEGACY volumes (HitDetection HEAD_* / TORSO_* / LEG_*),
-# as the animator still uses them. strike_contact() is static and allocation-free, so the
-# animator can call it instead of its own copy (then visual and sim contact cannot diverge).
-
-const VOL_HEAD := 1
-const VOL_TORSO := 2
-const VOL_LEGS := 4
-const VOL_GLOVES := 8
+# --- Fit of the own strike to the opponent (StrikeContact, the same as FighterAnimator) ----
 
 ## FighterAnimator.STRIKE_XFADE.
 const STRIKE_XFADE := 0.08
 
-# Scratch: opponent contact volumes in the striker's model space.
-var _o := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO,
-		Vector3.ZERO, Vector3.ZERO, Vector3.ZERO])
-var _o_guard := 0.0
-var _o_h := 1.0
-var _c_dir := Vector3.FORWARD
-var _c_mask := 0
 
-
-func _sample_ext(b: HurtPoseBank, track: int, t: float) -> float:
-	var n := b.count[track]
-	if n <= 0:
-		return 0.0
-	var f := maxf(t, 0.0) * b.rate[track]
-	var i0 := mini(int(f), n - 1)
-	var i1 := mini(i0 + 1, n - 1)
-	var w := clampf(f - i0, 0.0, 1.0)
-	return lerpf(b.ext[b.offset[track] + i0], b.ext[b.offset[track] + i1], w)
-
-
-func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: bool, wl: float) -> void:
-	if wl <= 0.0:
-		return
-	var h: float = c.height_scale
+## Places the opponent's proxy in front of the strike: where his body is before he evades, and
+## without his reaction once this strike has landed (FighterAnimator._see_opponent).
+func _see(c: Variant, opp: Variant, s: FighterCombatState) -> bool:
+	if s.g_state != &"" or bank().fit.is_empty():
+		return false
+	if _opp == null:
+		_opp = HurtProxy.new()
+		_fit = StrikeContact.new()
+	if not _opp.evaluate(opp, null, not s.has_hit):
+		return false
 	var m: FighterMovement = c.movement
 	var om: FighterMovement = opp.movement
 	# Opponent in this fighter's local frame (Fighter._fill_opponent).
@@ -559,142 +542,58 @@ func _apply_contact(c: Variant, opp: Variant, s: FighterCombatState, body_lvl: b
 	var dz := om.z - m.z
 	var cy := cos(m.yaw)
 	var sy := sin(m.yaw)
-	var op := Vector3(dx * cy - dz * sy, 0.0, dx * sy + dz * cy)
-	var oyaw := wrapf(om.yaw - m.yaw, -PI, PI)
+	_fit.place(_opp.body, Vector3(dx * cy - dz * sy, 0.0, dx * sy + dz * cy), wrapf(om.yaw - m.yaw, -PI, PI),
+			opp.height_scale, c.height_scale)
+	_fit.guard = opp.combat.guard if not s.has_hit else (1.0 if s.hit_guard else 0.0)
+	_fit.evade = EvadeSystem.weight(opp.combat.evade_time) if opp.combat.evade != &"" else 0.0
+	return true
+
+
+func _sample_fit(b: HurtPoseBank, track: int, t: float) -> Vector4:
+	var n := b.count[track]
+	if n <= 0:
+		return Vector4.ZERO
+	var f := maxf(t, 0.0) * b.rate[track]
+	var i0 := mini(int(f), n - 1)
+	var i1 := mini(i0 + 1, n - 1)
+	return b.fit[b.offset[track] + i0].lerp(b.fit[b.offset[track] + i1], clampf(f - i0, 0.0, 1.0))
+
+
+## Moves the baked strike pose onto the opponent: hips and everything on them by the hip shift,
+## the striking limb the rest of the way, the feet by their share.
+func _apply_contact(b: HurtPoseBank, base: int, track: int, u: float, s: FighterCombatState, low: bool) -> void:
+	# The strike layer cross-fades in over STRIKE_XFADE from its start.
+	var w := _sample_fit(b, track, u) * _smooth(s.elapsed / STRIKE_XFADE)
+	if w == Vector4.ZERO:
+		return
 	var side := 0 if (s.def.limb == &"hand_l" or s.def.limb == &"foot_l") else 1
 	var kick: bool = s.def.kind == &"kick"
-	# The animator backs its actual effector goal out of the target: the baked glove / ankle.
-	var elbow: bool = s.def.limb == &"elbow_r"
-	var eff := body[(P_ANKLE_L if kick else (P_EL_L if elbow else P_FIST_L)) + side * 3]
-	var cs := strike_contact(s.def, body_lvl, wl, h, op, oyaw, opp.height_scale, opp.combat.guard, eff)
-	# The strike layer (contact included) cross-fades in over STRIKE_XFADE from its start.
-	cs *= _smooth(s.elapsed / STRIKE_XFADE)
-	if not body_lvl and s.def.zone == &"head" and opp.combat.evade != &"":
-		cs *= 1.0 - EvadeSystem.weight(opp.combat.evade_time)
-	if cs == Vector3.ZERO:
-		return
-	var hip := Vector3(cs.x, 0.0, cs.z) * StrikeData.contact_hip(s.def)
+	var o := side * 3
+	var tip := (P_ANKLE_L if kick else (P_EL_L if s.def.limb == &"elbow_r" else P_FIST_L)) + o
+	_sample(b, base + T_STANCE, 0.0, _tmp)
+	var lunge := -(_tmp[P_HIP_L] + _tmp[P_HIP_R]) * 0.5
+	_sample(b, track, 1.0, _tmp)
+	lunge += (_tmp[P_HIP_L] + _tmp[P_HIP_R]) * 0.5
+	_fit.solve(s.def, low, _tmp[(P_HIP_L if kick else P_SH_L) + o], _tmp[tip], lunge)
+	var hips := _fit.shift * w.y
+	var rest := (_fit.target - _tmp[tip] - _fit.shift) * w.x
+	var step: Vector2 = StrikeContact.SPEC[s.def.id].step
 	for k in COUNT:
-		var w := 1.0
-		if k == P_ANKLE_L or k == P_ANKLE_R or k == P_FIST_L or k == P_FIST_R:
-			w = 0.0
-		elif k == P_KNEE_L or k == P_KNEE_R or k == P_EL_L or k == P_EL_R:
-			w = 0.5
-		body[k] += hip * w
+		if k == P_ANKLE_L or k == P_ANKLE_R:
+			continue
+		body[k] += hips * (0.5 if k == P_KNEE_L or k == P_KNEE_R else 1.0)
+	for j in 2:
+		if kick and j == side:
+			continue
+		var ft := Vector3(_fit.shift.x, 0.0, _fit.shift.z) * step[j] * w.z
+		body[P_ANKLE_L + j * 3] += ft
+		body[P_KNEE_L + j * 3] += ft * 0.5
+	body[tip] += rest
 	if kick:
-		if StrikeData.straight_kick(s.def):
-			body[P_ANKLE_L + (1 - side) * 3] += hip
-			body[P_KNEE_L + (1 - side) * 3] += hip * 0.5
-		body[P_ANKLE_L + side * 3] += cs
-		body[P_KNEE_L + side * 3] += cs * 0.5
+		body[tip] += hips
+		body[P_KNEE_L + o] += hips * 0.5 + rest * 0.5
 	else:
-		body[P_FIST_L + side * 3] += cs
-		body[P_EL_L + side * 3] += cs * (1.0 if elbow else 0.5)
-
-
-## Contact correction (model space of the striker, height scale 1 units) of a strike at
-## extension weight `wl`: where the glove / foot surface first touches the opponent's target
-## zone on its way to the key target, minus the key target, times `wl`, then backed out
-## along the strike direction while still inside. ZERO when the path is clear.
-## `op` / `oyaw` = opponent position / yaw in the striker's local frame (m), `oh` its height.
-func strike_contact(def: Dictionary, body_lvl: bool, wl: float, h: float, op: Vector3, oyaw: float,
-		oh: float, oguard: float, goal_pre := Vector3.INF) -> Vector3:
-	_o_h = h
-	_o[0] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, HitDetection.HEAD_Y, HitDetection.HEAD_Z, oh) / h
-	_o[1] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, HitDetection.TORSO_Y0, 0.0, oh) / h
-	_o[2] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, HitDetection.TORSO_Y1, 0.0, oh) / h
-	for s in 2:
-		var lx := HitDetection.LEG_X if s == 0 else -HitDetection.LEG_X
-		var lz := HitDetection.LEG_Z if s == 0 else -HitDetection.LEG_Z
-		_o[3 + s * 2] = HitDetection.local_to_world(op.x, op.z, oyaw, lx, HitDetection.LEG_Y0, lz, oh) / h
-		_o[4 + s * 2] = HitDetection.local_to_world(op.x, op.z, oyaw, lx, HitDetection.LEG_Y1, lz, oh) / h
-	_o[7] = HitDetection.local_to_world(op.x, op.z, oyaw, 0.0, 1.6, 0.16, oh) / h
-	_o_guard = oguard
-	var kick: bool = def.kind == &"kick"
-	var r := (0.075 if kick else 0.055) / h
-	var fv: Vector3 = def.from
-	var from := Vector3(fv.x / h, fv.y, fv.z / h)
-	var tv: Vector3 = def.to
-	if body_lvl:
-		from.y += float(def.body_drop) * 0.5
-		tv.y += float(def.body_drop)
-	var tgt := Vector3(tv.x / h, tv.y, tv.z / h)
-	var zone: StringName = &"body" if body_lvl else def.zone
-	var centre: Vector3
-	match zone:
-		&"head":
-			_c_mask = VOL_HEAD | VOL_GLOVES
-			if def.path == &"uppercut":
-				_c_mask |= VOL_TORSO
-			centre = _o[0]
-		&"legs":
-			_c_mask = VOL_LEGS
-			var lead := 0 if _seg_dist(tgt, _o[3], _o[4]) < _seg_dist(tgt, _o[5], _o[6]) else 1
-			centre = _seg_point(tgt, _o[3 + lead * 2], _o[4 + lead * 2])
-		_:
-			_c_mask = VOL_TORSO
-			centre = _seg_point(tgt, _o[1], _o[2])
-	var end := tgt
-	_c_dir = (tgt - from).normalized()
-	if (centre - from).dot(_c_dir) < (tgt - from).length():
-		end = centre
-		_c_dir = (centre - from).normalized()
-	var cs := Vector3.ZERO
-	var cpt := Vector3.INF
-	if _touch(from, r) <= 0.0:
-		cpt = from
-	else:
-		var lo := 0.0
-		var hi := -1.0
-		for i in range(1, 13):
-			var mm := i / 12.0
-			if _touch(from.lerp(end, mm), r) <= 0.0:
-				hi = mm
-				break
-			lo = mm
-		if hi >= 0.0:
-			for i in 14:
-				var mm := (lo + hi) * 0.5
-				if _touch(from.lerp(end, mm), r) > 0.0:
-					lo = mm
-				else:
-					hi = mm
-			cpt = from.lerp(end, lo)
-	if cpt.is_finite():
-		cs = (cpt - tgt) * wl
-	# Back the goal out along the strike direction while it is still inside.
-	var goal := (goal_pre if goal_pre.is_finite() else tgt) + cs
-	var back := 0.0
-	while back < 0.4 and _touch(goal - _c_dir * back, r) < 0.0:
-		back += 0.01
-	if back > 0.0:
-		cs -= _c_dir * back
-	return cs
-
-
-func _touch(p: Vector3, r: float) -> float:
-	var h := _o_h
-	var d := INF
-	if _c_mask & VOL_HEAD:
-		d = p.distance_to(_o[0]) - HitDetection.HEAD_RADIUS / h
-	if _c_mask & VOL_TORSO:
-		d = minf(d, _seg_dist(p, _o[1], _o[2]) - HitDetection.TORSO_RADIUS / h)
-	if _c_mask & VOL_LEGS:
-		d = minf(d, _seg_dist(p, _o[3], _o[4]) - HitDetection.LEG_RADIUS / h)
-		d = minf(d, _seg_dist(p, _o[5], _o[6]) - HitDetection.LEG_RADIUS / h)
-	if _c_mask & VOL_GLOVES and _o_guard > 0.3:
-		d = minf(d, p.distance_to(_o[7]) - 0.1 / h)
-	return d - r
-
-
-static func _seg_point(p: Vector3, a: Vector3, b: Vector3) -> Vector3:
-	var ab := b - a
-	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
-	return a + ab * t
-
-
-static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
-	return p.distance_to(_seg_point(p, a, b))
+		body[P_EL_L + o] += rest * 0.5
 
 
 ## body += static delta track x w.

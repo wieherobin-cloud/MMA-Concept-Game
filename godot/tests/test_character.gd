@@ -32,7 +32,8 @@ static func effector_local(v: FighterVisual, limb: StringName) -> Vector3:
 	return p * v.height_scale
 
 
-## Measures the end-effector error of one strike at the start of its active phase.
+## Measures the end-effector error of one strike at the moment it is fully out (a strike that
+## hits nothing: StrikeContact.contact_time, inside the active phase).
 static func strike_error(v: FighterVisual, id: StringName, body: bool) -> float:
 	var def: Dictionary = StrikeData.STRIKES[id]
 	var a := CombatAnimState.new()
@@ -41,9 +42,9 @@ static func strike_error(v: FighterVisual, id: StringName, body: bool) -> float:
 	a.strike_time_scale = 1.0
 	# Run the strike from its start so the cross-fade has finished.
 	var t := 0.0
-	var t_active := float(def.startup)
-	while t < t_active - 1e-6:
-		var dt := minf(1.0 / 120.0, t_active - t)
+	var t_contact := StrikeContact.contact_time(def, 1.0)
+	while t < t_contact - 1e-6:
+		var dt := minf(1.0 / 120.0, t_contact - t)
 		t += dt
 		a.strike_time = t
 		v.update_visual(dt, 0.0, 0.0, a)

@@ -169,6 +169,13 @@ const GUARD_DECAY := 0.25
 const GUARD_POLE_TURN := 0.25
 ## Rate limit of the corrections (m/s, sim scale): 4 cm per frame at 60 Hz.
 const MAX_RATE := 2.4
+## A strike at full force takes only this share of a push against the partner's arms: they are
+## knocked aside, it keeps its line and lands where it was thrown. The arms it hits may move
+## this much faster, and come back as fast for this many frames.
+const STRIKE_GIVE := 0.05
+const KNOCK_RATE := 2.2
+const KNOCK_FRAMES := 8
+const KNOCK_SWEEPS := 3
 ## Raw node speed (m/s, sim scale) above which the rate limit is lifted: 10 cm per frame.
 const FAST_RATE := 6.0
 ## Raw elbow speed (m/s) from which an arm is left uncorrected (15 cm per frame: the authored
@@ -293,8 +300,16 @@ class Body:
 	var hreach := 0.0
 	var harm := Vector3.UP
 	var grip: Array[bool] = [false, false]
+	## Share of a push each capsule takes against a movable part of the partner (STRIKE_GIVE for
+	## a striking limb), and the nodes that a strike knocked aside in this round (bit mask).
+	var give := PackedFloat32Array()
+	var knocked := 0
+	## Frames for which each node still moves at the knock rate.
+	var knock_t := PackedByteArray()
 
 	func _init() -> void:
+		give.resize(BodyCollision.N)
+		knock_t.resize(BodyCollision.NODES)
 		a.resize(BodyCollision.N)
 		b.resize(BodyCollision.N)
 		base_a.resize(BodyCollision.N)
@@ -344,7 +359,9 @@ func resolve(va: FighterVisual, vb: FighterVisual, dt := 1.0 / 60.0) -> void:
 			_sweep_fix(true)
 			_chain(_bodies[0])
 			_chain(_bodies[1])
-			for sweep in SWEEPS - 1:
+			# An arm knocked against its own chest needs a few more rounds to settle.
+			var more := KNOCK_SWEEPS if (_bodies[0].knocked | _bodies[1].knocked) != 0 else 0
+			for sweep in SWEEPS - 1 + more:
 				_sweep_fix(false)
 				_chain(_bodies[0])
 				_chain(_bodies[1])
@@ -518,6 +535,15 @@ func _build(bd: Body) -> void:
 		mob[N_KNEE_L + s] = MOB_KNEE
 		mob[N_FOOT_L + s] = clampf((an.y - FOOT_PLANT_H) / (FOOT_FREE_H - FOOT_PLANT_H), 0.0, 1.0)
 	mob[N_HEAD] = MOB_HEAD
+	bd.give.fill(1.0)
+	bd.knocked = 0
+	var sl := v.animator.strike_limb
+	if sl >= 0:
+		var g := lerpf(1.0, STRIKE_GIVE, v.animator.strike_drive)
+		var k0 := UPPER_L + sl if sl < 2 else THIGH_L + sl - 2
+		bd.give[k0] = g
+		bd.give[k0 + 2] = g
+		bd.give[k0 + 4] = g
 	_head_reach(bd)
 	bd.shift_mob = 1.0
 	_clear(bd)
@@ -780,6 +806,19 @@ func _push(x: Body, i: int, y: Body, j: int, depth: float, nrm := Vector3.ZERO) 
 			wxa *= _head_free(x)
 		if ya == N_HEAD and yb == N_HEAD:
 			wya *= _head_free(y)
+		var gx := x.give[i]
+		var gy := y.give[j]
+		if gx != gy:
+			# A strike against an arm: the arm gives way (an upper arm only to a kick, there is
+			# little room between it and the chest).
+			if gx < gy and j >= (UPPER_L if i >= THIGH_L else FORE_L) and j <= GLOVE_R:
+				wxa *= gx
+				wxb *= gx
+				y.knocked |= (1 << ya if ya >= 0 else 0) | (1 << yb if yb >= 0 else 0)
+			elif gy < gx and i >= (UPPER_L if j >= THIGH_L else FORE_L) and i <= GLOVE_R:
+				wya *= gy
+				wyb *= gy
+				x.knocked |= (1 << xa if xa >= 0 else 0) | (1 << xb if xb >= 0 else 0)
 	var sum := wxa * wxa + wxb * wxb + wya * wya + wyb * wyb
 	if sum < 1e-3:
 		return false
@@ -1049,11 +1088,16 @@ func _limit(bd: Body, dt: float) -> void:
 		if want == Vector3.ZERO and prev == Vector3.ZERO:
 			continue
 		var dw := want - prev
-		if not jump and dw.length_squared() > step * step:
+		if bd.knocked & (1 << k):
+			bd.knock_t[k] = KNOCK_FRAMES
+		elif bd.knock_t[k] > 0:
+			bd.knock_t[k] -= 1
+		var st := step * KNOCK_RATE if bd.knock_t[k] > 0 else step
+		if not jump and dw.length_squared() > st * st:
 			bd.limited = true
 		# Where the animation itself jumps (a fast strike), a jump of the correction is not seen:
 		# the limit only smooths contacts on smoothly moving limbs.
-		var got := want if jump else prev + dw.limit_length(step)
+		var got := want if jump else prev + dw.limit_length(st)
 		if got.length_squared() < 1e-10:
 			got = Vector3.ZERO
 		else:

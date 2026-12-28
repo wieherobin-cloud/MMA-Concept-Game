@@ -329,6 +329,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	if part == HitDetection.PART_NONE:
 		return
 	s.has_hit = true
+	s.contact_share = clampf((s.elapsed - t0) / (t1 - t0), StrikeContact.SHARE_MIN, StrikeContact.SHARE_MAX)
 
 	var zone: StringName
 	if part == HitDetection.PART_HEAD:
@@ -342,6 +343,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var shooting := grapple.is_shooting(1 - attacker_index)
 	var blocked := not shooting and not evading \
 			and DefenseSystem.is_blocked(ds.guard, defender_striking, zone, dm.x, dm.z, dm.yaw, am.x, am.z)
+	s.hit_guard = blocked
 	var counter := not blocked and ((defender_striking and ds.phase == &"startup") or shooting \
 			or evading or s.evade_counter)
 

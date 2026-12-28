@@ -89,8 +89,8 @@ static func _sub(a: PackedVector3Array, b: PackedVector3Array, k := 1.0) -> Pack
 	return o
 
 
-func _put(track: int, poses: Array, rate: float, ext: Array = []) -> void:
-	_direct[track] = { poses = poses, rate = rate, ext = ext }
+func _put(track: int, poses: Array, rate: float, fits: Array = []) -> void:
+	_direct[track] = { poses = poses, rate = rate, fits = fits }
 
 
 func _bake_direct(ai: int) -> void:
@@ -170,26 +170,25 @@ func _bake_direct(ai: int) -> void:
 		var def: Dictionary = StrikeData.STRIKES[sid]
 		for lvl in 2:
 			var poses: Array = []
-			var exts: Array = []
-			var keys: PoseLibrary.StrikeKeys = v.library.strikes[sid]
-			var kick: bool = def.kind == &"kick"
-			var wind := 0.5 if kick else (0.35 if def.path == &"straight" else 0.45)
-			var recoil := FighterAnimator.RECOIL_KICK if kick else FighterAnimator.RECOIL_PUNCH
+			var fits: Array = []
+			var keys: StrikePoses.Keys = v.library.strikes[sid]
+			if lvl == 1 and keys.body != null:
+				keys = keys.body
 			a.strike = sid
 			a.level = &"body" if lvl == 1 else &"head"
 			a.strike_time_scale = 1.0
 			var t := 0.0
 			for k in 3 * STRIKE_SAMPLES + 1:
 				var u := float(k) / STRIKE_SAMPLES
-				var at := _phase_to_time(def, u)
+				var at := StrikeContact.time_at(def, 1.0, u)
 				while t < at - 1e-9:
 					var d := minf(SUB, at - t)
 					t += d
 					a.strike_time = t
 					v.update_visual(d, 0.0, 0.0, a)
 				poses.append(_body(v))
-				exts.append(FighterAnimator._strike_weights(at, float(def.startup), float(def.active), float(def.recovery), wind, keys.retract != null, recoil).y)
-			_put(base + HurtProxy.T_STRIKE + si * 2 + lvl, poses, float(STRIKE_SAMPLES), exts)
+				fits.append(keys.track.fit_at(at))
+			_put(base + HurtProxy.T_STRIKE + si * 2 + lvl, poses, float(STRIKE_SAMPLES), fits)
 			a.strike = &""
 			a.strike_time = 0.0
 			_run(v, a, 1.0)
@@ -374,18 +373,6 @@ static func _episode_fields(a: CombatAnimState, extra: int, age: float, hs0: flo
 	var stun_rem := maxf(0.0, _stun_len - age) if extra == 3 else 0.0
 	a.stun = clampf(stun_rem / 0.12, 0.0, 1.0)
 	a.stun_time = _stun_len - stun_rem if stun_rem > 0.0 else 0.0
-
-
-## Strike time (strike_time_scale 1) at phase-normalised time u (0..3).
-static func _phase_to_time(def: Dictionary, u: float) -> float:
-	var s := float(def.startup)
-	var ac := float(def.active)
-	var r := float(def.recovery)
-	if u <= 1.0:
-		return s * u
-	if u <= 2.0:
-		return s + ac * (u - 1.0)
-	return s + ac + r * (u - 2.0)
 
 
 ## Hit reaction delta track (pose - `rest`) per unit strength, ages 0..HIT_END.
@@ -573,11 +560,11 @@ func _assemble() -> HurtPoseBank:
 	var poses := 0
 	for t in total:
 		var list: Array = []
-		var exts: Array = []
+		var fits: Array = []
 		var rate := 1.0
 		if _direct.has(t):
 			list = _direct[t].poses
-			exts = _direct[t].ext
+			fits = _direct[t].fits
 			rate = _direct[t].rate
 		elif _rec.has(t):
 			var bins: Dictionary = _rec[t]
@@ -602,7 +589,7 @@ func _assemble() -> HurtPoseBank:
 			for k in first:
 				list[k] = list[first]
 		for i in list.size():
-			bank.ext.append(float(exts[i]) if i < exts.size() else 0.0)
+			bank.fit.append(fits[i] if i < fits.size() else Vector4.ZERO)
 		bank.offset[t] = poses
 		bank.count[t] = list.size()
 		bank.rate[t] = rate

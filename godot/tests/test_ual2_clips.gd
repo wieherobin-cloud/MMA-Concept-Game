@@ -4,7 +4,7 @@ extends TestCase
 ## rests as UAL1), and the MMA-relevant clips (docs/ual2_clips.md) exist, sample sanely and
 ## round-trip through FighterPose goals + FighterRig.
 
-const CHARACTER := "res://assets/characters/Superhero_Male_FullBody.gltf"
+const CHARACTER := "res://assets/characters/striker/striker.glb"
 const LIB := UalClipSampler.UAL2_SCENE_PATH
 
 ## Clips proposed for the clip layer or kept as references (docs/ual2_clips.md).

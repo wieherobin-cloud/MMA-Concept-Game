@@ -1,117 +1,131 @@
 extends SceneTree
-## Measures the character mesh around its bones (rest pose, model scale 1) to size the
-## capsule body model of BodyCollision. For every body part: the bone segment, the vertices
-## skinned mostly to that part's bones, and percentiles of their distance to the segment.
+## Measures the fighter models around their bones (rest pose, model scale 1) to size the two
+## capsule bodies: BodyCollision (render side) and HitDetection / HurtProxy (hit volumes).
 ##   Godot_v4.8-stable_win64_console.exe --headless --path godot --script res://tools/body/body_fit.gd
-## Output is a table; the radii chosen in body_collision.gd are the p70 values (soft tissue
-## compresses, the outermost vertices are muscle bulges at one side only).
+## For every capsule: percentiles of the distance between its axis and the skin that belongs to
+## its bones, per fighter, next to the radius in use. BodyCollision radii are about the median
+## to p70 (soft tissue compresses, the outermost vertices are bulges on one side only), hit
+## volumes about p75 (the capsule surface sits on the skin). `-- <model.gltf>` measures others.
 
-const BODY_SCENE := "res://assets/characters/Superhero_Male_FullBody.gltf"
-
-## Part -> [segment start bone, segment end bone (or "" = sphere), bones whose vertices count].
-const PARTS := {
-	"head": ["Head", "", ["Head"]],
-	"neck": ["neck_01", "Head", ["neck_01"]],
-	"chest": ["spine_02", "spine_03", ["spine_03", "spine_02"]],
-	"abdomen": ["spine_01", "spine_02", ["spine_01"]],
-	"pelvis": ["pelvis", "spine_01", ["pelvis"]],
-	"upperarm_l": ["upperarm_l", "lowerarm_l", ["upperarm_l"]],
-	"lowerarm_l": ["lowerarm_l", "hand_l", ["lowerarm_l"]],
-	"thigh_l": ["thigh_l", "calf_l", ["thigh_l"]],
-	"calf_l": ["calf_l", "foot_l", ["calf_l"]],
-	"foot_l": ["foot_l", "ball_l", ["foot_l", "ball_l"]],
-}
+## Part -> [axis end a, axis end b, bones whose vertices count, radius in use]. An end is a
+## point in model space or a bone name (left side; the bodies are symmetric).
+static func parts() -> Dictionary:
+	var bc := BodyCollision
+	var q := HurtProxy.REST_POINTS
+	return {
+		"collision head": [bc.REST_HEAD[0], bc.REST_HEAD[1], ["Head"], bc.RADIUS[bc.HEAD]],
+		"collision neck": ["neck_01", "Head", ["neck_01"], bc.RADIUS[bc.NECK]],
+		"collision chest": [bc.REST_CHEST[0], bc.REST_CHEST[1], ["spine_03", "spine_02"], bc.RADIUS[bc.CHEST]],
+		"collision abdomen": [bc.REST_ABDOMEN[0], bc.REST_ABDOMEN[1], ["spine_01"], bc.RADIUS[bc.ABDOMEN]],
+		"collision pelvis": [bc.REST_PELVIS[0], bc.REST_PELVIS[1], ["pelvis"], bc.RADIUS[bc.PELVIS]],
+		"collision upper arm": ["upperarm_l", "lowerarm_l", ["upperarm_l"], bc.RADIUS[bc.UPPER_L]],
+		"collision forearm": ["lowerarm_l", "hand_l", ["lowerarm_l"], bc.RADIUS[bc.FORE_L]],
+		"collision thigh": ["thigh_l", "calf_l", ["thigh_l"], bc.RADIUS[bc.THIGH_L]],
+		"collision shin": ["calf_l", "foot_l", ["calf_l"], bc.RADIUS[bc.SHIN_L]],
+		"collision foot": ["foot_l", "ball_l", ["foot_l", "ball_l"], bc.RADIUS[bc.FOOT_L]],
+		"hit head": [q[0], q[1], ["Head"], HitDetection.HEAD_R],
+		"hit neck": [q[2], q[3], ["neck_01"], HitDetection.NECK_R],
+		"hit chest": [q[4], q[5], ["spine_03", "spine_02"], HitDetection.CHEST_R],
+		"hit abdomen": [q[6], q[7], ["spine_01", "pelvis"], HitDetection.ABDOMEN_R],
+		"hit thigh": ["thigh_l", "calf_l", ["thigh_l"], HitDetection.THIGH_R],
+		"hit shin": ["calf_l", "foot_l", ["calf_l"], HitDetection.SHIN_R],
+		"hit upper arm": ["upperarm_l", "lowerarm_l", ["upperarm_l"], HitDetection.UPPER_ARM_R],
+		"hit forearm": ["lowerarm_l", "hand_l", ["lowerarm_l"], HitDetection.FOREARM_R],
+	}
 
 
 func _initialize() -> void:
-	var model := (load(BODY_SCENE) as PackedScene).instantiate() as Node3D
+	var models := OS.get_cmdline_user_args()
+	if models.is_empty():
+		for id in FighterVisual.ARCHETYPES:
+			models.append(FighterVisual.scene_path(id))
+	var table := parts()
+	var cols := {}
+	for path in models:
+		cols[path] = _measure(path, table)
+	print("%-20s %6s   %s" % ["", "in use", "  ".join(PackedStringArray(Array(models).map(
+			func(p: String) -> String: return "%-31s" % (p.get_file().get_basename() + "  p50 / p70 / p75 / p90")))) ])
+	for part: String in table:
+		var line := "%-20s %6.3f  " % [part, table[part][3]]
+		for path in models:
+			var d: PackedFloat32Array = cols[path][part]
+			line += " %.3f / %.3f / %.3f / %.3f    " % [_pct(d, 0.5), _pct(d, 0.7), _pct(d, 0.75), _pct(d, 0.9)]
+		print(line)
+	for path in models:
+		print("\n", path.get_file(), ": trunk slices")
+		for l: String in cols[path].slices:
+			print(l)
+	quit(0)
+
+
+static func _pct(d: PackedFloat32Array, q: float) -> float:
+	return d[mini(int(d.size() * q), d.size() - 1)] if d.size() > 0 else 0.0
+
+
+## Distances (sorted) of the skin to every capsule axis of `table`, weighted by nothing but the
+## even vertex spread, plus the trunk slices.
+func _measure(path: String, table: Dictionary) -> Dictionary:
+	var model := (load(path) as PackedScene).instantiate() as Node3D
 	root.add_child(model)
 	var sk := model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
-	var body: MeshInstance3D = null
-	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		if mi.name == "SuperHero_Male":
-			body = mi
 	var rest: Array[Transform3D] = []
 	rest.resize(sk.get_bone_count())
 	for i in sk.get_bone_count():
 		var p := sk.get_bone_parent(i)
 		rest[i] = sk.get_bone_rest(i) if p < 0 else rest[p] * sk.get_bone_rest(i)
-	var mesh := body.mesh as ArrayMesh
-	var arr := mesh.surface_get_arrays(0)
-	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
-	var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
-	var per := bones.size() / verts.size()
-	# Skin bone index -> skeleton bone (the skin may remap).
-	var skin := body.skin
-	var map := PackedInt32Array()
-	if skin != null:
-		for k in skin.get_bind_count():
-			var nm := skin.get_bind_name(k)
-			map.append(sk.find_bone(nm) if nm != "" else skin.get_bind_bone(k))
-	# Mesh space -> skeleton space (node transforms between them).
-	var mesh_to_sk := Transform3D.IDENTITY  # both nodes sit at the scene root with identity transforms
-	print("mesh->skeleton xf: %s   verts %d  influences %d" % [mesh_to_sk, verts.size(), per])
+	# Skin only: no hair, eyes, cloth or gloves.
+	var verts := PackedVector3Array()
 	var dom := PackedInt32Array()
-	dom.resize(verts.size())
-	for i in verts.size():
-		var best := -1
-		var bw := -1.0
-		for k in per:
-			var w := weights[i * per + k]
-			if w > bw:
-				bw = w
-				best = bones[i * per + k]
-		dom[i] = map[best] if map.size() > 0 else best
-	for part: String in PARTS:
-		var d: Array = PARTS[part]
-		var a := rest[sk.find_bone(d[0])].origin
-		var b := a if d[1] == "" else rest[sk.find_bone(d[1])].origin
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if mi.name in [&"Body", &"Face", &"SuperHero_Male"]:
+			_collect(mi, sk, verts, dom)
+	var out := {}
+	for part: String in table:
+		var d: Array = table[part]
+		var a: Vector3 = rest[sk.find_bone(d[0])].origin if d[0] is String else d[0]
+		var b: Vector3 = rest[sk.find_bone(d[1])].origin if d[1] is String else d[1]
 		var ids := PackedInt32Array()
 		for nm: String in d[2]:
 			ids.append(sk.find_bone(nm))
 		var ds := PackedFloat32Array()
-		var tmin := INF
-		var tmax := -INF
-		var cen := Vector3.ZERO
-		var bb := AABB()
-		var bb_init := false
 		for i in verts.size():
-			if not ids.has(dom[i]):
-				continue
-			var v := mesh_to_sk * verts[i]
-			cen += v
-			if not bb_init:
-				bb = AABB(v, Vector3.ZERO)
-				bb_init = true
-			else:
-				bb = bb.expand(v)
-			var ab := b - a
-			var t := 0.0 if ab.length_squared() < 1e-9 else clampf((v - a).dot(ab) / ab.length_squared(), -0.5, 1.5)
-			tmin = minf(tmin, t)
-			tmax = maxf(tmax, t)
-			var q := a + ab * clampf(t, 0.0, 1.0)
-			ds.append(v.distance_to(q))
-		if ds.is_empty():
-			print("%-11s no vertices" % part)
-			continue
-		cen /= ds.size()
+			if ids.has(dom[i]):
+				ds.append(verts[i].distance_to(Geometry3D.get_closest_point_to_segment(verts[i], a, b)))
 		ds.sort()
-		var n := ds.size()
-		print("%-11s n %5d  len %.3f  t[%.2f..%.2f]  r p50 %.3f p70 %.3f p90 %.3f max %.3f  a %s b %s  centroid %s\n             aabb %s .. %s" % [
-			part, n, a.distance_to(b), tmin, tmax, ds[n / 2], ds[n * 7 / 10], ds[n * 9 / 10], ds[n - 1],
-			a, b, cen, bb.position, bb.end])
-	slices(verts, dom, sk)
-	quit(0)
+		out[part] = ds
+	out["slices"] = _slices(verts, dom, sk)
+	model.free()
+	return out
 
 
-## Torso cross-sections: for y slices of the trunk vertices (pelvis, spine, neck, clavicles),
-## the x half width and z front / back (p95 of the slice) - for the horizontal capsules.
-static func slices(verts: PackedVector3Array, dom: PackedInt32Array, sk: Skeleton3D) -> void:
+## Vertices of one mesh and the bone that moves each of them most.
+static func _collect(mi: MeshInstance3D, sk: Skeleton3D, verts: PackedVector3Array, dom: PackedInt32Array) -> void:
+	var map := PackedInt32Array()
+	for k in mi.skin.get_bind_count():
+		var nm := mi.skin.get_bind_name(k)
+		map.append(sk.find_bone(nm) if nm != "" else mi.skin.get_bind_bone(k))
+	for s in mi.mesh.get_surface_count():
+		var arr := mi.mesh.surface_get_arrays(s)
+		var pos: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		var per := bones.size() / pos.size()
+		for i in pos.size():
+			var best := 0
+			for k in per:
+				if weights[i * per + k] > weights[i * per + best]:
+					best = k
+			verts.append(pos[i])
+			dom.append(map[bones[i * per + best]])
+
+
+## Trunk cross-sections: x half width and z front / back (p95) every 4 cm.
+static func _slices(verts: PackedVector3Array, dom: PackedInt32Array, sk: Skeleton3D) -> PackedStringArray:
 	var trunk := PackedInt32Array()
-	for nm in ["pelvis", "spine_01", "spine_02", "spine_03", "clavicle_l", "clavicle_r", "neck_01"]:
+	for nm: String in ["pelvis", "spine_01", "spine_02", "spine_03", "clavicle_l", "clavicle_r", "neck_01"]:
 		trunk.append(sk.find_bone(nm))
-	var y := 0.86
+	var out := PackedStringArray()
+	var y := 0.90
 	while y < 1.62:
 		var xs := PackedFloat32Array()
 		var zf := PackedFloat32Array()
@@ -128,8 +142,6 @@ static func slices(verts: PackedVector3Array, dom: PackedInt32Array, sk: Skeleto
 		xs.sort()
 		zf.sort()
 		zb.sort()
-		if xs.size() > 4:
-			print("  y %.2f  n %4d  half_w p95 %.3f max %.3f  front p95 %.3f  back p95 %.3f" % [y + 0.02, xs.size(),
-				xs[xs.size() * 95 / 100], xs[xs.size() - 1],
-				zf[zf.size() * 95 / 100] if zf.size() > 0 else 0.0, zb[zb.size() * 95 / 100] if zb.size() > 0 else 0.0])
-		y += 0.04
+		out.append("  y %.2f  half width %.3f  front %.3f  back %.3f" % [y + 0.02, _pct(xs, 0.95), _pct(zf, 0.95), _pct(zb, 0.95)])
+		y += 0.08
+	return out

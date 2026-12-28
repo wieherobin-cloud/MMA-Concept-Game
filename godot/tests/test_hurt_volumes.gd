@@ -89,7 +89,7 @@ func test_bank_is_baked_for_this_layout() -> void:
 	var b := HurtProxy.bank()
 	assert_eq(b.count.size(), HurtProxy.ARCH_IDS.size() * HurtProxy.TRACKS,
 			"hurt pose bank missing or stale: re-run tools/hitbox/hurt_bake.gd")
-	assert_eq(b.ext.size() * HurtProxy.COUNT * 3, b.pts.size())
+	assert_eq(b.fit.size() * HurtProxy.COUNT * 3, b.pts.size())
 	assert_eq(HurtProxy.HIT_STRIKES, StrikeData.STRIKE_IDS.size(), "HurtProxy.HIT_STRIKES")
 
 
