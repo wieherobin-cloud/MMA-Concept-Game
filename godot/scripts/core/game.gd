@@ -20,6 +20,8 @@ const DECISION_DELAY := 1.4
 const DEMO_REMATCH_DELAY := 4.0
 ## Demo mode: nobody is there to end the break, it goes on by itself after this long (s).
 const DEMO_BREAK := 7.0
+## The fight behind the title (no HUD) is one long round (s): no bell, no breaks.
+const TITLE_ROUND := 3600.0
 
 ## Hit-stop: a clean hit freezes both fighters for a few steps, by damage, so it lands with
 ## weight. Presentation only (the simulation pauses, its results do not change); presses made
@@ -193,13 +195,13 @@ func _setup_menu() -> void:
 		_update_pads()
 		if lvl >= 0:
 			set_ai_level(lvl)
-		set_fighters(r, b)
-		hud.visible = true)
+		hud.visible = true
+		set_fighters(r, b))
 	menu.demo_requested.connect(func() -> void:
 		get_tree().paused = false
+		hud.visible = true
 		set_demo(true)
-		reset_fight()
-		hud.visible = true)
+		reset_fight())
 	menu.pause_requested.connect(func() -> void:
 		Engine.time_scale = 1.0
 		menu.set_pause_info(_round_line())
@@ -208,18 +210,18 @@ func _setup_menu() -> void:
 	menu.resume_requested.connect(func() -> void: get_tree().paused = false)
 	menu.rematch_requested.connect(func() -> void:
 		get_tree().paused = false
-		reset_fight()
-		hud.visible = true)
+		hud.visible = true
+		reset_fight())
 	menu.main_menu_requested.connect(func() -> void:
 		get_tree().paused = false
+		hud.visible = false
 		set_demo(true)
-		reset_fight()
-		hud.visible = false)
+		reset_fight())
 	menu.quit_requested.connect(func() -> void: get_tree().quit())
+	hud.visible = false
 	set_demo(true)
 	reset_fight()
 	menu.show_title()
-	hud.visible = false
 
 
 func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
@@ -287,7 +289,9 @@ func reset_fight() -> void:
 	combat.grapple.cage_inradius = Arena.CAGE_INRADIUS
 	reset_positions()
 	rounds.round_seconds = FightManager.ROUND_SECONDS
-	if _round_seconds > 0.0:
+	if not hud.visible:
+		rounds.round_seconds = TITLE_ROUND
+	elif _round_seconds > 0.0:
 		rounds.round_seconds = _round_seconds
 	elif menu:
 		rounds.round_seconds = menu.settings.round_minutes * 60.0

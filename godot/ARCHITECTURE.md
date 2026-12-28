@@ -312,6 +312,8 @@ Wiring (in `Game`): the menu never touches the tree's pause state; Game sets
 `get_tree().paused = true` on `pause_requested` and `false` on resume, rematch, fight and main
 menu. The fight nodes keep PROCESS_MODE_INHERIT, so they stop while paused. The game starts on
 the title over an AI-vs-AI demo; `fight_requested` replaces the demo with the chosen fight.
+That demo is one long round without a bell (`TITLE_ROUND`). `reset_fight()` knows it by the
+hidden HUD, so set `hud.visible` before calling it.
 The results screen opens 3.5 s after the result panel. The menu is not created with
 `--nomenu`, `--smoke`, `--benchmark` or `--demo`.
 

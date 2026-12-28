@@ -44,9 +44,9 @@ func _ready() -> void:
 	game._round_seconds = _len
 	game._fight_seed = int(args.get("--qa-seed", "7")) - 1
 	game.ai_level = AIStyles.Level.EASY
+	game.hud.visible = true
 	game.set_demo(true)
 	game.set_fighters(StringName(args.get("--qa-red", "striker")), StringName(args.get("--qa-blue", "wrestler")))
-	game.hud.visible = true
 	match what:
 		"flow":
 			await _flow()

@@ -65,7 +65,7 @@ func test_menu_rematch_resets() -> void:
 
 
 func test_menu_main_menu_returns_to_demo() -> void:
-	_section("main_menu", 4)
+	_section("main_menu", 5)
 
 
 func test_results_menu_and_stats_after_ko() -> void:
@@ -293,6 +293,7 @@ static func _rounds(g: Game) -> void:
 	var r := g.rounds
 	var minutes := g.menu.settings.round_minutes
 	g.menu.settings.round_minutes = 5
+	g.hud.visible = false  # as on the title
 	g.menu.fight_requested.emit(&"striker", &"wrestler", &"p2", -1)
 	_check("rounds", "length_from_the_menu", r.round_seconds == 300.0, str(r.round_seconds))
 	g.menu.settings.round_minutes = minutes
@@ -403,6 +404,7 @@ static func _main_menu(tree: SceneTree, g: Game) -> void:
 	g.menu.main_menu_requested.emit()
 	_check("main_menu", "back_to_the_demo", g.ai_red != null)
 	_check("main_menu", "hud_hidden", not g.hud.visible)
+	_check("main_menu", "no_bell_behind_the_title", g.rounds.round_seconds == Game.TITLE_ROUND, str(g.rounds.round_seconds))
 	_check("main_menu", "unpaused", not tree.paused)
 	# The demo's finish schedules a demo rematch, not the results menu.
 	g._on_combat_event(_ev(&"ko", 0, &"cross"))
