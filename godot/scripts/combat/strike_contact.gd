@@ -164,7 +164,7 @@ func aim_point(what: StringName) -> Vector3:
 		&"ribs":
 			return ab.lerp(ch, 0.15)
 		&"side":
-			return ab.lerp(ch, 0.35)
+			return ab.lerp(ch, 0.25)
 	return body[HurtProxy.P_ABD_A].lerp(ab, 0.75)  # belly
 
 

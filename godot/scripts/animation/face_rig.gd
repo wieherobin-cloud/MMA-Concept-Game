@@ -78,14 +78,22 @@ func update(dt: float, anim: CombatAnimState, rig: FighterRig, model: Transform3
 	pain = lerpf(pain, hurt, 1.0 - exp(-(26.0 if hurt > pain else 5.0) * dt))
 	# A blink is fast by itself; everything else eases.
 	blink = maxf(lid, lerpf(blink, lid, 1.0 - exp(-speed * dt))) if lid < blink else lerpf(blink, lid, 1.0 - exp(-45.0 * dt))
-	var show_blink := clampf(blink, 0.0, 1.0 - PAIN_LIDS * pain)
+	show_expression(blink, pain)
+	_look(dt, anim, rig, model)
+
+
+## Puts an expression on the face (0..1 each).
+func show_expression(lid: float, grimace: float) -> void:
+	var show_blink := clampf(lid, 0.0, 1.0 - PAIN_LIDS * grimace)
+	var fresh := absf(show_blink - _shown.x) > 0.004 or absf(grimace - _shown.y) > 0.004
+	if fresh and eyes != null:
+		eyes.set_shader_parameter("shut", clampf(show_blink + PAIN_LIDS * grimace, 0.0, 1.0))
 	if absf(show_blink - _shown.x) > 0.004:
 		head.set_blend_shape_value(_i_blink, show_blink)
 		_shown.x = show_blink
-	if absf(pain - _shown.y) > 0.004:
-		head.set_blend_shape_value(_i_pain, pain)
-		_shown.y = pain
-	_look(dt, anim, rig, model)
+	if absf(grimace - _shown.y) > 0.004:
+		head.set_blend_shape_value(_i_pain, grimace)
+		_shown.y = grimace
 
 
 ## 0..1 pain from the last clean hit: snaps in, fades over half a second or more.

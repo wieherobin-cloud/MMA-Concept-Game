@@ -5,6 +5,8 @@ render_mode cull_back, depth_draw_opaque;
 uniform vec3 iris_color : source_color = vec3(0.25, 0.14, 0.06);
 // Gaze in radians: x to the fighter's left, y up.
 uniform vec2 gaze = vec2(0.0);
+// How far the lids are shut: the eyeball draws back behind them, so that it never shows through.
+uniform float shut : hint_range(0.0, 1.0) = 0.0;
 uniform float redness : hint_range(0.0, 1.0) = 0.25;
 
 float hash(vec2 p) {
@@ -16,6 +18,12 @@ float noise(vec2 p) {
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+void vertex() {
+	// The corners lie under the lids: they stay clear of the skin around the opening.
+	float side = abs((UV.x - 0.5) * 2.0 * 1.75);
+	VERTEX -= NORMAL * (0.0014 * smoothstep(0.45, 0.85, side) + 0.0016 * shut);
 }
 
 void fragment() {
