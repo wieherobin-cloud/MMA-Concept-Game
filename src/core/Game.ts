@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { DummyController, type DummyMode } from '../ai/DummyController';
+import { CombatSystem, type CombatEvent } from '../combat/CombatSystem';
+import { resolveTiming, STRIKES } from '../combat/StrikeSystem';
 import { Fighter } from '../fighter/Fighter';
 import { ARCHETYPES, type ArchetypeId } from '../fighter/FighterAttributes';
 import { separateFightersInBounds } from '../fighter/FighterMovement';
@@ -6,15 +9,18 @@ import { PerformanceMonitor } from '../ui/PerformanceMonitor';
 import { UIManager } from '../ui/UIManager';
 import { Arena } from '../world/Arena';
 import { CameraController } from '../world/CameraController';
+import { ImpactEffects } from '../world/ImpactEffects';
 import { GameLoop } from './GameLoop';
 import { InputManager } from './InputManager';
+import { writePlayerCommands } from './PlayerController';
 import { QUALITY_PRESETS, type QualityLevel, type QualityPreset, loadQuality, saveQuality } from './QualitySettings';
 
 const START_SEPARATION = 3.0;
 
 /**
  * Composition root: owns renderer, scene, systems and the fixed-step loop.
- * Phase 1 scope: arena, two fighters, movement, camera, performance monitoring.
+ * Phase 1: arena, two fighters, movement, camera, performance monitoring.
+ * Phase 2: striking, hit detection, blocking/dodging, health and stamina (CombatSystem).
  */
 export class Game {
   renderer!: THREE.WebGLRenderer;
@@ -26,12 +32,17 @@ export class Game {
   readonly ui: UIManager;
   readonly loop: GameLoop;
   readonly fighterMaterial: THREE.MeshStandardMaterial;
+  readonly combat = new CombatSystem();
+  readonly dummy = new DummyController();
+  readonly impacts = new ImpactEffects();
   red!: Fighter;
   blue!: Fighter;
   quality: QualityPreset;
   p2Manual = true;
   /** Elapsed simulation time (s). */
   simTime = 0;
+  /** Debug: freezes the simulation (rendering and animation continue). */
+  paused = false;
 
   private readonly hemi: THREE.HemisphereLight;
   private readonly key: THREE.DirectionalLight;
@@ -82,7 +93,10 @@ export class Game {
       onTogglePerf: () => this.perf.toggle(),
       onToggleP2Control: (on) => (this.p2Manual = on),
       onResetPositions: () => this.resetPositions(),
+      onDummyMode: (m) => this.setDummyMode(m),
     });
+    this.scene.add(this.impacts.group);
+    this.combat.on(this.onCombatEvent);
     this.ui.setQuality(this.quality.level);
 
     this.input.onPress('F3', () => this.perf.toggle());
@@ -111,11 +125,61 @@ export class Game {
     this.resetPositions();
   }
 
+  /** Reset positions and combat state (health, stamina, strikes). */
   resetPositions(): void {
+    this.red.combat.reset();
+    this.blue.combat.reset();
     this.red.movement.reset(-START_SEPARATION / 2, 0, Math.PI / 2);
     this.blue.movement.reset(START_SEPARATION / 2, 0, -Math.PI / 2);
     this.cameraCtl.reset();
   }
+
+  /**
+   * Debug/testing: freeze the red fighter at `elapsed` seconds into a strike so its pose can
+   * be inspected. Pauses the simulation; call resume() to continue.
+   */
+  debugPoseStrike(id: import('../combat/StrikeSystem').StrikeId, elapsed: number): void {
+    const c = this.red.combat;
+    const def = STRIKES[id];
+    const t = resolveTiming(def, 75, 1, false, { startup: 0, active: 0, recovery: 0 });
+    c.strike.start(def, def.target, t, this.simTime, false);
+    c.strike.elapsed = elapsed;
+    this.paused = true;
+  }
+
+  resume(): void {
+    this.paused = false;
+  }
+
+  setDummyMode(mode: DummyMode): void {
+    this.dummy.mode = mode;
+  }
+
+  private readonly onCombatEvent = (e: Readonly<CombatEvent>): void => {
+    const attackerIdx = e.attacker === this.red.combat ? 0 : 1;
+    const name = e.strike?.name ?? '';
+    const now = this.simTime;
+    switch (e.type) {
+      case 'hit': {
+        const region = e.region === 'legL' ? 'left leg' : e.region === 'legR' ? 'right leg' : e.region;
+        const tag = e.blocked ? 'blocked' : e.counter ? 'COUNTER' : 'landed';
+        this.ui.showEvent(attackerIdx, `${name} ${tag} · ${region} −${e.damage.toFixed(1)}`, now, e.blocked ? 'block' : 'hit');
+        this.impacts.spawn(e.x, e.y, e.z, e.blocked, e.damage / 12);
+        break;
+      }
+      case 'miss':
+        this.ui.showEvent(attackerIdx, `${name} missed`, now, 'miss');
+        break;
+      case 'evaded':
+        this.ui.showEvent(attackerIdx === 0 ? 1 : 0, `Evaded ${name} — counter!`, now, 'info');
+        break;
+      case 'feint':
+        this.ui.showEvent(attackerIdx, `Feint`, now, 'info');
+        break;
+      default:
+        break;
+    }
+  };
 
   setQuality(level: QualityLevel): void {
     this.quality = QUALITY_PRESETS[level];
@@ -179,13 +243,16 @@ export class Game {
 
   // ---------------------------------------------------------------------------
   private readonly fixedUpdate = (dt: number): void => {
+    if (this.paused) return;
     this.simTime += dt;
     const input = this.input;
     this.cameraCtl.getGroundBasis(this.basisR, this.basisF);
 
-    // Player (red): WASD, screen-relative.
+    // Player (red): WASD, screen-relative, plus combat keys.
     input.readMoveAxes(this.axes, 'KeyW', 'KeyS', 'KeyA', 'KeyD');
     this.writeIntent(this.red, this.axes.x, this.axes.y, input.isDown('ShiftLeft') || input.isDown('ShiftRight'));
+    writePlayerCommands(input, this.red.combat.commands, this.red.movement, this.red.intent.x, this.red.intent.z);
+    this.dummy.update(this.simTime, this.blue.combat, this.red.combat);
 
     // Opponent (blue): debug arrow keys until the AI arrives in phase 4.
     if (this.p2Manual) {
@@ -195,9 +262,15 @@ export class Game {
       this.writeIntent(this.blue, 0, 0, false);
     }
 
+    const a = this.red.combat;
+    const b = this.blue.combat;
+    this.combat.preStep(this.simTime, a, b);
     this.red.fixedUpdate(dt, this.blue);
     this.blue.fixedUpdate(dt, this.red);
+    this.combat.displace(dt, a, b);
     separateFightersInBounds(this.red.movement, this.blue.movement, this.arena.bounds);
+    this.combat.postStep(dt, this.simTime, a, b);
+    input.clearPressed();
   };
 
   private writeIntent(f: Fighter, sx: number, sy: number, fast: boolean): void {
@@ -215,6 +288,8 @@ export class Game {
     this.blue.render(alpha, frameDt);
     this.cameraCtl.update(frameDt, this.red.getRenderPosition(this.posA), this.blue.getRenderPosition(this.posB));
     this.arena.update(this.renderTime);
+    this.impacts.update(frameDt);
+    this.ui.update(this.renderTime, this.red, this.blue);
     const t1 = performance.now();
     this.renderer.render(this.scene, this.cameraCtl.camera);
     const t2 = performance.now();
@@ -228,6 +303,7 @@ export class Game {
     this.red.dispose();
     this.blue.dispose();
     this.arena.dispose();
+    this.impacts.dispose();
     this.fighterMaterial.dispose();
     this.perf.dispose();
     this.ui.dispose();

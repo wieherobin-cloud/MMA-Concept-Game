@@ -55,6 +55,8 @@ const browser = await chromium.launch(
         // Software WebGL. MMA_E2E_CHANNEL (e.g. msedge) uses an installed browser instead of
         // Playwright's downloaded headless shell.
         ...(process.env.MMA_E2E_CHANNEL ? { channel: process.env.MMA_E2E_CHANNEL } : {}),
+        // MMA_E2E_EXECUTABLE: a specific Chromium binary (e.g. a pre-installed one in CI/cloud).
+        ...(process.env.MMA_E2E_EXECUTABLE ? { executablePath: process.env.MMA_E2E_EXECUTABLE } : {}),
         args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'],
       },
 );

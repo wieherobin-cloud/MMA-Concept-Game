@@ -9,6 +9,8 @@ const GAME_KEYS = new Set([
 
 export class InputManager {
   private readonly down = new Set<string>();
+  /** Keys pressed (not repeats) since the last clearPressed(): edge input for the fixed step. */
+  private readonly pressed = new Set<string>();
   private readonly pressedListeners = new Map<string, () => void>();
 
   constructor(private readonly target: Window = window) {
@@ -19,6 +21,16 @@ export class InputManager {
 
   isDown(code: string): boolean {
     return this.down.has(code);
+  }
+
+  /** True if the key was pressed since the last clearPressed(). */
+  wasPressed(code: string): boolean {
+    return this.pressed.has(code);
+  }
+
+  /** Call after each fixed simulation step that consumed edge input. */
+  clearPressed(): void {
+    this.pressed.clear();
   }
 
   /** Register a one-shot action fired on key press (not repeat). One handler per key. */
@@ -54,6 +66,7 @@ export class InputManager {
     this.target.removeEventListener('keyup', this.onKeyUp);
     this.target.removeEventListener('blur', this.onBlur);
     this.down.clear();
+    this.pressed.clear();
     this.pressedListeners.clear();
   }
 
@@ -62,6 +75,7 @@ export class InputManager {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
     if (GAME_KEYS.has(e.code)) e.preventDefault();
     if (!e.repeat) {
+      this.pressed.add(e.code);
       const handler = this.pressedListeners.get(e.code);
       if (handler) handler();
     }
