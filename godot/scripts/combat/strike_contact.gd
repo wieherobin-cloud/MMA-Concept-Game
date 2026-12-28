@@ -60,6 +60,11 @@ const FRONT_BLEND := 0.25
 ## may lie.
 const TOUCH_RANGE := 0.5
 const TOUCH_PAST := 0.1
+## Ball of the foot from the ankle at the contact of a push kick (striker's model space, m) and
+## its radius: the torso leans over the heel, so the toes may touch first.
+const TOE_IDS: Array[StringName] = [&"front_kick"]
+const TOE := Vector3(-0.02, 0.21, 0.075)
+const TOE_R := 0.04
 ## Raised arms stop a strike at most this far short of the spot it is thrown at (m). A kick
 ## meets them with the whole shin: tested this far up from its contact point (m).
 const GUARD_RANGE := 0.24
@@ -287,6 +292,8 @@ func solve(def: Dictionary, body_level: bool, root: Vector3, tip: Vector3, lunge
 	else:
 		dir = Vector3(sd.x * sgn, sd.y, sd.z).normalized()
 	var back := touch_back(aim, dir, radius, mask & ~M_ARMS)
+	if TOE_IDS.has(def.id):
+		back = maxf(back, touch_back(aim + TOE / h, dir, TOE_R / h, mask & ~M_ARMS))
 	var gw := smoothstep(GUARD_FROM, GUARD_TO, guard) if mask & M_ARMS else 0.0
 	var up := float(spec.up) / h
 	if gw > 0.0:

@@ -174,68 +174,25 @@ func test_strike_snap_and_guard_return() -> void:
 	v.free()
 
 
-## Gap between the glove (or foot) surface and the opponent's hurt volume over the active
-## phase, with the opponent at several distances (negative = inside the opponent).
-func test_strikes_stop_on_the_opponent() -> void:
-	var v := _make(&"striker", false)
-	var worst := INF
-	var short := -INF
-	for dist: float in [0.7, 0.85, 1.0, 1.15]:
-		var line := "  opponent at %.2f m:" % dist
-		for id: StringName in [&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut", &"head_kick", &"body_kick"]:
-			var def: Dictionary = StrikeData.STRIKES[id]
-			var a := CombatAnimState.new()
-			set_opp(a, dist)
-			_settle(v, a, 20)
-			a.strike = id
-			a.strike_time_scale = 1.0
-			var t := 0.0
-			var t_a := float(def.startup) + float(def.active)
-			var gap := INF
-			while t < t_a:
-				t += 1.0 / 120.0
-				a.strike_time = t
-				v.update_visual(1.0 / 120.0, 0.0, 0.0, a)
-				if t >= float(def.startup) - 0.02:
-					gap = minf(gap, _gap(v, def, dist))
-			line += " %s %+.3f" % [id, gap]
-			if dist <= 1.0:
-				worst = minf(worst, gap)
-			if dist <= 0.85:
-				short = maxf(short, gap)
-			a.strike = &""
-			_settle(v, a, 30)
-		print(line)
-	print("  deepest penetration (opponent at 0.7-1.0 m): %.3f m" % worst)
-	print("  largest gap left at 0.7-0.85 m (should land, not stop short): %.3f m" % short)
-	assert_gt(worst, -0.03, "strikes stop on the opponent (deepest %.3f m)" % worst)
-	assert_lt(short, 0.03, "strikes in range land on the target (largest gap %.3f m)" % short)
-	v.free()
-
-
-## Signed gap of the strike's end effector to the opponent's head and torso (sim metres):
-## positive = clear, negative = depth past the entry surface along the strike direction
-## (from -> to), so a fist that went through the head reads deeply negative.
-static func _gap(v: FighterVisual, def: Dictionary, dist: float) -> float:
-	var kick: bool = def.kind == &"kick"
-	var p := TC.effector_local(v, def.limb)
-	var r_eff := 0.07 if kick else 0.055
-	var d := (Vector3(def.to) - Vector3(def.from)).normalized()
-	var head := Vector3(0.0, HitDetection.HEAD_Y, dist - HitDetection.HEAD_Z)
-	var g := _entry_gap(p, head, d, HitDetection.HEAD_RADIUS + r_eff)
-	if p.y > HitDetection.TORSO_Y0 - r_eff and p.y < HitDetection.TORSO_Y1 + r_eff:
-		var torso := Vector3(0.0, clampf(p.y, HitDetection.TORSO_Y0, HitDetection.TORSO_Y1), dist)
-		g = minf(g, _entry_gap(p, torso, d, HitDetection.TORSO_RADIUS + r_eff))
-	return g
-
-
-static func _entry_gap(p: Vector3, c: Vector3, d: Vector3, r: float) -> float:
-	var rel := c - p
-	var along := rel.dot(d)
-	var lat := (rel - d * along).length()
-	if lat >= r:
-		return p.distance_to(c) - r
-	return along - sqrt(r * r - lat * lat)
+## Every strike in the real simulation against a drawn opponent, at a close and a normal
+## distance: in the step of the hit its surface lies on his skin, not short of it and not in him.
+func test_strikes_land_on_the_opponent() -> void:
+	var probe := StrikeProbe.new()
+	var root := (Engine.get_main_loop() as SceneTree).root
+	var hits := 0
+	for id: StringName in StrikeData.STRIKE_IDS:
+		for d: float in [0.75, 0.9, 1.0]:
+			for blue: StringName in [&"wrestler", &"bjj"]:
+				var o := probe.measure(root, id, &"striker", blue, d)
+				if not o.hit:
+					continue
+				hits += 1
+				if absf(o.gap) > 0.025:
+					print("  ", o.text)
+				assert_gt(o.gap, -0.045, "%s into %s at %.2f m stops on the skin (%.3f m)" % [id, blue, d, o.gap])
+				assert_lt(o.gap, 0.03, "%s against %s at %.2f m reaches the skin (%.3f m)" % [id, blue, d, o.gap])
+	print("  %d of %d strikes hit" % [hits, StrikeData.STRIKE_IDS.size() * 6])
+	assert_gt(hits, StrikeData.STRIKE_IDS.size() * 5, "strikes in range hit (%d)" % hits)
 
 
 ## Hybrid clip layer (UAL1 in goal space): KO fall, hit recoil and idle stay continuous,
