@@ -4,7 +4,7 @@ extends RefCounted
 ## Pure static functions and constants, no allocations. State lives in FighterCombatState.
 ##
 ## Head: short-term "daze"
-##   Each clean head hit adds daze = damage x clamp(damage / DAZE_REF, 0.5, 1.4), so heavy
+##   Each clean head hit adds daze = damage x clamp(damage / DAZE_REF, 0.5, 1.45), so heavy
 ##   shots count for much more than jabs. Counters add x DAZE_COUNTER_MUL. Hits of at least
 ##   DAZE_RESET_GAIN restart the recovery delay; after DAZE_DELAY s daze falls by
 ##   DAZE_DECAY/s x attribute_modifier(recovery).
@@ -14,8 +14,10 @@ extends RefCounted
 ##   - daze >= KNOCKDOWN on a clean head hit of >= DOWN_MIN_DAMAGE: knocked down backwards.
 ##   - Head health at 0 is not the end: he is rocked once, and from then on every hard clean
 ##     head hit knocks him out.
-## Knockout: one hard, clean head hit (>= KO_MIN_DAMAGE after every modifier; no jab, no short
-##   punch and nothing through the guard gets there) whose power reaches what he can still take.
+## Knockout: one hard, clean head hit (>= KO_MIN_DAMAGE after every modifier: a cross, hook,
+##   uppercut, elbow or kick with some strength behind it; short punches in the clinch and on the
+##   ground, hits through the guard and jabs do not get there, only a perfect counter jab out of
+##   a slip does) whose power reaches what he can still take.
 ##   - ko_power: damage (the strike, power, momentum, tiredness of the attacker, counter bonus)
 ##     x how squarely it lands (KO_SPOT_MIN..MAX, HitDetection.head_flush) x KO_COUNTER_MUL on
 ##     a counter.
@@ -25,6 +27,9 @@ extends RefCounted
 ##   - BIG_SHOT of the limit is a knockdown. Daze at KO knocks out as well, on a hard hit.
 ##   The same for both corners, player or AI: nothing here knows who controls a fighter, and
 ##   nothing is rolled.
+##   Light hits never knock out, but the referee stops a beating (&"tko"): STAND_TKO_HITS clean
+##   head hits in a row on an empty head while he neither strikes, covers up, dodges nor grapples
+##   (unanswered), none more than STAND_TKO_WINDOW s after the last.
 ## Body
 ##   Clean body hits that take body health below 50 or 25, or hit for >= BODY_HURT_DAMAGE
 ##   while below 50, double the fighter over for BODY_HURT_TIME s (not again within
@@ -63,12 +68,12 @@ extends RefCounted
 ##   clean hits of at least GROUND_TKO_DAMAGE while he does not cover up (ground_hurt), none more
 ##   than GROUND_TKO_WINDOW s after the last. Recovering or improving position (GrappleSystem)
 ##   starts the count again.
-## The KO, BIG_SHOT, GETUP_GUARD and GROUND_TKO numbers are balance assumptions (the
+## The KO, BIG_SHOT, GETUP_GUARD, STAND_TKO and GROUND_TKO numbers are balance assumptions (the
 ##   specification has none), checked with tests/ko_report.gd: docs/ko_auswertung.md.
 
 const DAZE_REF := 10.0
 ## Cap on the heavy-shot weighting (a clean head kick: rocked, a second one: knockdown).
-const DAZE_MAX_WEIGHT := 1.4
+const DAZE_MAX_WEIGHT := 1.45
 const DAZE_COUNTER_MUL := 1.2
 const DAZE_RESET_GAIN := 4.0
 const DAZE_DELAY := 1.5
@@ -81,10 +86,10 @@ const KNOCKDOWN_CHIN_LOSS := 0.1
 const DOWN_MIN_DAMAGE := 6.0
 
 ## Least damage of a knockout (jab 4, cross 8, hooks 10 to 12, head kick 20 before modifiers).
-const KO_MIN_DAMAGE := 8.0
+const KO_MIN_DAMAGE := 7.0
 ## Power a fresh, alert fighter of average head defence (attribute modifier 1.0) takes.
-const KO_LIMIT := 32.0
-const KO_COUNTER_MUL := 1.2
+const KO_LIMIT := 34.0
+const KO_COUNTER_MUL := 1.1
 const KO_SPOT_MIN := 0.8
 const KO_SPOT_MAX := 1.2
 ## Share of the limit left with an empty head; lost with no stamina; lost when dazed up to the
@@ -138,6 +143,10 @@ const GETUP_GUARD := 2.5
 ## The winner starts celebrating this long after the fight ends, over CELEBRATE_RAMP s.
 const CELEBRATE_DELAY := 1.2
 const CELEBRATE_RAMP := 0.8
+## Clean head hits in a row on an empty head without any answer, on the feet: TKO, however light
+## they are. The count runs out after STAND_TKO_WINDOW s without one.
+const STAND_TKO_HITS := 8
+const STAND_TKO_WINDOW := 3.0
 ## Clean hits in a row on a helpless grounded fighter: TKO. Weaker hits do not count, and the
 ## count runs out after GROUND_TKO_WINDOW s without one.
 const GROUND_TKO_HITS := 3
@@ -248,6 +257,12 @@ static func step(s: FighterCombatState, dt: float, h: HealthZones) -> bool:
 		s.ground_hurt_left -= dt
 		if s.ground_hurt_left <= 0.0:
 			s.ground_hurt = 0
+	if s.unanswered > 0 and not s.ko:
+		s.unanswered_left -= dt
+		# He strikes, covers up, dodges or grapples: he is still in the fight.
+		if s.unanswered_left <= 0.0 or s.strike != &"" or s.evade != &"" or s.g_action != &"" or s.g_state != &"" \
+				or s.guard >= DefenseSystem.BLOCK_THRESHOLD or s.down_state != &"":
+			s.unanswered = 0
 	if h.head > 0.0:
 		s.head_out = false
 	s.rocked = is_rocked(s, h.head)
@@ -309,7 +324,7 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 		if gain >= DAZE_RESET_GAIN:
 			s.daze_delay = DAZE_DELAY
 		var c := chin(s, h.head)
-		if hard and (share >= 1.0 or s.daze >= KO * c):
+		if hard and (share >= 1.0 or h.head <= 0.0 or s.daze >= KO * c):
 			# Doubled over (body hurt) or stunned when the head shot lands: he folds forward and
 			# falls face down. Visual only (fall_kind drives the animation / hurt volumes).
 			var face_down := s.body_hurt > 0.0 or s.stun > 0.0
@@ -324,9 +339,17 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 					return _knock_out(s, &"back", &"tko", true)
 				if s.ground_hurt == 1:
 					return &"rocked"
-		elif s.getup_guard <= 0.0 and (share >= BIG_SHOT or (s.daze >= KNOCKDOWN * c and damage >= DOWN_MIN_DAMAGE)):
-			var down_for := clampf(DOWN_BASE + 0.08 * (s.daze - KNOCKDOWN * c), DOWN_BASE, DOWN_MAX)
-			return _knock_down(s, flash_kind(strike, counter), down_for, c, true)
+			return &"rocked" if not was_rocked and is_rocked(s, h.head) else &""
+		if h.head <= 0.0:
+			s.unanswered += 1
+			s.unanswered_left = STAND_TKO_WINDOW
+			if s.unanswered >= STAND_TKO_HITS:
+				return _knock_out(s, &"back", &"tko")
+		if share >= BIG_SHOT or (s.daze >= KNOCKDOWN * c and damage >= DOWN_MIN_DAMAGE):
+			if s.getup_guard <= 0.0:
+				var down_for := clampf(DOWN_BASE + 0.08 * (s.daze - KNOCKDOWN * c), DOWN_BASE, DOWN_MAX)
+				return _knock_down(s, flash_kind(strike, counter), down_for, c, true)
+			s.daze = maxf(s.daze, ROCKED * c)
 		if not was_rocked and is_rocked(s, h.head):
 			return &"rocked"
 		return &""

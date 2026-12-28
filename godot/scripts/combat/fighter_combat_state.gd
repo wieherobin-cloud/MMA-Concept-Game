@@ -133,6 +133,10 @@ var knockdowns: int = 0
 var getup_guard: float = 0.0
 ## Head health reached 0 (and he was rocked for it).
 var head_out: bool = false
+## Clean head hits in a row on the empty head without an answer from him, on the feet
+## (DamageSystem, the referee), and the seconds left until the count runs out.
+var unanswered: int = 0
+var unanswered_left: float = 0.0
 ## &"" standing, &"falling", &"down", &"getting_up".
 var down_state: StringName = &""
 var down_timer: float = 0.0
@@ -257,6 +261,8 @@ func reset() -> void:
 	knockdowns = 0
 	getup_guard = 0.0
 	head_out = false
+	unanswered = 0
+	unanswered_left = 0.0
 	down_state = &""
 	down_timer = 0.0
 	prev_down_timer = 0.0

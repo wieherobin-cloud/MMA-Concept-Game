@@ -1,7 +1,7 @@
 extends SceneTree
 ## How do fights end? AI-vs-AI fights over every archetype pair and difficulty, sorted by the
-## cause of the finish (KO by a hard or a light hit, third knockdown, stoppage on the ground,
-## submission, points), with the hit that ended it and the knockdowns on the way.
+## cause of the finish (KO by a hard or a light hit, third knockdown, stoppage on the feet or on the
+## ground, submission, points), with the hit that ended it and the knockdowns on the way.
 ##   Godot --headless --path godot --script res://tests/ko_report.gd [-- fights=N]
 ## Options: fights=N per pairing and difficulty (default 4: 108 fights, about a minute),
 ##   time=S time limit (180), level=0|1|2 one difficulty only, csv=PATH also writes one line per
@@ -10,14 +10,17 @@ extends SceneTree
 ## Fighters, seeds and corners are the same in every run, so two versions can be compared.
 
 const IDS: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
-## A hit below this is a light one here, whatever the rules say (so old versions compare).
-const HARD_DAMAGE := 8.0
+## A knockout hit / a knockdown head hit below this is a light one here, whatever the rules say (so
+## old versions compare).
+const HARD_DAMAGE := 7.0
+const HARD_DOWN_DAMAGE := 6.0
 const FIELDS: Array[String] = ["red", "blue", "level", "seed", "time", "cause", "winner", "strike",
 	"damage", "counter", "head_before", "stamina_before", "rocked", "downs", "min_feet", "down_light"]
 const CAUSES := {
 	"ko_hard": "KO, hard clean hit",
 	"ko_light": "KO, light hit (below %.0f damage)" % HARD_DAMAGE,
 	"tko_downs": "TKO, third knockdown",
+	"tko_stand": "TKO, stopped on the feet",
 	"tko_ground": "TKO, stopped on the ground",
 	"submission": "Submission",
 	"points": "No finish (time limit)",
@@ -92,12 +95,14 @@ func _fight(red: StringName, blue: StringName, level: int, seed: int, limit: flo
 				var d := 1 - e.attacker
 				r.downs += 1
 				r.min_feet = minf(r.min_feet, duel.time - up_since[d])
-				if e.zone == &"head" and e.damage < HARD_DAMAGE * 0.75:
+				if e.zone == &"head" and e.damage < HARD_DOWN_DAMAGE:
 					r.down_light += 1
 			elif e.type == &"ko" or e.type == &"tko":
 				var l := 1 - e.attacker
 				if e.type == &"tko":
-					r.cause = "tko_ground" if ground else "tko_downs"
+					r.cause = "tko_ground" if ground else "tko_stand"
+					if both[l].combat.knockdowns >= DamageSystem.MAX_KNOCKDOWNS:
+						r.cause = "tko_downs"
 				else:
 					r.cause = "ko_hard" if e.damage >= HARD_DAMAGE else "ko_light"
 				r.strike = e.strike
