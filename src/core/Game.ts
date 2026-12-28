@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Fighter } from '../fighter/Fighter';
 import { ARCHETYPES, type ArchetypeId } from '../fighter/FighterAttributes';
-import { separateFighters } from '../fighter/FighterMovement';
+import { separateFightersInBounds } from '../fighter/FighterMovement';
 import { PerformanceMonitor } from '../ui/PerformanceMonitor';
 import { UIManager } from '../ui/UIManager';
 import { Arena } from '../world/Arena';
@@ -38,6 +38,8 @@ export class Game {
   private readonly fill: THREE.DirectionalLight;
   private readonly axes = { x: 0, y: 0 };
   private readonly basisR = { x: 0, z: 0 };
+  /** Antialias value the current renderer was REQUESTED with (the granted value may differ). */
+  private rendererAntialias = false;
   private readonly basisF = { x: 0, z: 0 };
   private readonly posA = new THREE.Vector3();
   private readonly posB = new THREE.Vector3();
@@ -125,6 +127,7 @@ export class Game {
 
   private createRenderer(): void {
     const r = new THREE.WebGLRenderer({ antialias: this.quality.antialias, powerPreference: 'high-performance' });
+    this.rendererAntialias = this.quality.antialias;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.05;
@@ -136,9 +139,10 @@ export class Game {
 
   private applyQuality(): void {
     const q = this.quality;
-    // Antialias is a context-creation flag; recreate the renderer only when it changes.
-    const ctxAttr = this.renderer.getContextAttributes();
-    if (ctxAttr && ctxAttr.antialias !== q.antialias) {
+    // Antialias is a context-creation flag; recreate the renderer only when the requested value
+    // changes (compare with the request, not with what the context granted: a device without
+    // MSAA never grants it, which would recreate the renderer on every quality change).
+    if (this.rendererAntialias !== q.antialias) {
       this.renderer.dispose();
       this.renderer.domElement.remove();
       this.createRenderer();
@@ -165,8 +169,10 @@ export class Game {
   }
 
   private readonly onResize = (): void => {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    // A hidden or collapsed container has no size to follow: keep the current size.
+    if (w === 0 || h === 0) return;
     this.renderer.setSize(w, h);
     this.cameraCtl.setAspect(w / Math.max(1, h));
   };
@@ -191,13 +197,7 @@ export class Game {
 
     this.red.fixedUpdate(dt, this.blue);
     this.blue.fixedUpdate(dt, this.red);
-    separateFighters(this.red.movement, this.blue.movement);
-    this.arena.bounds.constrain(this.red.movement);
-    this.arena.bounds.constrain(this.blue.movement);
-    // A second separation pass keeps fighters apart when one is pinned on the fence.
-    separateFighters(this.red.movement, this.blue.movement);
-    this.arena.bounds.constrain(this.red.movement);
-    this.arena.bounds.constrain(this.blue.movement);
+    separateFightersInBounds(this.red.movement, this.blue.movement, this.arena.bounds);
   };
 
   private writeIntent(f: Fighter, sx: number, sy: number, fast: boolean): void {
