@@ -263,6 +263,7 @@ func _let_go(i: int, combat: CombatSystem, me: Variant, opp: Variant) -> void:
 	if _walks[i] or combat.grapple.locks_strikes(i) or s.strike != &"" or DamageSystem.incapacitated(s):
 		return
 	_walks[i] = true
+	s.resting = not last_round()  # on the way his hands come down
 	var m: FighterMovement = me.movement
 	var o: FighterMovement = opp.movement
 	var at := Vector2(m.x, m.z)
@@ -337,6 +338,8 @@ func _decide(combat: CombatSystem, a: Variant, b: Variant) -> void:
 	combat.winner = card.winner
 	combat.method = &"decision"
 	if card.winner < 0:
+		(a.combat as FighterCombatState).resting = true
+		(b.combat as FighterCombatState).resting = true
 		return
 	var w: FighterCombatState = a.combat if card.winner == 0 else b.combat
 	var l: FighterCombatState = b.combat if card.winner == 0 else a.combat

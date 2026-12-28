@@ -17,6 +17,8 @@ const RESULT_BOTTOM := 150.0
 const RESULT_METHOD_SIZE := 120
 ## Compact callout (title + one line) so it ends above the heads in close ground shots.
 const CALLOUT_TITLE_SIZE := 74
+## Room between the two HUD plates.
+const CALLOUT_WIDTH := 640.0
 
 ## Line under the result ("" hides it). Game clears it when the menu takes over.
 var result_hint := "Press R for a rematch":
@@ -113,6 +115,8 @@ func _ready() -> void:
 ## Short callout, e.g. ("KNOCKDOWN", "Viper Reyes drops Volkov", RED).
 func show_callout(title: String, sub: String, color: Color) -> void:
 	_callout_title.text = title
+	_callout_title.add_theme_font_size_override(&"font_size",
+			Hud.fit_font_size(_callout_title.get_theme_font(&"font"), title, CALLOUT_TITLE_SIZE, CALLOUT_WIDTH))
 	_callout_title.add_theme_color_override(&"font_color", color)
 	_callout_sub.text = sub
 	_callout_age = 0.0

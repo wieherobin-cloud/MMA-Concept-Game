@@ -203,6 +203,7 @@ func _setup_menu() -> void:
 	menu.pause_requested.connect(func() -> void:
 		Engine.time_scale = 1.0
 		menu.set_pause_info(_round_line())
+		hud.cover_break()
 		get_tree().paused = true)
 	menu.resume_requested.connect(func() -> void: get_tree().paused = false)
 	menu.rematch_requested.connect(func() -> void:

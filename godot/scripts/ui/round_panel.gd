@@ -17,7 +17,6 @@ const BAR_ROWS: Array = [["STRIKING", Scorecard.STRIKING], ["GRAPPLING", Scoreca
 
 var font_name: Font
 var font_caps: Font
-var font_reg: Font
 var health_grad: Gradient
 
 var _names: Array[String] = ["", ""]
@@ -50,10 +49,9 @@ func _init() -> void:
 
 
 ## `prompt`: the key line that shows how to start the next round (bottom right).
-func setup(name_font: Font, caps_font: Font, regular_font: Font, grad: Gradient, prompt: Control) -> void:
+func setup(name_font: Font, caps_font: Font, grad: Gradient, prompt: Control) -> void:
 	font_name = name_font
 	font_caps = caps_font
-	font_reg = regular_font
 	health_grad = grad
 	_prompt = prompt
 	_prompt.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -122,7 +120,7 @@ func _draw() -> void:
 
 func _text(font: Font, text: String, x: float, y: float, w: float, font_size: int, color: Color,
 		align := HORIZONTAL_ALIGNMENT_CENTER) -> void:
-	draw_string(font, Vector2(x, y), text, align, w, font_size, color)
+	draw_string(font, Vector2(x, y), text, align, w, Hud.fit_font_size(font, text, font_size, w), color)
 
 
 ## "10 – 9", who got the round, and the three judges.
@@ -205,10 +203,11 @@ func _draw_condition(i: int) -> void:
 			Vector2(cx + 25.0, top + 96.0), Vector2(cx + 27.0, top + 133.0), Vector2(cx - 27.0, top + 133.0),
 			Vector2(cx - 25.0, top + 96.0)]), zone[1])
 	var ink := Color(0.03, 0.035, 0.05, 0.92)
-	_text(font_name, _num(h[0]), cx - 30.0, top + 28.0, 60.0, 20, ink)
-	_text(font_name, _num(h[1]), cx - 30.0, top + 98.0, 60.0, 26, ink)
-	_text(font_name, _num(h[3]), cx - 40.0, top + 172.0, 48.0, 18, ink)
-	_text(font_name, _num(h[2]), cx - 8.0, top + 172.0, 48.0, 18, ink)
+	_text(font_name, _num(h[0]), cx - 15.0, top + 28.0, 30.0, 20, ink)
+	_text(font_name, _num(h[1]), cx - 23.0, top + 98.0, 46.0, 26, ink)
+	# The legs are too narrow for their numbers: beside them.
+	_text(font_name, _num(h[3]), cx - 80.0, top + 200.0, 48.0, 20, zone[3].lightened(0.35), HORIZONTAL_ALIGNMENT_RIGHT)
+	_text(font_name, _num(h[2]), cx + 32.0, top + 200.0, 48.0, 20, zone[2].lightened(0.35), HORIZONTAL_ALIGNMENT_LEFT)
 	# Stamina under the figure.
 	var bar := Rect2(cx - 72.0, top + 286.0, 144.0, 12.0)
 	_text(font_caps, "STAMINA", cx - 72.0, top + 278.0, 144.0, 12, Color(1, 1, 1, 0.58))
@@ -231,8 +230,8 @@ func _draw_totals() -> void:
 		_text(font_caps, "ROUND %d OF %d NEXT" % [_round + 1, _rounds], PAD, y, 400.0, 14, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_LEFT)
 		return
 	_text(font_caps, "SCORECARDS", PAD, y, 160.0, 14, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_LEFT)
-	var x := PAD + 146.0
+	var x := PAD + 140.0
 	for j in Scorecard.JUDGES:
 		var t := _card.total(j)
-		_text(font_name, "%d–%d" % [t.x, t.y], x, y + 4.0, 86.0, 28, _side_color(t))
-		x += 92.0
+		_text(font_name, "%d–%d" % [t.x, t.y], x, y + 3.0, 84.0, 26, _side_color(t))
+		x += 98.0

@@ -27,6 +27,10 @@ const POPUPS_PER_SIDE := 4
 const POPUP_ROWS := 3
 
 const PLATE_W := 600.0
+const NAME_SIZE := 38
+const ARCH_SIZE := 14
+## Width of a plate that is not name or archetype: the margins and the gap between the two.
+const PLATE_PAD := 60.0
 const MARGIN_X := 28.0
 const MARGIN_Y := 22.0
 const POPUP_TOP := 178.0
@@ -356,7 +360,7 @@ func _ready() -> void:
 	_build_hint()
 	_round_panel = RoundPanel.new()
 	_round_panel.name = "RoundPanel"
-	_round_panel.setup(_font_name, _font_caps, _font_reg, _health_grad, _help_line("[Enter]  {x}  START NEXT ROUND", 16))
+	_round_panel.setup(_font_name, _font_caps, _health_grad, _help_line("[Enter]  {x}  START NEXT ROUND", 16))
 	_root.add_child(_round_panel)
 	_build_help()
 	_build_settings()
@@ -513,6 +517,11 @@ func update_break(f: FightManager, red: Object, blue: Object, players: bool, del
 
 func hide_break() -> void:
 	_round_panel.hide_break()
+
+
+## The pause screen takes the place of the break panel until the next update_break().
+func cover_break() -> void:
+	_round_panel.modulate.a = 0.0
 
 
 func is_break_visible() -> bool:
@@ -1046,10 +1055,10 @@ func _build_plate(mirrored: bool) -> Plate:
 	var head := _hbox(14)
 	head.alignment = BoxContainer.ALIGNMENT_END if mirrored else BoxContainer.ALIGNMENT_BEGIN
 	v.add_child(head)
-	p.name_label = _label("", _font_name, 38, TEXT)
+	p.name_label = _label("", _font_name, NAME_SIZE, TEXT)
 	p.name_label.add_theme_color_override(&"font_shadow_color", Color(0, 0, 0, 0.5))
 	p.name_label.add_theme_constant_override(&"shadow_offset_y", 2)
-	p.arch_label = _label("", _font_caps, 14, Color(accent.lightened(0.45), 0.95))
+	p.arch_label = _label("", _font_caps, ARCH_SIZE, Color(accent.lightened(0.45), 0.95))
 	p.arch_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var arch_box := VBoxContainer.new()
 	arch_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1349,6 +1358,17 @@ func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	var a: String = str(def.get(&"archetype", def.get("archetype", "")))
 	p.name_label.text = n.to_upper()
 	p.arch_label.text = ("%s  ·  %s" % [a.to_upper(), corner]) if a != "" else corner
+	# A long name gets smaller instead of widening the plate over the clock or off the screen.
+	var side := _font_caps.get_string_size(p.arch_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, ARCH_SIZE).x
+	p.name_label.add_theme_font_size_override(&"font_size",
+			fit_font_size(_font_name, p.name_label.text, NAME_SIZE, PLATE_W - PLATE_PAD - side))
+
+
+## The largest font size up to `font_size` at which `text` is no wider than `width`: the
+## system fonts differ from PC to PC.
+static func fit_font_size(font: Font, text: String, font_size: int, width: float) -> int:
+	var need := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	return font_size if need <= width else maxi(8, int(font_size * width / need))
 
 
 func _keycap(text: String, font_size := 13) -> PanelContainer:
