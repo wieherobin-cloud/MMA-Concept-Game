@@ -72,6 +72,9 @@ const REST_PELVIS: Array[Vector3] = [Vector3(0.05, 1.0, -0.025), Vector3(-0.05, 
 const REST_ABDOMEN: Array[Vector3] = [Vector3(0.04, 1.135, 0.0), Vector3(-0.04, 1.135, 0.0)]
 const REST_CHEST: Array[Vector3] = [Vector3(0.08, 1.355, -0.02), Vector3(-0.08, 1.355, -0.02)]
 const REST_HEAD: Array[Vector3] = [Vector3(0.0, 1.665, 0.008), Vector3(0.0, 1.72, 0.008)]
+## The foot capsule ends this share of the way from the ankle to the toe tip: its round end then
+## closes with the toes instead of standing 4 cm in front of them.
+const FOOT_LEN := 0.85
 ## Glove capsule along the hand: from the wrist + GLOVE_A to the fist centre + GLOVE_B.
 const GLOVE_A := 0.03
 const GLOVE_B := 0.022
@@ -529,7 +532,7 @@ func _build(bd: Body) -> void:
 		ba[SHIN_L + s] = kn
 		bb[SHIN_L + s] = an
 		ba[FOOT_L + s] = an
-		bb[FOOT_L + s] = xf * rig.toe_pos[s]
+		bb[FOOT_L + s] = an.lerp(xf * rig.toe_pos[s], FOOT_LEN)
 		mob[N_HAND_L + s] = MOB_HAND
 		mob[N_ELBOW_L + s] = MOB_ELBOW
 		mob[N_KNEE_L + s] = MOB_KNEE

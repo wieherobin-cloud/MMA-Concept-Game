@@ -257,8 +257,8 @@ static func surface_gap(v: FighterVisual, def: Dictionary, sc: StrikeContact) ->
 	var mask := StrikeContact.zone_mask(def, false) & ~StrikeContact.M_ARMS
 	var gap := sc.skin(p, mask) - float(spec.r) / sc.h
 	if StrikeContact.TOE_IDS.has(def.id):
-		# A push kick may touch with the ball of the foot first.
-		gap = minf(gap, sc.skin(p + StrikeContact.TOE / sc.h, mask) - StrikeContact.TOE_R / sc.h)
+		# A push kick lands with the whole sole: the toes as they are drawn.
+		gap = minf(gap, sc.skin(v.rig.toe_pos[s], mask) - StrikeContact.TOE_R / sc.h)
 	return gap * sc.h
 
 

@@ -27,7 +27,8 @@ const M_ARMS := 8
 ##  aim   - spot on the opponent (see aim_point), aim_b at body level
 ##  dir   - approach direction at contact; x + = towards the side opposite the striking limb;
 ##          ZERO = straight out from the shoulder / hip
-##  r     - radius of the striking surface round the glove / elbow / shin point (m)
+##  r     - radius of the striking surface round the glove / elbow / shin point (m); under the
+##          heel 1.5 to 2.5 cm less than drawn, as far as the belly's volume stands off the skin
 ##  up    - how far up the shin the contact lies (m from the ankle)
 ##  step  - share of a hip shift the lead / rear foot steps with
 ##  back  - how far (m) the hips may go behind the stance to make room for a long limb
@@ -42,8 +43,8 @@ const SPEC := {
 	&"leg_kick": { aim = &"thigh", aim_b = &"thigh", dir = Vector3(0.96, -0.10, 0.26), r = 0.05, up = 0.13, step = Vector2(0.7, 0.7), back = 0.10 },
 	&"body_kick": { aim = &"side", aim_b = &"side", dir = Vector3(0.97, 0.10, 0.22), r = 0.05, up = 0.11, step = Vector2(0.7, 0.7), back = 0.10 },
 	&"head_kick": { aim = &"jaw", aim_b = &"jaw", dir = Vector3(0.95, 0.20, 0.24), r = 0.05, up = 0.05, step = Vector2(0.7, 0.7), back = 0.10 },
-	&"front_kick": { aim = &"belly", aim_b = &"belly", dir = Vector3.ZERO, r = 0.085, up = 0.0, step = Vector2(0.6, 0.6), back = 0.12 },
-	&"spin_kick": { aim = &"belly", aim_b = &"belly", dir = Vector3.ZERO, r = 0.08, up = 0.0, step = Vector2(0.55, 0.55), back = 0.12 },
+	&"front_kick": { aim = &"belly", aim_b = &"belly", dir = Vector3.ZERO, r = 0.075, up = 0.0, step = Vector2(0.6, 0.6), back = 0.12 },
+	&"spin_kick": { aim = &"belly", aim_b = &"belly", dir = Vector3.ZERO, r = 0.065, up = 0.0, step = Vector2(0.55, 0.55), back = 0.12 },
 }
 
 ## Hips further forward than in the key pose, to reach a target at the end of the range (m):
@@ -60,11 +61,13 @@ const FRONT_BLEND := 0.25
 ## may lie.
 const TOUCH_RANGE := 0.5
 const TOUCH_PAST := 0.1
-## Ball of the foot from the ankle at the contact of a push kick (striker's model space, m) and
-## its radius: the torso leans over the heel, so the toes may touch first.
+## Push kicks land with the whole sole, its middle on the spot aimed at. Toes from the ankle with
+## the sole upright (striker's model space, m) and their radius; the sole leans back with the trunk
+## it lands on by at most SOLE_MAX (rad), as far as an ankle bends.
 const TOE_IDS: Array[StringName] = [&"front_kick"]
 const TOE := Vector3(-0.02, 0.21, 0.075)
-const TOE_R := 0.04
+const TOE_R := 0.01
+const SOLE_MAX := 0.5
 ## Raised arms stop a strike at most this far short of the spot it is thrown at (m). A kick
 ## meets them with the whole shin: tested this far up from its contact point (m).
 const GUARD_RANGE := 0.24
@@ -106,6 +109,8 @@ var dir := Vector3.FORWARD
 var aim := Vector3.ZERO
 var mask := 0
 var radius := 0.055
+## Lean of the sole of a push kick (rad, + = toes back towards the striker).
+var sole := 0.0
 
 
 func _init() -> void:
@@ -278,6 +283,9 @@ func solve(def: Dictionary, body_level: bool, root: Vector3, tip: Vector3, lunge
 	mask = zone_mask(def, body_level)
 	radius = float(spec.r) / h
 	aim = aim_point(spec.aim_b if body_level else spec.aim)
+	sole = 0.0
+	if TOE_IDS.has(def.id):
+		aim.y -= TOE.y * 0.5 / h
 	var front := clampf((aim.z - absf(aim.x)) / FRONT_BLEND, 0.0, 1.0)
 	if front <= 0.0:
 		return
@@ -293,7 +301,10 @@ func solve(def: Dictionary, body_level: bool, root: Vector3, tip: Vector3, lunge
 		dir = Vector3(sd.x * sgn, sd.y, sd.z).normalized()
 	var back := touch_back(aim, dir, radius, mask & ~M_ARMS)
 	if TOE_IDS.has(def.id):
-		back = maxf(back, touch_back(aim + TOE / h, dir, TOE_R / h, mask & ~M_ARMS))
+		# Upright the toes would touch this much before the heel: the sole leans back by it.
+		var first := touch_back(aim + TOE / h, dir, TOE_R / h, mask & ~M_ARMS) - back
+		sole = clampf(atan2(first, TOE.y / h), -SOLE_MAX, SOLE_MAX)
+		back = maxf(back, touch_back(aim + TOE.rotated(Vector3.RIGHT, -sole) / h, dir, TOE_R / h, mask & ~M_ARMS))
 	var gw := smoothstep(GUARD_FROM, GUARD_TO, guard) if mask & M_ARMS else 0.0
 	var up := float(spec.up) / h
 	if gw > 0.0:
