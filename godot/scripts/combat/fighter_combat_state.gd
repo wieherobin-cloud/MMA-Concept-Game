@@ -144,6 +144,8 @@ var won: bool = false
 var celebrate_timer: float = 0.0
 ## Lost the fight (render only, never read by the simulation): CombatAnimState.lost.
 var lost: bool = false
+## Rests in the corner between two rounds (render only): the same tired pose.
+var resting: bool = false
 ## Animation values refreshed every step by DamageSystem.step (need health).
 ## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
 var rocked: bool = false
@@ -186,6 +188,7 @@ func _init(p_attributes: Dictionary) -> void:
 
 
 func reset() -> void:
+	max_stamina = StaminaSystem.MAX
 	stamina = max_stamina
 	strike = &""
 	def = NO_DEF
@@ -258,6 +261,7 @@ func reset() -> void:
 	won = false
 	celebrate_timer = 0.0
 	lost = false
+	resting = false
 	rocked = false
 	rocked_anim = 0.0
 	limp_anim = 0.0
@@ -283,6 +287,26 @@ func reset() -> void:
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
+
+
+## A minute in the corner (FightManager): strikes, stuns, daze and guard are over. Stamina, the
+## knockdowns so far and legs that have given way stay as they are.
+func new_round() -> void:
+	var keep_max := max_stamina
+	var keep_stamina := stamina
+	var keep_knockdowns := knockdowns
+	var keep_leg_l := leg_out_l
+	var keep_leg_r := leg_out_r
+	var keep_seq := last_hit_seq
+	var keep_rolls := stun_rolls
+	reset()
+	max_stamina = keep_max
+	stamina = keep_stamina
+	knockdowns = keep_knockdowns
+	leg_out_l = keep_leg_l
+	leg_out_r = keep_leg_r
+	last_hit_seq = keep_seq
+	stun_rolls = keep_rolls
 
 
 ## Guard weight 0..1.
@@ -375,4 +399,4 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	else:
 		out.ground_hurt = 0.0
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0
-	out.lost = 1.0 if lost else 0.0
+	out.lost = 1.0 if lost or resting else 0.0
