@@ -108,6 +108,8 @@ var last_hit_seq: int = 0
 var last_hit_leg: int = -1
 ## That clean body hit was a liver shot (DamageSystem body-shot stun, liver tier).
 var last_hit_liver: bool = false
+## How squarely the last clean head strike landed, 0..1 (HitDetection.head_flush).
+var last_hit_flush: float = 0.0
 
 # --- Phase 3 damage state (DamageSystem) ---------------------------------------
 ## Short-term head trauma; see DamageSystem.
@@ -127,6 +129,10 @@ var stun_cooldown: float = 0.0
 ## Stun rolls made so far (part of the deterministic roll hash).
 var stun_rolls: int = 0
 var knockdowns: int = 0
+## Seconds left after getting up in which nothing knocks him down again.
+var getup_guard: float = 0.0
+## Head health reached 0 (and he was rocked for it).
+var head_out: bool = false
 ## &"" standing, &"falling", &"down", &"getting_up".
 var down_state: StringName = &""
 var down_timer: float = 0.0
@@ -150,8 +156,10 @@ var rocked: bool = false
 var rocked_anim: float = 0.0
 var limp_anim: float = 0.0
 var limp_leg: int = 0
-## Phase 5: clean hits in a row on the ground at the knockdown threshold (DamageSystem).
+## Phase 5: clean hits in a row on the ground while helpless (DamageSystem), and the seconds
+## left until the count runs out.
 var ground_hurt: int = 0
+var ground_hurt_left: float = 0.0
 
 # --- Phase 5 grapple view (written by GrappleSystem.post_step, read by get_anim_state) ---
 ## Pair-level GrappleSystem values copied per fighter, with previous-step copies of the
@@ -237,6 +245,7 @@ func reset() -> void:
 	last_hit_leg = -1
 	last_hit_seq = 0
 	last_hit_liver = false
+	last_hit_flush = 0.0
 	stun = 0.0
 	stun_len = 0.0
 	stun_cooldown = 0.0
@@ -246,6 +255,8 @@ func reset() -> void:
 	body_hurt = 0.0
 	body_hurt_cooldown = 0.0
 	knockdowns = 0
+	getup_guard = 0.0
+	head_out = false
 	down_state = &""
 	down_timer = 0.0
 	prev_down_timer = 0.0
@@ -263,6 +274,7 @@ func reset() -> void:
 	limp_anim = 0.0
 	limp_leg = 0
 	ground_hurt = 0
+	ground_hurt_left = 0.0
 	g_state = &""
 	g_role = &""
 	g_time = 0.0
