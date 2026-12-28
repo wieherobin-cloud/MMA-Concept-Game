@@ -34,6 +34,7 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **Besser:** Bei 0 Kopfgesundheit nur sehr anfällig sein. Das Ende braucht einen klaren harten
   Treffer oder einen Abbruch durch den Ringrichter. Dafür Konter und Kopfkicks mit echter
   Blitz-KO-Chance.
+- **Umgesetzt**, Regel und Messung in [`ko_auswertung.md`](ko_auswertung.md).
 
 ### 2. Keine Runden, keine Uhr, keine Punktrichter
 - **[Code]** Der Kampf läuft ohne Zeitlimit, der Ergebnisbildschirm schreibt immer „Round 1“.

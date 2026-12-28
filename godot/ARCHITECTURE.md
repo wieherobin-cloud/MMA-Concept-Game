@@ -101,6 +101,12 @@ class_name DamageSystem  # Phase 3 (static): daze, rocked, body hurt, limp, knoc
 #   &"body_hurt", &"knockdown", &"ko", &"tko" (state changes of the defender).
 #   CombatAnimState adds rocked, body_hurt, limp, limp_leg, down_state, down_time, ko,
 #   fall_kind, fall_side, celebrate.
+#   Knockout: a clean head hit of >= KO_MIN_DAMAGE whose ko_power(damage, counter, flush)
+#   reaches ko_limit(state, head health); BIG_SHOT of it is a knockdown. `flush` (0..1, how
+#   squarely it lands) comes from HitDetection.head_flush, kept in last_hit_flush. No dice and
+#   no idea who controls a fighter. State: getup_guard (no new knockdown after getting up),
+#   head_out, and the referee's counts unanswered (on the feet) and ground_hurt (on the ground).
+#   Balance assumptions and measurements: docs/ko_auswertung.md, tests/ko_report.gd.
 #   Body-shot stun ("wind knocked out", standing strikes only): a clean body hit that caused
 #   no body hurt / knockdown may stun for STUN_TIME_MIN..MAX s (0.4-0.6, by damage). Chance
 #   from STUN_CHANCE_KICK / _PUNCH x damage x counter / body_defense x fatigue, capped at
@@ -137,7 +143,8 @@ class_name GrappleSystem extends RefCounted   # owned by CombatSystem as `combat
 #   seeded RandomNumberGenerator: same seed, same fight
 CombatSystem.reset(a, b, seed := 0)     # also resets the grapple with that seed
 CombatSystem.method                     # &"ko" / &"tko" / &"submission"
-DamageSystem.on_clean_hit(..., grounded := false)   # grounded: knockdown -> rocked; ground TKO
+DamageSystem.on_clean_hit(..., grounded := false, strike := &"", flush := 0.5)
+#   grounded: knockdown -> rocked; ground TKO
 #   CombatAnimState adds grapple, grapple_role, grapple_time, grapple_prev, grapple_prev_role,
 #   grapple_action, grapple_action_time, grapple_action_len, grapple_action_ok, choke, tapped,
 #   standup_len (the winner takes longer to get up than two fighters separating),
@@ -503,6 +510,7 @@ godot --headless --path . --import                                  # once, and 
 godot --headless --path . --script res://tests/test_runner.gd       # unit tests
 godot --headless --path . -- --smoke                                # end-to-end run through key events
 godot --headless --path . --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI report (also only=<filter>)
+godot --headless --path . --script res://tests/ko_report.gd -- fights=N   # what ends AI-vs-AI fights (options in the file)
 godot --headless --path . --script res://scripts/audio/render_audio.gd    # sounds -> build/audio/
 ```
 
