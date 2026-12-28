@@ -280,6 +280,11 @@ func _leg(p: FighterPose, side: int, thigh: Vector3, shin: Vector3) -> void:
 	_put(p, KNEE + side, u)
 
 
+## Direction `d` as the hips face (x = left, z = ahead of the pelvis) in model axes.
+static func _facing(p: FighterPose, d: Vector3) -> Vector3:
+	return Basis(Vector3.UP, _v(p, HIP_ROT).y) * d
+
+
 ## Moves the hips (and the feet by their share) until the shoulder / hip joint is `ratio` x the
 ## limb's length away from `target`.
 func _reach(p: FighterPose, target: Vector3, ratio: float, l := -1.0) -> void:
@@ -835,7 +840,8 @@ func _spin_kick() -> void:
 	_put(step, KNEE, Vector3(-0.8, 0.0, 0.4))
 	_on_ball(step, 1, 0.55, -1.0, 0.045, Vector3(-0.8, 0.0, 0.5))
 	_hug(step)
-	# Back to the target, knee chambered, looking over the shoulder.
+	# Back to the target, knee chambered, looking over the shoulder. (Leg directions as the hips
+	# face, x = left: the kicking leg stays on its own side of the standing leg all the way.)
 	var turn := _copy(step)
 	_put(turn, HIP_POS, _v(st, HIP_POS) + Vector3(-0.02, -0.02, 0.14))
 	_put(turn, HIP_ROT, Vector3(0.28, -2.55, 0.0))
@@ -844,7 +850,7 @@ func _spin_kick() -> void:
 	_put(turn, FOOT, Vector3(-0.09, PoseLibrary.ANKLE_Y + 0.02, 0.24))
 	_put(turn, FOOT_ROT, Vector3(0.22, -2.25, 0.0))
 	_put(turn, KNEE, Vector3(-0.8, 0.0, -0.4))
-	_leg(turn, 1, Vector3(-0.35, -0.72, -0.60), Vector3(0.10, -0.66, 0.74))
+	_leg(turn, 1, _facing(turn, Vector3(-0.08, -0.72, 0.69)), _facing(turn, Vector3(0.0, -0.70, -0.70)))
 	_put(turn, FOOT_ROT + 1, Vector3(-0.15, 0.0, 0.0))
 	_put(turn, MISC, Vector3(0.75, 0.0, 0.9))
 	_put(turn, TOES, Vector3(-0.22, 0.0, 0.0))
@@ -856,23 +862,26 @@ func _spin_kick() -> void:
 	_add(p, HIP_POS, Vector3(0.02, 0.05, 0.08))
 	_put(p, FOOT_ROT, Vector3(0.22, -3.0, 0.0))
 	_put(p, KNEE, Vector3(-0.15, 0.0, -1.0))
-	_put(p, KNEE + 1, Vector3(-0.8, -0.8, -0.3))
+	_put(p, KNEE + 1, Vector3(-0.35, -0.95, -0.2))
 	_put(p, FOOT_ROT + 1, Vector3(-0.15, 0.0, 0.0))
 	_put(p, MISC, Vector3(0.75, 0.0, 1.0))
 	_reach(p, _k.target, 0.96)
 	_put(p, FOOT + 1, _k.target)
 	_hug(p)
-	var a := _track(turn)
-	var c := _track(p)
+	# The knee passes under the hip beside the standing knee, the heel already drawn up behind.
+	var pass_by := _between(turn, p, 0.62, 0.6)
+	_leg(pass_by, 1, _facing(pass_by, Vector3(-0.10, -0.98, -0.14)), _facing(pass_by, Vector3(0.05, 0.12, -1.0)))
+	_hug(pass_by)
 	_key(0.24, _track(step), 0.0, 0.2, 0.3)
-	_key(0.60, a, 0.05, 0.5, 0.7)
-	_key(0.84, _mix(a, c, [0.62, 0.6, 0.6, 0.6, 0.7, 0.42]), 0.42, 0.75, 0.9)
-	c = _contact(p, rig.fk_hip(p, 1))
+	_key(0.60, _track(turn), 0.05, 0.5, 0.7)
+	_key(0.84, _track(pass_by), 0.42, 0.75, 0.9)
+	var c := _contact(p, rig.fk_hip(p, 1))
 	var f := _copy(p)
 	_add(f, HIP_POS, Vector3(0.0, 0.005, 0.02))
 	_add(f, FOOT + 1, Vector3(0.0, 0.0, 0.05))
 	_through(1.8, c, f)
-	# On round: the leg folds and swings past the front to its place behind.
+	# On round: the knee drops beside the standing leg, the heel is drawn in and the leg goes with
+	# the turning hips, past the front to its place behind.
 	var fold := _copy(p)
 	_put(fold, HIP_POS, _v(st, HIP_POS) + Vector3(-0.01, 0.0, 0.15))
 	_put(fold, HIP_ROT, Vector3(0.24, -4.35, 0.0))
@@ -881,7 +890,8 @@ func _spin_kick() -> void:
 	_put(fold, FOOT, Vector3(0.02, PoseLibrary.ANKLE_Y + 0.02, 0.26))
 	_put(fold, FOOT_ROT, Vector3(0.22, -4.2, 0.0))
 	_put(fold, KNEE, Vector3(0.9, 0.0, -0.3))
-	_leg(fold, 1, Vector3(0.30, -0.45, 0.80), Vector3(0.10, -0.92, -0.36))
+	_leg(fold, 1, _facing(fold, Vector3(-0.35, -0.93, -0.10)), _facing(fold, Vector3(-0.10, -0.60, -0.80)))
+	_put(fold, KNEE + 1, _facing(fold, Vector3(-0.2, -0.5, 0.8)))
 	_put(fold, MISC, Vector3(0.6, 0.0, 0.9))
 	_hug(fold)
 	_key(2.30, _track(fold), 0.1, 0.4, 0.5)
