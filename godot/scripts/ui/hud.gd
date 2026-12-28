@@ -385,6 +385,7 @@ func _ready() -> void:
 func set_fighters(red: Dictionary, blue: Dictionary) -> void:
 	_set_plate_text(_plates[0], red, "RED CORNER")
 	_set_plate_text(_plates[1], blue, "BLUE CORNER")
+	_fit_names()
 	for p: Plate in _plates:
 		for z: ZoneBar in p.zones:
 			z.trail = 1000.0
@@ -1056,6 +1057,8 @@ func _build_plate(mirrored: bool) -> Plate:
 	head.alignment = BoxContainer.ALIGNMENT_END if mirrored else BoxContainer.ALIGNMENT_BEGIN
 	v.add_child(head)
 	p.name_label = _label("", _font_name, NAME_SIZE, TEXT)
+	p.name_label.custom_minimum_size.y = _font_name.get_height(NAME_SIZE)
+	p.name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	p.name_label.add_theme_color_override(&"font_shadow_color", Color(0, 0, 0, 0.5))
 	p.name_label.add_theme_constant_override(&"shadow_offset_y", 2)
 	p.arch_label = _label("", _font_caps, ARCH_SIZE, Color(accent.lightened(0.45), 0.95))
@@ -1358,10 +1361,17 @@ func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	var a: String = str(def.get(&"archetype", def.get("archetype", "")))
 	p.name_label.text = n.to_upper()
 	p.arch_label.text = ("%s  ·  %s" % [a.to_upper(), corner]) if a != "" else corner
-	# A long name gets smaller instead of widening the plate over the clock or off the screen.
-	var side := _font_caps.get_string_size(p.arch_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, ARCH_SIZE).x
-	p.name_label.add_theme_font_size_override(&"font_size",
-			fit_font_size(_font_name, p.name_label.text, NAME_SIZE, PLATE_W - PLATE_PAD - side))
+
+
+## Long names get smaller instead of widening the plate over the clock or off the screen;
+## both the same, so the plates look alike.
+func _fit_names() -> void:
+	var font_size := NAME_SIZE
+	for p: Plate in _plates:
+		var side := _font_caps.get_string_size(p.arch_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, ARCH_SIZE).x
+		font_size = mini(font_size, fit_font_size(_font_name, p.name_label.text, NAME_SIZE, PLATE_W - PLATE_PAD - side))
+	for p: Plate in _plates:
+		p.name_label.add_theme_font_size_override(&"font_size", font_size)
 
 
 ## The largest font size up to `font_size` at which `text` is no wider than `width`: the

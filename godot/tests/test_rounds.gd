@@ -445,7 +445,8 @@ func test_a_shot_after_the_bell_goes_nowhere() -> void:
 func test_a_downed_fighter_gets_up_in_peace() -> void:
 	var f := Bout.new(1.0, 1.0)
 	f.run(50)
-	DamageSystem.on_clean_hit(f.b.combat, f.b.health, &"head", -1, 60.0, false, 100.0)
+	f.b.combat.daze = 48.0
+	DamageSystem.on_clean_hit(f.b.combat, f.b.health, &"head", -1, 12.0, false, 100.0)
 	assert_true(DamageSystem.is_down(f.b.combat) and not f.b.combat.ko, "knocked down")
 	f.run(10)
 	assert_eq(f.rounds.phase, FightManager.BELL)

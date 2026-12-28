@@ -38,8 +38,8 @@ const RECOVERY := 0.5
 
 ## After the bell: a moment to let go, then LEAVE_TIME s of walking off once both are free.
 const LET_GO := 0.35
-const LEAVE_TIME := 1.7
-const WALK_PACE := 0.72
+const LEAVE_TIME := 1.9
+const WALK_PACE := 0.55
 const LEAVE_WAY := 3.0
 const LEAVE_MIN := 1.2
 const LEAVE_RADIUS := 3.6
@@ -242,6 +242,10 @@ func _step_bell(dt: float, combat: CombatSystem, a: Variant, b: Variant) -> void
 	bell_time += dt
 	_breathe(0, a, 0.0)
 	_breathe(1, b, 0.0)
+	if not last_round() and (combat.grapple.state == &"" or combat.grapple.state == &"standup"):
+		# Their hands come down on the way (the animator takes its time over it).
+		(a.combat as FighterCombatState).resting = true
+		(b.combat as FighterCombatState).resting = true
 	if bell_time >= LET_GO - 1e-6:
 		_let_go(0, combat, a, b)
 		_let_go(1, combat, b, a)
@@ -263,7 +267,6 @@ func _let_go(i: int, combat: CombatSystem, me: Variant, opp: Variant) -> void:
 	if _walks[i] or combat.grapple.locks_strikes(i) or s.strike != &"" or DamageSystem.incapacitated(s):
 		return
 	_walks[i] = true
-	s.resting = not last_round()  # on the way his hands come down
 	var m: FighterMovement = me.movement
 	var o: FighterMovement = opp.movement
 	var at := Vector2(m.x, m.z)

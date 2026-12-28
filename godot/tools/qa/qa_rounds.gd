@@ -6,10 +6,11 @@ extends Node
 ##   decision  AI vs AI over three rounds: the last bell (sheet), result strip, results screen
 ##   draw      the same with two fighters who do nothing
 ##   finish    a KO in round 2: result strip and results screen
+##   menu      fighter select with the round length
 ##   bells     the bell in one situation after the other (strike, clinch, takedown, every ground
 ##             position, choke, knockdown, fence), one sheet each; --only=NAME for one of them
 ##   Godot --path godot --fixed-fps 60 res://tools/qa/qa_rounds.tscn -- --qa=flow [--qa-seed=N]
-##       [--qa-red=striker --qa-blue=wrestler] [--qa-round=20]
+##       [--qa-red=striker --qa-blue=wrestler] [--qa-round=20] [--qa-quality=0..3]
 ## Needs --fixed-fps: only the frames that are saved are drawn (RenderingServer.render_loop_enabled),
 ## the rest runs as fast as it can. That must go if the game gets GPU particles.
 
@@ -17,9 +18,13 @@ const OUT := "res://build/qa/rounds"
 const TILE := Vector2i(640, 360)
 const COLS := 4
 
+## Game times the end of a fight by the wall clock.
+const TIMES: Array[StringName] = [&"_slowmo_start_us", &"_result_at_us", &"_results_menu_us", &"_demo_rematch_us"]
+
 var game: Game
 var _r: FightManager
 var _len := 20.0
+var _last_us := 0
 
 
 func _ready() -> void:
@@ -27,6 +32,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		args[a.get_slice("=", 0)] = a.get_slice("=", 1)
 	var what: String = args.get("--qa", "flow")
+	GameSettings.set_quality(int(args.get("--qa-quality", "0")), false)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	get_window().mode = Window.MODE_WINDOWED
 	_len = float(args.get("--qa-round", "20"))
@@ -46,6 +52,8 @@ func _ready() -> void:
 			await _flow()
 		"bells":
 			await _bells(args.get("--only", ""))
+		"menu":
+			await _menu()
 		_:
 			await _end(what)
 	RenderingServer.render_loop_enabled = true
@@ -53,6 +61,16 @@ func _ready() -> void:
 
 
 # ------------------------------------------------------------------------------ steps
+
+## A frame takes anything from 2 ms (not drawn) to seconds here: those times are moved along so
+## that every frame counts as 1/60 s of them.
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	for t in TIMES:
+		if game and int(game.get(t)) >= 0:
+			game.set(t, int(game.get(t)) + now - _last_us - 16667)
+	_last_us = now
+
 
 func _frames(n: int) -> void:
 	for i in n:
@@ -88,15 +106,20 @@ func _shot(name: String) -> void:
 	_save(await _grab(), name)
 
 
-## `count` pictures, `every` frames apart, tiled into one.
-func _sheet(name: String, count: int, every: int) -> void:
-	get_window().size = TILE * 3 / 2
+## `count` pictures, `every` frames apart, tiled into one; `close`: only the part around the fighters.
+func _sheet(name: String, count: int, every: int, close := false) -> void:
+	get_window().size = TILE * 2 if close else TILE * 3 / 2
 	var gap := Vector2i(4, 4)
 	var sheet := Image.create(COLS * (TILE.x + 4), ceili(count / float(COLS)) * (TILE.y + 4), false, Image.FORMAT_RGB8)
 	for i in count:
 		var img := await _grab()
 		img.convert(Image.FORMAT_RGB8)
-		img.resize(TILE.x, TILE.y, Image.INTERPOLATE_LANCZOS)
+		if close:
+			var mid := (game.red.position + game.blue.position) * 0.5 + Vector3(0.0, 0.8, 0.0)
+			var at := Vector2i(game.camera.unproject_position(mid) * (img.get_width() / 1920.0)) - TILE / 2
+			img = img.get_region(Rect2i(at.clamp(Vector2i.ZERO, img.get_size() - TILE), TILE))
+		else:
+			img.resize(TILE.x, TILE.y, Image.INTERPOLATE_LANCZOS)
 		sheet.blit_rect(img, Rect2i(Vector2i.ZERO, TILE), Vector2i(i % COLS, i / COLS) * (TILE + gap))
 		await _frames(every - 1)
 	_save(sheet, name)
@@ -149,16 +172,25 @@ func _end(what: String) -> void:
 		game.red.commands.strike = &"cross"
 	else:
 		await _until(func() -> bool: return _r.phase == FightManager.BELL)
-		await _sheet("30_last_bell_" + what, 24, 10)
+		game.ai_red = null  # no rematch
+		await _sheet("30_last_bell_" + what, 24, 9, true)
 	await _until(func() -> bool: return game.combat.fight_over)
-	game.ai_red = null
 	await _until(func() -> bool: return game.banner.is_result_visible())
-	await _frames(40)
+	await _frames(60)
 	await _shot("31_result_" + what)
-	await _until(func() -> bool: return game.menu.current == &"results", 400000)
+	await _until(func() -> bool: return game.menu.current == &"results")
 	await _frames(60)
 	await _shot("32_screen_" + what)
 	print("QA ", game.combat.method, " ", _r.card.verdict_text())
+
+
+func _menu() -> void:
+	game.menu.show_select()
+	await _frames(40)
+	await _shot("40_select")
+	game.menu._focus(game.menu._opt_rounds)
+	await _frames(20)
+	await _shot("41_select_rounds")
 
 
 # ------------------------------------------------------------------------------ the bell
@@ -198,7 +230,8 @@ func _bells(only: String) -> void:
 				await _until(func() -> bool: return g.state == &"takedown", 200)
 				await _frames(20)
 			"down":
-				DamageSystem.on_clean_hit(blue.combat, blue.health, &"head", -1, 60.0, false, 100.0)
+				blue.combat.daze = 48.0
+				DamageSystem.on_clean_hit(blue.combat, blue.health, &"head", -1, 12.0, false, 100.0)
 				await _frames(50)
 			"choke":
 				g.debug_enter(&"back", 0, red, blue)
@@ -218,4 +251,4 @@ func _bells(only: String) -> void:
 				g.debug_enter(StringName(what), 0, red, blue)
 				await _frames(80)
 		_r.round_time = _r.round_seconds
-		await _sheet("bell_" + what, 24, 9)
+		await _sheet("bell_" + what, 20, 9, true)

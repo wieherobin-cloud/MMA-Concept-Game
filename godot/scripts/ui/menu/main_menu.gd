@@ -1385,22 +1385,26 @@ func _fill_results(stats: Dictionary) -> void:
 	var t := float(stats.get("time", 0.0))
 	var parts: PackedStringArray = []
 	_res_judges.show_cards(stats.get("judges", []))
-	if judged:
+	if judged:  # the judges' cards below say the rest
 		parts.append(String(stats.get("verdict", "Decision")))
-	elif method != &"":
-		parts.append(FightBanner.method_text(method))
-	var finish := String(stats.get("finish", ""))
-	if not finish.is_empty():
-		parts.append(finish)
-	if judged:
 		parts.append("%d rounds" % int(stats.get("round", 1)))
 	else:
+		if method != &"":
+			parts.append(FightBanner.method_text(method))
+		var finish := String(stats.get("finish", ""))
+		if not finish.is_empty():
+			parts.append(finish)
 		parts.append("Round %d" % int(stats.get("round", 1)))
 		parts.append("%d:%02d" % [int(t) / 60, int(t) % 60])
 	_res_detail.text = "  ·  ".join(parts)
 	var names := _res_table.get_parent().get_node(^"Names")
-	(names.get_child(0) as Label).text = rname.to_upper()
-	(names.get_child(2) as Label).text = bname.to_upper()
+	var font_size := 30
+	for n: String in [rname, bname]:
+		font_size = mini(font_size, Hud.fit_font_size(style.font_name, n.to_upper(), 30, 390.0))
+	for corner in 2:
+		var l := names.get_child(corner * 2) as Label
+		l.text = (rname if corner == 0 else bname).to_upper()
+		l.add_theme_font_size_override(&"font_size", font_size)
 	_res_table.red = stats.get("red", {})
 	_res_table.blue = stats.get("blue", {})
 	_res_table.queue_redraw()
