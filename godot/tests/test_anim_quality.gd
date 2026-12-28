@@ -254,7 +254,12 @@ static func surface_gap(v: FighterVisual, def: Dictionary, sc: StrikeContact) ->
 		p = TC.pose_global(v.skeleton, v.rig.b_lower[s]).origin
 	else:
 		p = TC.pose_global(v.skeleton, v.rig.b_hand[s]) * Vector3(0.0, FighterRig.FIST_OFFSET, 0.0)
-	return (sc.skin(p, StrikeContact.zone_mask(def, false) & ~StrikeContact.M_ARMS) - float(spec.r) / sc.h) * sc.h
+	var mask := StrikeContact.zone_mask(def, false) & ~StrikeContact.M_ARMS
+	var gap := sc.skin(p, mask) - float(spec.r) / sc.h
+	if StrikeContact.TOE_IDS.has(def.id):
+		# A push kick may touch with the ball of the foot first.
+		gap = minf(gap, sc.skin(p + StrikeContact.TOE / sc.h, mask) - StrikeContact.TOE_R / sc.h)
+	return gap * sc.h
 
 
 ## The fight without a script: only the commands given by the test.
