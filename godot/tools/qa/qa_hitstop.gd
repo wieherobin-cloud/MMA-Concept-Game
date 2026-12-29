@@ -6,6 +6,8 @@ extends Node
 ## Numbers (no window, a 60 s fight takes a few seconds):
 ##   godot --headless --fixed-fps 60 --path godot res://tools/qa/qa_hitstop.tscn -- --demo
 ##       [--pairs=striker:striker,wrestler:bjj] [--seeds=1,2] [--len=60] [--csv=<file>]
+##       [--weaken=<step>]  the blue fighter has almost no head health from then on: a knockout
+## A fight counts up to its knockout; "finish" is the freeze of that last hit, in slow motion.
 ##
 ## Pictures (needs a window or xvfb-run): every drawn frame of one freeze, twice: as the game shows
 ## it and with the tremble taken out, so the difference of the two is the tremble alone.
@@ -79,12 +81,15 @@ func _fight(pair: PackedStringArray, fight_seed: int) -> void:
 	_now = {}
 	var shots := Array(String(_arg.get("shot", "")).split(",", false)).map(func(t: String) -> int: return int(t))
 	var n := 0
+	var weaken := int(_arg.get("weaken", "-1"))
 	for step in int(float(_arg.get("len", "60")) * 60.0):
+		if step == weaken:
+			game.blue.health.head = 1.0
 		get_viewport().disable_3d = not shots.is_empty() and not _was_frozen
 		await posed
-		if game.camera.finish_active():
-			break
 		var frozen: bool = game._frozen and is_instance_valid(game._hit_victim)
+		if game.camera.finish_active() and not frozen and game._hitstop_next == 0:
+			break
 		if frozen and not _was_frozen:
 			n += 1
 			_begin(pair, fight_seed, step)
@@ -104,7 +109,9 @@ func _fight(pair: PackedStringArray, fight_seed: int) -> void:
 func _begin(pair: PackedStringArray, fight_seed: int, step: int) -> void:
 	var g := game.combat.grapple.state
 	var sit := "standing"
-	if g == &"clinch" or g == &"takedown" or g == &"standup":
+	if game.camera.finish_active():
+		sit = "finish"
+	elif g == &"clinch" or g == &"takedown" or g == &"standup":
 		sit = String(g)
 	elif g != &"":
 		sit = "ground"
@@ -182,7 +189,7 @@ func _save(path: String, warm := 1) -> void:
 
 func _report() -> void:
 	print("situation   freezes  mean frames | tremble at the head, px at 1080p: median  p90  max | towards the camera mm | camera moves px per frame: median")
-	for sit in ["standing", "clinch", "takedown", "standup", "ground", "down"]:
+	for sit in ["standing", "clinch", "takedown", "standup", "ground", "down", "finish"]:
 		var rows := _rows.filter(func(r: Dictionary) -> bool: return r.situation == sit)
 		if rows.is_empty():
 			continue
