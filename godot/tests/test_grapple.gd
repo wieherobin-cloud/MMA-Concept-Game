@@ -149,7 +149,7 @@ func test_clinch_break_and_referee_break() -> void:
 	assert_near(_dist(f), GrappleData.BREAK_DISTANCE, 1e-6)
 	var r := _duel(0.9)
 	r.g.debug_enter(&"clinch", 1, r.a, r.b)
-	_run(r, GrappleData.CLINCH_MAX_TIME + 0.1)
+	_run(r, GrappleData.CLINCH_IDLE_TIME + 0.1)
 	assert_eq(r.g.state, &"")
 	assert_true(_has(r, &"clinch_break", -1), "referee separates them")
 

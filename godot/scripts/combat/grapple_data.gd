@@ -26,11 +26,12 @@ const BREAK_COST := 5.0
 const BREAK_COOLDOWN := 1.0
 ## Centre distance after a clinch break.
 const BREAK_DISTANCE := 1.0
-const CLINCH_MAX_TIME := 12.0
+## The referee separates them after CLINCH_IDLE_TIME without a clean hit, a turn or a new pin on
+## the fence, and in any case CLINCH_MAX_TIME after the clinch or the last change of grip.
+const CLINCH_IDLE_TIME := 12.0
+const CLINCH_MAX_TIME := 30.0
 ## Centre distance of the two fighters in the clinch.
 const CLINCH_DISTANCE := 0.6
-## The referee also separates a busy clinch after this long (CLINCH_MAX_TIME: nothing happens).
-const CLINCH_LIMIT := 30.0
 
 # --- Clinch: pushing and the cage (docs/clinch_kaefig.md) --------------------------
 ## Speed (m/s) of the pair when one fighter of strength 1 pushes against nobody, and how fast it

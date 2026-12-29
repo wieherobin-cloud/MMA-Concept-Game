@@ -341,12 +341,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 
 
-## Held push of each fighter in the clinch: on the screen and on the mat (_clinch_push), and how far
-## the stick has to turn (rad) to count as a new direction.
-const PUSH_NEW := 0.5
-var _push_stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-var _push_world: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-
 
 ## Direction keys as CombatCommands.grapple_dir / deny (y up), &"" when none is held.
 static func _key_direction(x: float, y: float) -> StringName:
@@ -431,12 +425,12 @@ func _physics_process(dt: float) -> void:
 		_apply_pad(pad2, blue, basis)
 	else:
 		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
-	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
-	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 	if not ai_red:
 		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
 		blue.commands.block = true
+	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
+	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 
 	# Combat before movement: strike state machines, stamina, guard, movement modifiers.
 	combat.pre_step(dt, red, blue)
@@ -468,6 +462,13 @@ func _physics_process(dt: float) -> void:
 			_hitstop_next = 0
 			_frozen = true
 		_hitstop_wait -= 1
+
+
+## Held push of each fighter in the clinch: on the screen and on the mat (_clinch_push), and how far
+## the stick has to turn (rad) to count as a new direction.
+const PUSH_NEW := 0.5
+var _push_stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+var _push_world: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 
 
 ## Where fighter i pushes in the clinch (CombatCommands.push). The camera swings round to the side

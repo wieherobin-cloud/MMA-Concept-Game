@@ -53,9 +53,7 @@ var stall_time: float = 0.0
 ## Clinch: the fighter pinned against the fence, -1 none, and the fence panel (0..7) he is on.
 var cage: int = -1
 var _panel: int = -1
-## Seconds in this clinch (a change of grip goes on counting), velocity of the pair, what is left
-## of a turn (rad, signed) and the push of each fighter in this step.
-var _clinch_time: float = 0.0
+## Velocity of the pair, what is left of a turn (rad, signed) and the push of each fighter in this step.
 var _vel := Vector2.ZERO
 var _swing: float = 0.0
 ## How far the pair is rocked to the side by a turn that is being set up (rad, signed).
@@ -862,6 +860,7 @@ func post_step(dt: float, a: Variant, b: Variant) -> void:
 	else:
 		_resolve_action(0)
 		_resolve_action(1)
+	_step_clinch(dt)
 	_step_pair(dt)
 	if fight_over and _frozen < 0 and (GrappleData.is_ground_state(state) or state == &"takedown"):
 		_post_fight += dt
@@ -1117,11 +1116,7 @@ func _step_pair(dt: float) -> void:
 	if state == &"":
 		return
 	if state == &"clinch":
-		_clinch_time += dt
-		stall_time += dt
-		_move_clinch(dt)
-		if (stall_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 or _clinch_time >= GrappleData.CLINCH_LIMIT - 1e-9) \
-				and not fight_over:
+		if state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 and not fight_over:
 			_emit(&"clinch_break", -1, &"")
 			_separate()
 		return
@@ -1354,7 +1349,6 @@ func _separate() -> void:
 func _leave_clinch() -> void:
 	cage = -1
 	_panel = -1
-	_clinch_time = 0.0
 	_vel = Vector2.ZERO
 	_swing = 0.0
 	_rock = 0.0
@@ -1397,6 +1391,16 @@ func _push_of(i: int) -> Vector2:
 ## Fighter i pushes the pinned opponent into the fence.
 func _leans_in(i: int) -> bool:
 	return cage == 1 - i and _push[i].dot(Vector2(_nx[_panel], _nz[_panel])) >= GrappleData.CAGE_PRESS
+
+
+func _step_clinch(dt: float) -> void:
+	if state != &"clinch":
+		return
+	stall_time += dt
+	_move_clinch(dt)
+	if stall_time >= GrappleData.CLINCH_IDLE_TIME - 1e-9 and not fight_over:
+		_emit(&"clinch_break", -1, &"")
+		_separate()
 
 
 ## One step of the pair: pushes and turns it, keeps it inside the cage, pins and frees.

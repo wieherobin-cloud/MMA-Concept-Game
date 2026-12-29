@@ -18,7 +18,7 @@ Ziel: Der Clinch soll ein eigenes Spiel sein und nicht nur der Weg zum Takedown
   Lösen -20 Punkte, und er verliert mehr Ausdauer. Unter 25 Ausdauer nimmt das Anlehnen nichts mehr weg.
 - Gelingt die Drehung, steht der andere am Zaun, und der Dreher hat den besseren Griff. Sie kündigt sich an
   und lässt sich wie die Übergänge am Boden abwehren.
-- Der Ringrichter trennt nach 12 s ohne sauberen Treffer, Drehung oder neuen Käfigdruck, spätestens nach 30 s.
+- Der Ringrichter trennt nach 12 s ohne sauberen Treffer, Drehung oder neuen Käfigdruck, spätestens 30 s nach Beginn oder dem letzten Griffwechsel.
 - Die gehaltene Richtung bleibt gleich, auch wenn die Kamera um das Paar schwenkt.
 
 Alle Zahlen sind Annahmen und stehen in `scripts/combat/grapple_data.gd`, die Regeln in

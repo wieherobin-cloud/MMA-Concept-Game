@@ -270,12 +270,12 @@ func test_break_and_trip_at_the_fence_have_room() -> void:
 
 func test_referee_waits_for_nothing_to_happen() -> void:
 	var f := _pinned()
-	_run(f, GrappleData.CLINCH_MAX_TIME - 2.0)
+	_run(f, GrappleData.CLINCH_IDLE_TIME - 2.0)
 	assert_eq(f.g.state, &"clinch")
 	f.a.commands.strike = &"body_kick"
 	_run(f, 4.0)
 	assert_eq(f.g.state, &"clinch", "a clean knee gives them more time")
-	_run(f, GrappleData.CLINCH_MAX_TIME)
+	_run(f, GrappleData.CLINCH_IDLE_TIME)
 	assert_eq(f.g.state, &"")
 	assert_eq(_count(f, &"clinch_break", -1), 1)
 
