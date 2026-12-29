@@ -21,6 +21,7 @@ godot --path godot -- --nomenu --hitboxes                                 # show
 godot --path godot -- --nomenu --no-body-collision                        # raw animation without the body collision correction
 godot --headless --path godot --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI balance report (N fights per pairing)
 godot --headless --path godot --script res://tests/ko_report.gd -- fights=N   # what ends the fights (KO, TKO, submission), and by which strike
+godot --headless --path godot --script res://tests/stamina_report.gd -- fights=N   # what an empty tank costs: hammering against pacing, AI against AI
 godot --headless --path godot --script res://scripts/audio/render_audio.gd    # writes every synthesized sound to godot/build/audio/*.wav
 ```
 
@@ -112,6 +113,8 @@ It covers Phases 1 to 6, plus parts of Phase 7 (audio, camera, animation). Phase
 - **On the ground:** a fighter who is down can neither hit nor be hit (ground strikes exist only in the Phase 5 grapple positions; G dives on top of a downed opponent). They get up after 1.6–3.5 s, unsteady but no longer rocked, and cannot be knocked down again for 2.5 s.
 - **End of the fight:** the third knockdown is a TKO. The referee also stops a fighter who no longer defends himself: 8 clean head shots in a row with head health at 0 and without any answer, or 3 solid ones on the ground while dazed or at 0 and not covering up. A KO or TKO ends the fight with slow motion, a result panel showing method, finishing strike and time, and the winner celebrating. R starts a rematch.
 - **Animation:** procedural, on the same rig: wobble, doubled over, limp, falls backwards and forwards, lying, getting up, a limp KO fall and the celebration. No bone goes more than 1.3 cm below the mat (toe and thumb tips), and getting up ends exactly in the fighting stance.
+
+**Stamina** (rules and numbers in [`stamina_system.gd`](godot/scripts/combat/stamina_system.gd), the same for the player and the AI): under 50 there is a little less power; under 25 strikes, feet and recovery get slower, combinations stop flowing and the guard sinks; under 10 strikes, leaps, takedowns and chokes are clearly weaker and the sprint fades. Every action still works at 0. Light strikes (under 7 damage) cannot push the opponent below 25. Measurements: [`docs/ausdauer_auswertung.md`](godot/docs/ausdauer_auswertung.md) (German).
 
 How fights end is measured by `tests/ko_report.gd`; the numbers and the balance assumptions are in [`docs/ko_auswertung.md`](godot/docs/ko_auswertung.md) (German).
 

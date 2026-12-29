@@ -133,8 +133,8 @@ Die Spezifikation nennt dafür keine Zahlen. Alle Werte sind gesetzt und an den 
 
 - Die KI setzt Angeschlagenen selten nach. Das ist KI-Arbeit und kommt später.
 - Ein Schlag von unten ist zu leicht, um den oberen Kämpfer auszuknocken.
-- Leere Ausdauer macht hier nur anfälliger. Die eigentliche Strafe folgt als eigene Arbeit und
-  verschiebt diese Zahlen noch einmal.
+- Leere Ausdauer macht hier nur anfälliger. Die eigentliche Strafe und die danach neu gemessenen Zahlen
+  stehen in [`ausdauer_auswertung.md`](ausdauer_auswertung.md).
 
 ## Nachmessen
 

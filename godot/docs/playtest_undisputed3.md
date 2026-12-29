@@ -64,6 +64,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **[Code]** Die Ausdauer kommt schnell zurück, eine Langzeitermüdung gibt es nur über Körpertreffer.
 - **Besser:** Leer heißt leer: langsame, schwache Schläge, hängende Deckung, höhere KO-Gefahr.
   Zusätzlich sinkt die Maximalausdauer über den Kampf.
+- **Umgesetzt** bis auf die sinkende Maximalausdauer, Regel und Messung in
+  [`ausdauer_auswertung.md`](ausdauer_auswertung.md).
 
 ## B. Stand
 

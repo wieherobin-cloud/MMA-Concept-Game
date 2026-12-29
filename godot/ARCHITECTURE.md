@@ -107,6 +107,10 @@ class_name DamageSystem  # Phase 3 (static): daze, rocked, body hurt, limp, knoc
 #   no idea who controls a fighter. State: getup_guard (no new knockdown after getting up),
 #   head_out, and the referee's counts unanswered (on the feet) and ground_hurt (on the ground).
 #   Balance assumptions and measurements: docs/ko_auswertung.md, tests/ko_report.gd.
+# StaminaSystem: every penalty is a curve(values at 50, 25, 10, 0 stamina). spend() pays for an own
+#   action, drain() takes stamina from a fighter who was hit (light hits stop at LIGHT_FLOOR).
+#   A strike's power is fixed at its start (state.power). docs/ausdauer_auswertung.md,
+#   tests/stamina_report.gd.
 #   Body-shot stun ("wind knocked out", standing strikes only): a clean body hit that caused
 #   no body hurt / knockdown may stun for STUN_TIME_MIN..MAX s (0.4-0.6, by damage). Chance
 #   from STUN_CHANCE_KICK / _PUNCH x damage x counter / body_defense x fatigue, capped at
@@ -552,7 +556,7 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
   same side twice is slower and weaker (not the jab). Long bursts tire and weaken until a short
   rest. A missed strike (not the jab) recovers longer.
 - **Special strikes**: `superman`, `elbow`, `front_kick`, `spin_kick` in `StrikeData`. A leap
-  (`lunge`) gets shorter with fatigue and repetition (`CombatSystem.LUNGE_*`).
+  (`lunge`) gets shorter with fatigue (`StaminaSystem.BURST`) and repetition (`CombatSystem.LUNGE_STALE`).
 - **Fight length**: `CombatSystem.HEAD_WEAR` lowers the lasting head damage of standing strikes;
   stun and daze still come from the full damage.
 - **Reactions under a strike** (`HurtProxy._hit_rot`): the baked wobble and hit deltas turn with
