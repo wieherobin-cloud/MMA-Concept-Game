@@ -41,6 +41,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - Ohne Runden fehlen Rundenplan, Sichern einer Führung, Rettung durch die Glocke und Erholung in der Ecke.
 - **Besser:** 3 oder 5 Runden, sichtbare Uhr, Pause mit teilweiser Erholung, 10-9-Wertung mit drei
   Punktrichtern, Entscheidung als Kampfende. (In der Roadmap als Schritt 4.)
+- **Stand 28.12.2026:** umgesetzt mit drei Runden (3 oder 5 Minuten), Uhr, Pause, drei Punktrichtern und
+  Entscheidung, siehe [`fight_manager.gd`](../scripts/combat/fight_manager.gd). Offen sind Kämpfe über fünf Runden.
 
 ### 3. Clinch ohne eigenes Spiel
 - **[gespielt]** Die beobachteten Clinches endeten meist nach 0,6 bis 2 s in einem Takedown.
