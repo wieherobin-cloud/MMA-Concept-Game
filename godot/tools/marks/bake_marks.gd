@@ -3,12 +3,14 @@ extends SceneTree
 ## (1 in the middle of the region, 0 at its edge, with an uneven outline), from the rest pose of
 ## the model, so every fighter gets the same regions on his own texture layout:
 ##   godot --headless --path godot --script res://tools/marks/bake_marks.gd -- [fighter ...]
-## Writes assets/characters/<id>/<id>_<head|body>_marks_<a|b>.png, about 20 s per fighter.
+## Writes assets/characters/<id>/<id>_<head|body>_marks_<a|b>.png (where a mark shows) and
+## <id>_head_swell_<a|b>.png (how high the skin swells there), about 20 s per fighter.
 ## Run it again (then `--import`) after a change to the regions below or to a model's layout.
 
 const OUT := "res://assets/characters"
 ## Model part and size of its sheets.
 const PARTS := { "head": ["Face", Vector2i(1024, 512)], "body": ["Body", Vector2i(1024, 1024)] }
+const SWELL_SIZE := Vector2i(256, 128)
 ## Texels the regions reach over the edge of a chart (filtering, mipmaps).
 const BLEED := 5
 ## How far the noise pushes the outline of a region in and out (share of its size), and its scale (1/m).
@@ -21,6 +23,7 @@ const EYE := [
 	[Vector3(0.035, 1.681, 0.072), Vector3(0.034, 0.024, 0.036), 1.0],
 	[Vector3(0.043, 1.713, 0.068), Vector3(0.028, 0.016, 0.034), 0.75],
 	[Vector3(0.050, 1.670, 0.055), Vector3(0.034, 0.026, 0.040), 0.9],
+	[Vector3(0.036, 1.704, 0.080), Vector3(0.028, 0.014, 0.024), 0.8],
 ]
 const NOSE := [
 	[Vector3(0.002, 1.685, 0.086), Vector3(0.022, 0.026, 0.034), 1.0],
@@ -70,6 +73,20 @@ const SHEETS := {
 	"body_b": [[THIGH, 1], [THIGH, -1], [ARM, 1], [ARM, -1]],
 }
 
+## Swelling around an eye: a flat pad from the cheekbone up to the lower lid, and the fold over the
+## upper lid. The lids themselves hardly swell (LID): blown up they look like a second eyeball.
+const EYE_SWELL := [
+	[Vector3(0.037, 1.667, 0.072), Vector3(0.040, 0.032, 0.046), 0.9],
+	[Vector3(0.056, 1.676, 0.055), Vector3(0.030, 0.026, 0.038), 0.6],
+	[Vector3(0.038, 1.711, 0.082), Vector3(0.032, 0.020, 0.036), 1.0],
+]
+const LID := [Vector2(0.0318, 1.6920), Vector2(0.0190, 0.0115)]
+## Swelling of the head by sheet, like SHEETS. The other regions swell where they are marked.
+const SWELLINGS := {
+	"swell_a": [[EYE_SWELL, 1], [EYE_SWELL, -1], [NOSE, 1], [MOUTH, 1]],
+	"swell_b": [[SIDE, 1], [SIDE, -1], [JAW, 1], [JAW, -1]],
+}
+
 var _noise := FastNoiseLite.new()
 
 
@@ -80,12 +97,17 @@ func _initialize() -> void:
 		var model := (load("%s/%s/%s.glb" % [OUT, id, id]) as PackedScene).instantiate()
 		for part: String in PARTS:
 			var mi := model.find_child(PARTS[part][0], true, false) as MeshInstance3D
-			_part(id, part, mi.mesh.surface_get_arrays(0), PARTS[part][1])
+			var arrays := mi.mesh.surface_get_arrays(0)
+			_part(id, part + "_marks_", arrays, PARTS[part][1], _value.bind(SHEETS[part + "_a"]), _value.bind(SHEETS[part + "_b"]))
+			if part == "head":
+				_part(id, "head_swell_", arrays, SWELL_SIZE, _height.bind(SWELLINGS["swell_a"]), _height.bind(SWELLINGS["swell_b"]))
 		model.free()
 	quit()
 
 
-func _part(id: String, part: String, arrays: Array, size: Vector2i) -> void:
+## Paints the sheets `sheet` + "a" and "b"; `paint_a` and `paint_b` give the colour at a point of the skin.
+func _part(id: String, sheet: String, arrays: Array, size: Vector2i, paint_a: Callable, paint_b: Callable) -> void:
+	var part := sheet.get_slice("_", 0)
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_noise.fractal_octaves = 3
 	_noise.frequency = NOISE[part]
@@ -100,17 +122,17 @@ func _part(id: String, part: String, arrays: Array, size: Vector2i) -> void:
 	var seen := PackedByteArray()
 	seen.resize(size.x * size.y)
 	for t in range(0, tri.size(), 3):
-		_triangle(part, [pos[tri[t]], pos[tri[t + 1]], pos[tri[t + 2]]],
-				[uv[tri[t]] * Vector2(size), uv[tri[t + 1]] * Vector2(size), uv[tri[t + 2]] * Vector2(size)], size, a, b, seen)
+		_triangle([pos[tri[t]], pos[tri[t + 1]], pos[tri[t + 2]]],
+				[uv[tri[t]] * Vector2(size), uv[tri[t + 1]] * Vector2(size), uv[tri[t + 2]] * Vector2(size)], size, a, b, seen, paint_a, paint_b)
 	_bleed(a, b, seen, size)
 	for s: Array in [["a", a], ["b", b]]:
 		var img: Image = s[1]
-		var path := "%s/%s/%s_%s_marks_%s.png" % [OUT, id, id, part, s[0]]
+		var path := "%s/%s/%s_%s%s.png" % [OUT, id, id, sheet, s[0]]
 		img.save_png(ProjectSettings.globalize_path(path))
 		print(path)
 
 
-func _triangle(part: String, p: Array, q: Array, size: Vector2i, a: Image, b: Image, seen: PackedByteArray) -> void:
+func _triangle(p: Array, q: Array, size: Vector2i, a: Image, b: Image, seen: PackedByteArray, paint_a: Callable, paint_b: Callable) -> void:
 	var q0: Vector2 = q[0]
 	var e1: Vector2 = q[1] - q0
 	var e2: Vector2 = q[2] - q0
@@ -130,11 +152,11 @@ func _triangle(part: String, p: Array, q: Array, size: Vector2i, a: Image, b: Im
 				continue
 			seen[y * size.x + x] = 1
 			var at: Vector3 = p[0] + (p[1] - p[0]) * u + (p[2] - p[0]) * v
-			a.set_pixel(x, y, _value(SHEETS[part + "_a"], at))
-			b.set_pixel(x, y, _value(SHEETS[part + "_b"], at))
+			a.set_pixel(x, y, paint_a.call(at))
+			b.set_pixel(x, y, paint_b.call(at))
 
 
-func _value(sheet: Array, at: Vector3) -> Color:
+func _value(at: Vector3, sheet: Array) -> Color:
 	var out := Color(0, 0, 0, 0)
 	for c in 4:
 		var side: int = sheet[c][1]
@@ -145,6 +167,24 @@ func _value(sheet: Array, at: Vector3) -> Color:
 			if d < 1.6:
 				best = maxf(best, float(blob[2]) * (1.0 - d * (1.0 + ROUGH * _noise.get_noise_3dv(at))))
 		out[c] = best
+	return out
+
+
+## Height of the swelling, 1 = as high as the region gets: smooth, without the uneven outline.
+func _height(at: Vector3, sheet: Array) -> Color:
+	var out := Color(0, 0, 0, 0)
+	for c in 4:
+		var side: int = sheet[c][1]
+		var local := Vector3(at.x * side, at.y, at.z)
+		var sum := 0.0
+		for blob: Array in sheet[c][0]:
+			var d := ((local - (blob[0] as Vector3)) / (blob[1] as Vector3)).length_squared()
+			if d < 1.0:
+				sum += pow(float(blob[2]) * (1.0 - d) * (1.0 - d), 3.0)
+		var h := minf(pow(sum, 1.0 / 3.0), 1.0)
+		if sheet[c][0] == EYE_SWELL:
+			h *= smoothstep(0.50, 1.25, ((Vector2(local.x, local.y) - (LID[0] as Vector2)) / (LID[1] as Vector2)).length())
+		out[c] = h
 	return out
 
 

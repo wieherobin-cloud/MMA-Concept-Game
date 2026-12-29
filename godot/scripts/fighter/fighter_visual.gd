@@ -23,8 +23,8 @@ const PORES := { "body": Vector2(26.0, 26.0), "head": Vector2(12.0, 6.0) }
 ## full bruise swells in the regions of the head (m: eyes, nose and mouth, then cheeks and jaw),
 ## and the smallest change that is sent to the shader.
 const MARKS := { "head": FightMarks.Region.EYE_L, "body": FightMarks.Region.RIBS_L }
-const SWELL_A := Vector4(0.0052, 0.0052, 0.0014, 0.0030)
-const SWELL_B := Vector4(0.0035, 0.0035, 0.0032, 0.0032)
+const SWELL_A := Vector4(0.0042, 0.0042, 0.0014, 0.0028)
+const SWELL_B := Vector4(0.0028, 0.0028, 0.0020, 0.0020)
 const MARK_STEP := 0.01
 
 ## Ground strikes thrown with the fist (the elbow and the knee leave the hands open).
@@ -171,6 +171,8 @@ static func _materials(archetype: StringName, app: Dictionary) -> Dictionary:
 			for sheet: String in ["a", "b"]:
 				m.set_shader_parameter("marks_%s_tex" % sheet, load("%s%s/%s_%s_marks_%s.png" % [CHAR_DIR, archetype, archetype, part, sheet]))
 			if part == "head":
+				for sheet: String in ["a", "b"]:
+					m.set_shader_parameter("swell_%s_tex" % sheet, load("%s%s/%s_head_swell_%s.png" % [CHAR_DIR, archetype, archetype, sheet]))
 				m.set_shader_parameter("swell_a", SWELL_A)
 				m.set_shader_parameter("swell_b", SWELL_B)
 		out[part.capitalize()] = m

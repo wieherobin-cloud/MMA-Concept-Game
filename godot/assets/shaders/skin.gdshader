@@ -22,7 +22,10 @@ uniform vec4 red_a = vec4(0.0);
 uniform vec4 red_b = vec4(0.0);
 uniform vec4 bruise_a = vec4(0.0);
 uniform vec4 bruise_b = vec4(0.0);
-// How far the skin over a full bruise swells, per region (m); `swells` is on once there is one.
+// Height of the swelling per region (1 = full), and how far a full bruise swells it (m);
+// `swells` is on once there is one.
+uniform sampler2D swell_a_tex : hint_default_transparent, filter_linear, repeat_disable;
+uniform sampler2D swell_b_tex : hint_default_transparent, filter_linear, repeat_disable;
 uniform bool swells = false;
 uniform vec4 swell_a = vec4(0.0);
 uniform vec4 swell_b = vec4(0.0);
@@ -33,11 +36,27 @@ float cover(vec4 region, vec4 amount) {
 	return 1.0 - (1.0 - c.x) * (1.0 - c.y) * (1.0 - c.z) * (1.0 - c.w);
 }
 
-// Height of the swelling (m), from a smooth level of the sheets: no wrinkles from their outline.
+// A small sheet read without visible texels (cubic B-spline): its slope shapes the light.
+vec4 soft(sampler2D sheet, vec2 uv) {
+	vec2 size = vec2(textureSize(sheet, 0));
+	vec2 at = uv * size - 0.5;
+	vec2 f = fract(at);
+	at -= f;
+	vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+	vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+	vec2 w3 = f * f * f / 6.0;
+	vec2 g = w0 + w1;
+	vec2 lo = (at - 0.5 + w1 / g) / size;
+	vec2 hi = (at + 1.5 + w3 / (1.0 - g)) / size;
+	return mix(mix(textureLod(sheet, hi, 0.0), textureLod(sheet, vec2(lo.x, hi.y), 0.0), g.x),
+			mix(textureLod(sheet, vec2(hi.x, lo.y), 0.0), textureLod(sheet, lo, 0.0), g.x), g.y);
+}
+
+// Height of the swelling (m). Regions next to each other grow together instead of adding up.
 float swollen(vec2 uv) {
-	vec4 a = textureLod(marks_a_tex, uv, 3.0);
-	vec4 b = textureLod(marks_b_tex, uv, 3.0);
-	return dot(smoothstep(0.0, 0.9, a), bruise_a * swell_a) + dot(smoothstep(0.0, 0.9, b), bruise_b * swell_b);
+	vec4 a = soft(swell_a_tex, uv) * bruise_a * swell_a;
+	vec4 b = soft(swell_b_tex, uv) * bruise_b * swell_b;
+	return sqrt(dot(a, a) + dot(b, b));
 }
 
 void vertex() {
@@ -55,7 +74,9 @@ void fragment() {
 	n.xy += (det.rg - 0.5) * detail_depth * near;
 	vec3 col = a.rgb * mix(1.0, mix(0.90, 1.04, det.b), near);
 	NORMAL_MAP = n;
-	float patches = texture(detail_tex, UV * 3.1).b * 0.5 + texture(detail_tex, UV * 7.7 + 0.31).b * 0.5;
+	// Large patches, as wide as high on both sheets.
+	vec2 at = UV * vec2(detail_scale.x / detail_scale.y, 1.0);
+	float patches = texture(detail_tex, at * 3.1).b * 0.5 + texture(detail_tex, at * 7.7 + 0.31).b * 0.5;
 	float wet = sweat * smoothstep(0.35, 0.75, patches + 0.18);
 	float r = clamp(orm.g - wet * 0.17, 0.24, 0.95);
 	if (marked) {

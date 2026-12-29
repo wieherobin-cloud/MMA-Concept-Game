@@ -149,3 +149,34 @@ func test_every_fighter_has_all_regions() -> void:
 				for k in 4:
 					assert_true(top[k] > 0.5, "%s %s_%s channel %d only %.2f" % [id, part, sheet, k, top[k]])
 				assert_true(clean * 128 > img.get_width() * img.get_height(), "%s %s_%s: most of the skin stays clean" % [id, part, sheet])
+
+
+## A swollen eye is a pad on the cheekbone. The lids stay nearly flat: blown up they look like a
+## second eyeball in front of the eye.
+func test_the_cheek_swells_and_the_lids_do_not() -> void:
+	var eye := Vector2(0.0318, 1.6925)  # middle of the left eye in the rest pose
+	for id: StringName in FighterVisual.ARCHETYPES:
+		var img := (load("res://assets/characters/%s/%s_head_swell_a.png" % [id, id]) as Texture2D).get_image()
+		var model := (load(FighterVisual.scene_path(id)) as PackedScene).instantiate()
+		var arrays := (model.find_child("Face", true, false) as MeshInstance3D).mesh.surface_get_arrays(0)
+		model.free()
+		var pos: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var lids := 0.0
+		var cheek := 0.0
+		var other := 0.0
+		for i in pos.size():
+			if pos[i].z < 0.05:
+				continue
+			var texel := Vector2i((uv[i] * Vector2(img.get_size())).floor()).clamp(Vector2i.ZERO, img.get_size() - Vector2i.ONE)
+			var c := img.get_pixelv(texel)
+			var d := Vector2(pos[i].x, pos[i].y) - eye
+			if absf(d.x) < 0.010 and absf(d.y) < 0.006:
+				lids = maxf(lids, c.r)
+			elif absf(d.x) < 0.010 and d.y < -0.016 and d.y > -0.030:
+				cheek = maxf(cheek, c.r)
+			elif d.x < -0.055:
+				other = maxf(other, c.r)
+		assert_true(cheek > 0.6, "%s: cheek only %.2f" % [id, cheek])
+		assert_true(lids < 0.25, "%s: lids %.2f" % [id, lids])
+		assert_true(other < 0.02, "%s: the other eye %.2f" % [id, other])

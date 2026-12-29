@@ -613,8 +613,10 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
   (eyes, nose, mouth, sides of the head, jaw, ribs, belly, chest, thighs), a blocked one the
   forearms. Fresh redness fades, the damage of a region stays and becomes a bruise, on the head also
   a swelling. No blood and no open cuts. The regions are painted per fighter in his own texture
-  layout, four per sheet (`<id>_<head|body>_marks_<a|b>.png`). After a change of the regions, the
-  mesh or its UVs run `godot --headless --path . --script res://tools/marks/bake_marks.gd -- <id>`
+  layout, four per sheet (`<id>_<head|body>_marks_<a|b>.png`); `<id>_head_swell_<a|b>.png` holds
+  how high the face swells there (around the eyes the cheekbone and the fold over the eye, hardly
+  the lids). After a change of the regions, the mesh or its UVs run
+  `godot --headless --path . --script res://tools/marks/bake_marks.gd -- <id>`
   and then `--import`. `tools/qa/qa_marks.tscn` takes pictures of a whole AI fight at given seconds
   (`--clean`: without marks, `--numbers`: only the values, works headless).
 - **Anti-spam** (`StrikeSystem` REPEAT_* / STALE_*): the third identical strike in a row and
