@@ -100,12 +100,14 @@ var _g_on := false
 var _g_state: StringName = &""
 var _g_role: StringName = &""
 var _g_action: StringName = &""
+## The last frame drawn: standing, lying or grappling.
 var _g_last := FighterPose.new()
 var _g_last_root := Transform3D.IDENTITY
-## Fighter node (body units) at the last grapple frame, and the dead blend's start root in
+## Fighter node (body units) at that frame, and the dead blend's start root in
 ## the world: when GrappleSystem moves the node at a state change (takedown landing in side
 ## control: 0.12 m and 14 deg in one frame) the blend starts from where the body really was.
 var _g_last_node := Transform3D.IDENTITY
+var _g_last_ok := false
 var _g_fix_world := Transform3D.IDENTITY
 var _g_node := Transform3D.IDENTITY
 var _g_fix := FighterPose.new()
@@ -475,6 +477,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		rig.floor_on = false
 		_lift_root()
 		_keep_in_cage(anim)
+		_drawn(p)
 		return
 
 	# 9. Grappling replaces the pose (standing layers added back by weight).
@@ -511,6 +514,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_ease_on = false
 		rig.apply(p)
 		floor_clearance = 1.0
+		_drawn(p)
 
 
 ## Grapple pose: key pose from GrapplePoses + live standing layers + ground layers + the
@@ -518,6 +522,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if not _g_on and _was_down:
 		_from_down = true
+	if _g_last_ok and (not _g_on or a.grapple != _g_state):
+		grapples.start_from(_g_last, _g_last_root, _g_last_node, _time)
 	if a.grapple == &"":
 		_from_down = false
 	var changed := a.grapple != _g_state or a.grapple_role != _g_role or a.grapple_action != _g_action
@@ -539,9 +545,15 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if lw < 0.5:
 		_reset_steps()  # on the ground: he gets up into the stance
 	_apply_fix(dt, p)
+	_drawn(p)
+
+
+## Keeps the frame just drawn: the next grapple state starts from there.
+func _drawn(p: FighterPose) -> void:
 	_g_last.assign(p)
 	_g_last_root = root_xf
 	_g_last_node = _g_node
+	_g_last_ok = true
 
 
 ## Starts a dead blend from the last rendered grapple pose to the new pose `p`.
@@ -1214,9 +1226,13 @@ const TOE_SIGN := -1.0
 
 
 ## How much of a strike's follow-through is played: it hits nothing, lands clean, is blocked.
-## A shin stays on the leg or the ribs it landed on, a fist goes on with the head.
+## A shin stays on the leg or the ribs it landed on, a fist goes on with the head. A sole or a
+## heel pushes him away: the target moves with him, on top of that it only sinks in a little.
 const FOLLOW: Array[float] = [1.5, 1.0, 0.3]
 const FOLLOW_SHIN: Array[float] = [1.5, 0.45, 0.2]
+const FOLLOW_PUSH: Array[float] = [1.5, 0.5, 0.2]
+## The ankle of a push kick bends at most this much to keep the sole flat on him (rad).
+const ANKLE_GIVE := 0.6
 ## Smallest step a punch makes (m).
 const PUNCH_STEP_MIN := 0.03
 ## Lift of a kick's support foot on its way out and back, x the way.
@@ -1285,7 +1301,8 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	elif fresh or time < StrikeContact.contact_time(def, ts, _share):
 		_share = sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
 	var u := StrikeContact.phase_u(def, ts, time, _share)
-	var w := keys.track.sample(StrikeContact.time_at(def, 1.0, u), _smp)
+	var push: bool = keys.is_kick and float(StrikeContact.SPEC[id].up) <= 0.0
+	var w := keys.track.sample(StrikeContact.time_at(def, 1.0, u), _smp, push and anim.strike_landed > 0)
 	# Where it lands and how far the body goes with it.
 	var shift := Vector3.ZERO
 	var rest := Vector3.ZERO
@@ -1299,8 +1316,8 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 
 	var st := lib.stance
 	var side := keys.side
-	var shin := float(StrikeContact.SPEC[id].up) > 0.0
-	var follow: float = w.w * ((FOLLOW_SHIN if shin else FOLLOW)[anim.strike_landed] - 1.0)
+	var share := FOLLOW_PUSH if push else (FOLLOW_SHIN if keys.is_kick else FOLLOW)
+	var follow: float = w.w * (share[anim.strike_landed] - 1.0)
 	for i in FighterPose.COUNT:
 		out.v[i] = _smp[i] + keys.follow[i] * follow
 	out.v[FighterPose.HIP_POS] += shift * w.y
@@ -1327,13 +1344,21 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	if keys.is_kick:
 		# Kicking foot from its hip; the support foot steps out and turns in the keys, lifted
 		# while it travels.
-		out.v[FighterPose.FOOT_L + side] = rig.fk_hip_at(hip, hip_rot, side) + keys.base[FighterPose.FOOT_L + side] \
-				+ out.v[FighterPose.FOOT_L + side] + rest * w.x - st.v[FighterPose.FOOT_L + side]
+		var way: Vector3 = keys.base[FighterPose.FOOT_L + side] + out.v[FighterPose.FOOT_L + side]
+		if StrikeContact.TOE_IDS.has(id) and w.x > 0.0:
+			# The sole lies flat on him from any distance: the ankle takes up the turn of the shin
+			# and the lean of his trunk.
+			var pole: Vector3 = st.v[FighterPose.KNEE_L + side] + out.v[FighterPose.KNEE_L + side]
+			var a := rig.fk_shin(way, pole, side)
+			var b := rig.fk_shin(way + rest * w.x, pole, side)
+			var flex := wrapf(atan2(a.z, a.y) - atan2(b.z, b.y), -PI, PI) - sc.sole * w.x
+			out.v[FighterPose.FOOT_L_ROT + side].x += clampf(flex, -ANKLE_GIVE, ANKLE_GIVE)
+		out.v[FighterPose.FOOT_L + side] = rig.fk_hip_at(hip, hip_rot, side) + way + rest * w.x - st.v[FighterPose.FOOT_L + side]
 		var o := 1 - side
-		var way: Vector3 = keys.feet[o]
-		var adj := Vector3(shift.x, 0.0, maxf(shift.z * step.x, -way.z))
+		var stride: Vector3 = keys.feet[o]
+		var adj := Vector3(shift.x, 0.0, maxf(shift.z * step.x, -stride.z))
 		out.v[FighterPose.FOOT_L + o] += adj * w.z \
-				+ Vector3(0.0, 4.0 * w.z * maxf(1.0 - w.z, 0.0) * (way + adj).length() * KICK_STEP_LIFT, 0.0)
+				+ Vector3(0.0, 4.0 * w.z * maxf(1.0 - w.z, 0.0) * (stride + adj).length() * KICK_STEP_LIFT, 0.0)
 	elif def.get("airborne", false):
 		# Both feet are in the air: they hang from the hips.
 		for s in 2:
@@ -1767,6 +1792,9 @@ const SWING_RATE_STRIKE := 32.0
 ## A folded arm keeps the fist this far from its own shoulder (fraction of the arm); a hand
 ## goal on its way past the shoulder is led round the front of it.
 const MIN_FOLD := 0.26
+## A limb that is almost straight counts as bent this much (sine) for the side its joint is on:
+## the joint itself lies on the line and says nothing about it (the arm used to turn over).
+const MIN_SIDE := 0.3
 var _ease_on := false
 ## Direction joint -> elbow / knee last frame, in the frame of the chest / pelvis.
 var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
@@ -1813,7 +1841,7 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 					e = e0.rotated(u, signf(ang) * lim)
 					p.v[pc] = e
 		var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
-		_ease_mid[i] = b.inverse() * (u * c + e * sqrt(1.0 - c * c))
+		_ease_mid[i] = b.inverse() * (u * c + e * maxf(sqrt(1.0 - c * c), MIN_SIDE))
 	_ease_on = true
 
 

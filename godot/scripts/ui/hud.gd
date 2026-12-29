@@ -58,7 +58,7 @@ const STRIKE_NAMES := {
 const GRAPPLE_STATE_NAMES := {
 	&"clinch": "CLINCH", &"takedown": "TAKEDOWN", &"guard": "GUARD", &"half_guard": "HALF GUARD",
 	&"side_control": "SIDE CONTROL", &"mount": "MOUNT", &"back": "BACK CONTROL",
-	&"standup": "STAND-UP",
+	&"standup": "STAND-UP", &"cage": "CAGE",
 }
 ## States whose label names the top corner ("MOUNT · RED TOP"); `back` gets "· RED" only.
 const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount"]
@@ -67,13 +67,14 @@ const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_c
 const GRAPPLE_EVENT_NAMES := {
 	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
 	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
-	&"standup": "STAND-UP", &"choke": "CHOKE LOCKED", &"choke_escape": "CHOKE ESCAPE",
+	&"standup": "STAND-UP", &"choke": "SUBMISSION LOCKED", &"choke_escape": "SUBMISSION ESCAPE",
 	&"evaded": "SLIPPED", &"denied": "BLOCKED", &"held": "HELD",
+	&"cage": "ON THE CAGE", &"turn": "TURNED AROUND",
 }
 ## Position duel: name of the stopped transition (event `strike`) in front of "BLOCKED",
 ## "COUNTERED" (blocked in time) or "HELD".
 const GRAPPLE_MOVE_NAMES := {
-	&"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP",
+	&"submission": "SUBMISSION", &"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP", &"turn": "TURN",
 }
 ## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
@@ -97,8 +98,10 @@ const HELP_RED: Array[String] = [
 	"hold [Q] body shots   hold [Space] block",
 	"[C] slip   + direction: duck / lean back",
 	"[E] clinch   [F] takedown / sprawl",
+	"clinch: move = push to the cage   [G] turn / better grip",
 	"ground: [G] + [A] [D] pass / escape   ([G] fight hands)",
 	"ground: hold [Space] + direction: block his move",
+	"submission: on top [F]   from the guard on your back [G]",
 ]
 const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
@@ -123,18 +126,25 @@ const HELP_PAD: Array[String] = [
 	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
 	"[R-STICK] flick ← → duck / lean back",
 	"hold [R2] + [R-STICK] flick: slip any way",
+	"clinch: [L-STICK] push to the cage   [R-STICK] ← → turn",
 	"ground: [R-STICK] ← → pass / escape / hands",
 	"ground: hold [R2] + [R-STICK] block his move",
+	"submission: on top [R-STICK] ↓   guard bottom ← →",
 ]
 ## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
 const HINTS := {
 	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
-	&"clinch": ["[E] break free   [F] trip   [J] strike", "[R-STICK] ↑ break free   ↓ trip   {sq} strike"],
-	&"guard": ["[E] stand up   [F] sweep   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   hold [R2] cover"],
+	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike"],
+	&"clinch_held": ["move: push to the cage   [G] better grip   [F] trip   [E] break free", "[L-STICK] push to the cage   [R-STICK] ← → better grip   ↓ trip   ↑ break free"],
+	&"cage_press": ["keep pushing!   [J] punch   [M] knee   [F] trip", "keep pushing!   {sq} punch   {o} knee   [R-STICK] ↓ trip"],
+	&"cage_pinned": ["OFF THE CAGE!   [G] + [A] [D] turn him   [E] break free", "OFF THE CAGE!   [R-STICK] ← → turn him   ↑ break free"],
+	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← → guillotine   hold [R2] cover"],
 	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],
 	&"escape": ["[G] escape   hold [Space] cover", "[R-STICK] ← → escape   hold [R2] cover"],
-	&"choke": ["CHOKE!   tap [G] fast   + hold [Space]", "CHOKE!   flick [R-STICK] ← → fast   + hold [R2]"],
+	&"choke": ["SUBMISSION!   tap [G] fast   + hold [Space]", "SUBMISSION!   flick [R-STICK] ← → fast   + hold [R2]"],
 	&"top": ["[J] strike   [G] better position   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↑ stand up"],
+	&"top_sub": ["[J] strike   [G] better position   [F] submission   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↓ submission   ↑ stand up"],
+	&"sub_block": ["HE GOES FOR THE SUBMISSION!   hold [Space]", "HE GOES FOR THE SUBMISSION!   hold [R2]"],
 	&"top_choke": ["[G] choke   [J] strike   [E] stand up", "[R-STICK] ← → choke   {sq} strike   ↑ stand up"],
 	&"dive": ["[G] follow to the ground", "[R-STICK] ← → follow to the ground"],
 	# The position duel: hold the direction the opponent moves in / the counter window.
@@ -146,8 +156,8 @@ const HINTS := {
 	&"counter_guard": ["COUNTER!   [E] stand up   [F] sweep", "COUNTER!   [R-STICK] ↑ stand up   ↓ sweep"],
 }
 ## Hints that need an answer at once (red frame, pulsing).
-const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke", &"block_left", &"block_right",
-	&"block_up", &"block_down", &"counter", &"counter_guard"]
+const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke", &"sub_block", &"block_left", &"block_right",
+	&"block_up", &"block_down", &"counter", &"counter_guard", &"cage_pinned"]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
 const PAD_GLYPHS := {"sq": 0, "tri": 1, "x": 2, "o": 3}
@@ -285,6 +295,7 @@ var _choke_tap: Label
 var _g_state: StringName = &""
 var _g_corner: StringName = &""
 var _g_choke_pm := 0
+var _g_sub_name := ""
 var _g_choke_corner: StringName = &""
 var _g_tap_hot := false
 
@@ -413,9 +424,10 @@ func show_combat_event(e: Object, attacker_corner: StringName) -> void:
 
 ## Phase 5: grapple position label and RNC meter. Call every frame. `state` is
 ## GrappleSystem.state (&"" = free: hidden), `top_corner` &"red"/&"blue" (the top / control
-## fighter, i.e. the choker), `choke` 0..1 (meter shown while > 0). Nothing is touched
+## fighter), `choke` 0..1 (meter shown while > 0). Nothing is touched
 ## unless a shown value changed.
-func update_grapple(state: StringName, top_corner: StringName, choke: float) -> void:
+## `sub_name`: the submission that is on; `by_top`: its attacker is the top fighter.
+func update_grapple(state: StringName, top_corner: StringName, choke: float, sub_name := "Choke", by_top := true) -> void:
 	if state != _g_state or top_corner != _g_corner:
 		_g_state = state
 		_g_corner = top_corner
@@ -427,6 +439,11 @@ func update_grapple(state: StringName, top_corner: StringName, choke: float) -> 
 			_pos_label.add_theme_color_override(&"font_color",
 				TEXT if ci == 2 else (RED if ci == 0 else BLUE).lightened(0.55))
 	var pm := to_permille(choke, 1.0)
+	if not by_top:
+		top_corner = &"red" if top_corner == &"blue" else &"blue"
+	if pm > 0 and sub_name != _g_sub_name:
+		_g_sub_name = sub_name
+		_choke_caption.text = sub_name.to_upper()
 	if pm != _g_choke_pm or (pm > 0 and top_corner != _g_choke_corner):
 		var was_on := _g_choke_pm > 0
 		_g_choke_pm = pm
@@ -473,12 +490,14 @@ func current_hint() -> StringName:
 	return _hint
 
 
-## The position duel on the ground: arrows, shields and the counter window (GroundDuelView).
+## The position duel on the ground (`on`) and in the clinch: arrows, shields and the counter window (GroundDuelView).
 ## Call every frame; `centre` = middle of the fighters on the screen, `players` = bit 0 red,
 ## bit 1 blue is played by a person.
 func update_ground_duel(on: bool, centre: Vector2, red: FighterCombatState, blue: FighterCombatState,
 		players: int, delta: float) -> void:
-	_duel.update(on, centre, red, blue, players, delta)
+	# The turn in the clinch works the same way.
+	var clinch := red.g_state == &"clinch" and not red.ko and not blue.ko
+	_duel.update(on or clinch, centre, red, blue, players, delta)
 
 
 ## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).
@@ -490,6 +509,8 @@ static func grapple_label(state: StringName, top_corner: StringName) -> String:
 	if state in GRAPPLE_TOP_STATES:
 		return "%s  ·  %s TOP" % [n, c]
 	if state == &"back":
+		return "%s  ·  %s" % [n, c]
+	if state == &"cage":
 		return "%s  ·  %s" % [n, c]
 	return n
 
@@ -652,6 +673,8 @@ func _show_grapple_event(e: Object, type: StringName, attacker_corner: StringNam
 	if type == &"position":
 		var st := StringName(e.get(&"strike"))
 		text = GRAPPLE_STATE_NAMES.get(st, text)
+	elif type == &"turn" and StringName(e.get(&"strike")) == &"clinch":
+		text = "BETTER GRIP"
 	elif type == &"clinch_break" and referee:
 		text = "BREAK"
 	elif type == &"denied" or type == &"held":
@@ -682,7 +705,7 @@ func _show_duel_end(type: StringName, credit: int) -> void:
 			_duel.ended(1 - credit, GroundDuelView.BLOCKED)
 		&"held":
 			_duel.ended(1 - credit, GroundDuelView.HELD)
-		&"position", &"sweep":
+		&"position", &"sweep", &"turn":
 			_duel.ended(credit, GroundDuelView.THROUGH)
 
 

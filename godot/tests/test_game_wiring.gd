@@ -213,7 +213,7 @@ static func _grapple_finishes(g: Game) -> void:
 	g._on_combat_event(_ev(&"tko", 0, &"g_elbow"))
 	_check("grapple_ko", "tko_finish", g._finish == "Referee stoppage", g._finish)
 	g.reset_fight()
-	g._on_combat_event(_ev(&"submission", 0, &""))
+	g._on_combat_event(_ev(&"submission", 0, &"rnc"))
 	_check("grapple_ko", "submission_finish", g._finish == "Rear-naked choke", g._finish)
 	g.reset_fight()
 	g._on_combat_event(_ev(&"standup", -1, &""))  # no attacker: must not crash

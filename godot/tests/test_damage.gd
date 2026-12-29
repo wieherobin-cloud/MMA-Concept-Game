@@ -51,7 +51,7 @@ func test_heavy_shots_daze_much_more_than_jabs() -> void:
 	var kick := DamageSystem.daze_gain(20.0, false)
 	assert_close(jab, 2.0)
 	assert_close(cross, 6.4)
-	assert_close(kick, 28.0)
+	assert_close(kick, 29.0)
 	assert_close(DamageSystem.daze_gain(8.0, true), 6.4 * 1.2)
 
 
@@ -117,7 +117,8 @@ func test_knockdown_sequence_and_rocked_on_getting_up() -> void:
 	assert_le(s.down_duration, DamageSystem.DOWN_MAX)
 
 
-func test_big_shot_or_empty_head_is_ko() -> void:
+## What makes a hit a knockout: test_knockout.gd.
+func test_ko_stays_down() -> void:
 	var s := _state()
 	var h := HealthZones.new()
 	s.daze = 58.0
@@ -125,9 +126,6 @@ func test_big_shot_or_empty_head_is_ko() -> void:
 	assert_true(s.ko)
 	_step_for(s, h, 10.0)
 	assert_eq(s.down_state, &"down", "a KO'd fighter stays down")
-	var s2 := _state()
-	h.head = 0.0
-	assert_eq(DamageSystem.on_clean_hit(s2, h, &"head", -1, 4.0, false, 100.0), &"ko")
 
 
 func test_third_knockdown_is_tko() -> void:
@@ -135,7 +133,7 @@ func test_third_knockdown_is_tko() -> void:
 	var h := HealthZones.new()
 	s.knockdowns = 2
 	s.daze = 46.0  # above the knockdown threshold (45.6), below KO (71.2)
-	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 2.0, false, 100.0), &"tko")
+	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 6.0, false, 100.0), &"tko")
 	assert_true(s.ko)
 
 

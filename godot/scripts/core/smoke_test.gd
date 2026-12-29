@@ -240,6 +240,17 @@ func _run() -> void:
 	await _tap(KEY_E)
 	await _steps(40)
 	_check("E again breaks the clinch", g.state == &"", "state %s" % g.state)
+	# Held against the fence, straight away from the camera: it swings round, the push stays.
+	for key: Key in [KEY_D, KEY_W]:
+		await _place(0.9)
+		g.force_roll = 0.0
+		await _tap(KEY_E)
+		await _steps(30)
+		_key(key, true)
+		await _steps(420)
+		_check("holding %s presses him against the fence" % OS.get_keycode_string(key), g.cage == 1, "cage %d, state %s" % [g.cage, g.state])
+		await _shot("game_cage_%s.png" % OS.get_keycode_string(key))
+		_key(key, false)
 	g.force_roll = -1.0
 
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])
