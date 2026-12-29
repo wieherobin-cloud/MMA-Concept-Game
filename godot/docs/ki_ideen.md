@@ -61,7 +61,7 @@ Spieler-Skripte mit einer festen Gewohnheit (60 Kämpfe je Zahl), Anteil ihrer S
 
 Auf Normal bestraft sie also Eintönigkeit und lässt Abwechslung in Ruhe. Auf Hard ist davon nichts zu messen.
 
-Balance (90 KI-Kämpfe je Stufe, sonst 72 auf Easy und 24 auf Normal und Hard):
+Balance vor der Änderung an Hard weiter unten (90 KI-Kämpfe je Stufe, sonst 72 auf Easy und 24 auf Normal und Hard):
 
 | | vorher | nachher |
 |---|---|---|
@@ -84,10 +84,38 @@ und Situationsbezug gleich, angeschlagen deckte sie auf Easy in 85 statt 93 %, a
 statt 74 % der Fälle. Das ist zu wenig für noch einen Regler. Menschlichere Fehler könnte er trotzdem bringen, das müsste man
 im Spiel beurteilen.
 
+## Hard ist jetzt schwerer als Normal
+
+**Ursache:** Auf Hard schlug und konterte die KI viel, war dadurch die halbe Zeit außer Atem (unter 25 Ausdauer) und nahm dann
+Treffer mit hängenden Händen.
+
+**Änderung, nur auf Hard** (`ai_styles.gd`, Beschreibung der Felder dort):
+- Sie holt früher Luft (`reserve_up`) und kürzt müde ihre Kombinationen auf zwei, dann einen Schlag (`short_from`).
+- Sie greift seltener von sich aus an (`aggression`), nur der Striker nicht. Er kämpft dafür aus größerem Abstand (`outside_hard`).
+- Der BJJ-Kämpfer sucht öfter Clinch und Takedown (`grapple_hard`). Ringer und BJJ tun das zusätzlich gegen jeden, der immer
+  gleich boxt (`exploit`).
+
+Easy und Normal sind unverändert: Bei gleichen Startwerten laufen je 27 Kämpfe exakt gleich ab.
+
+72 Kämpfe je Zahl, Startwerte ab 60000 (beim Abstimmen nicht benutzt), mit den Regelkorrekturen aus PR 19. Vorher = derselbe
+Stand ohne diese Änderung. Siege der Spieler-Skripte:
+
+| Spielweise | Hard vorher | Hard jetzt | Normal zum Vergleich |
+|---|---|---|---|
+| aufmerksam und abwechslungsreich („smart“) | 72 % | 44 % | 54 % |
+| wartet und kontert („react“) | 50 % | 18 % | 53 % |
+| Jab und Cross im Wechsel | 29 % | 17 % | 25 % |
+| schlägt in Dreierfolgen mit Pausen („paced“) | 26 % | 26 % | 33 % |
+| Hämmern | 1 % | 4 % | 4 % |
+
+KI gegen KI auf Hard (144 Kämpfe): Kampflänge 334 → 346 s, Ende in Runde 1 17 → 15 %, Hard schlägt Normal weiter in 78 %
+(60 Kämpfe). Siege Striker / Ringer / BJJ 50/52/48 → 36/57/57 %.
+
 ## Offen
 
-- Jab und Cross im stumpfen Wechsel gewinnt auf Hard 48 % (vorher 45 %), auf Normal nur 15 %. Hard ist gegen diese Spielweise zu leicht.
-- Ob sich der Gegner beim Spielen lebendiger anfühlt, zeigt nur der Spieltest.
+- **Striker auf Hard:** gewinnt gegen Ringer und BJJ nur 36 % (Schwankung etwa ±12 Punkte, beim Abstimmen waren es 53 %).
+- **BJJ-Kämpfer auf Hard:** gegen „smart“ noch zu leicht zu schlagen (71 % Spielersiege, vorher 96 %).
+- Ob sich der Gegner beim Spielen lebendiger und Hard fair anfühlt, zeigt nur der Spieltest.
 
 ## Nachmessen
 

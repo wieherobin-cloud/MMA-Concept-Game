@@ -63,6 +63,7 @@ kein Spieler-Skript auf Normal und Hard durch Aufgabe.
 ## Offen
 
 - Danach kamen Auswahl nach Situation und Kampfgedächtnis dazu, siehe `ki_ideen.md`.
+- Der nächste Punkt ist inzwischen behoben, Zahlen in `ki_ideen.md`.
 - **Hard ist für aufmerksame Spieler nicht messbar schwerer als Normal** (im Schnitt 53 % gegen 47 % Siege). Rund 40 Varianten
   einzelner KI-Werte änderten das nicht deutlich. Für einfachere Spielweisen ist Hard klar schwerer.
 - Auf Hard gibt es noch wenige Entscheidungen, Striker gegen Striker endet dort meist in Runde 1.
