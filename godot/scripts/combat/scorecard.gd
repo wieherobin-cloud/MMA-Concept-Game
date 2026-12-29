@@ -117,8 +117,8 @@ func record(e: CombatEvent, top: int) -> void:
 			t.knockdowns[e.attacker] += 1
 			t.add(KNOCKDOWNS, e.attacker, KNOCKDOWN)
 		&"takedown":
-			# Following a downed opponent to the mat lands in side control and is no takedown.
-			if e.strike != &"side_control":
+			# Following a downed opponent to the mat is no takedown, wherever it lands.
+			if not e.on_downed:
 				t.add(GRAPPLING, e.attacker, TAKEDOWN)
 		&"position":
 			if e.attacker == top:
@@ -138,7 +138,7 @@ func sample(dt: float, g: GrappleSystem) -> void:
 	if g.stall_time < WORKING:
 		current().add(GRAPPLING, g.top, float(CONTROL.get(g.state, 0.0)) * dt)
 	if g.choke_active and g.choke > _choke_seen:
-		current().add(SUBMISSIONS, g.top, CHOKE_DEPTH * (g.choke - _choke_seen))
+		current().add(SUBMISSIONS, g.choker(), CHOKE_DEPTH * (g.choke - _choke_seen))
 		_choke_seen = g.choke
 
 

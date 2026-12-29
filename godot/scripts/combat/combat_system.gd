@@ -168,16 +168,19 @@ func reset(a: Variant, b: Variant, seed: int = 0) -> void:
 
 
 ## The bell: strikes that have not come out yet are broken off, one that is landing right now
-## still counts. The grapple comes apart (GrappleSystem.stop_play).
+## still counts. The same for strikes at a downed fighter (FollowUpSystem.stop_play). The grapple
+## comes apart (GrappleSystem.stop_play).
 func stop_play(sa: FighterCombatState, sb: FighterCombatState) -> void:
 	in_play = false
 	_stop_strike(sa)
 	_stop_strike(sb)
+	follow.stop_play()
 	grapple.stop_play()
 
 
 func resume_play() -> void:
 	in_play = true
+	follow.in_play = true
 	grapple.in_play = true
 
 

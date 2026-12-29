@@ -11,6 +11,8 @@ extends RefCounted
 ## Deterministic, no rolls.
 
 var fight_over := false
+## False from the bell until the next round.
+var in_play := true
 var winner := -1
 var method: StringName = &""
 
@@ -45,6 +47,7 @@ func bind_events(events: Array[CombatEvent], pool: Array[CombatEvent]) -> void:
 
 func reset() -> void:
 	fight_over = false
+	in_play = true
 	winner = -1
 	method = &""
 	for i in 2:
@@ -162,6 +165,21 @@ func clear(i: int) -> void:
 	_next[i] = &""
 
 
+## The bell (CombatSystem.stop_play): a strike that has not landed yet is broken off, nothing follows,
+## and who stands over the other one gets off him.
+func stop_play() -> void:
+	in_play = false
+	for i in 2:
+		_next[i] = &""
+		if not winding_up(i):
+			continue
+		var s: FighterCombatState = _c[i].combat
+		if s.down_state != &"":
+			clear(i)
+		else:
+			_leave(i, s, _c[1 - i].combat)
+
+
 # ------------------------------------------------------------------------------
 func _standing(i: int, dt: float, cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState) -> void:
 	if s.fu_stance == &"off":
@@ -172,7 +190,7 @@ func _standing(i: int, dt: float, cmd: CombatCommands, s: FighterCombatState, os
 	if s.fu_stance != &"" and (s.hitstun > 0.0 or DamageSystem.incapacitated(s)):
 		clear(i)
 		return
-	var target := open(os) and not fight_over
+	var target := open(os) and in_play and not fight_over
 	var key := cmd.strike
 	var low := cmd.body_level
 	if key == &"" and s.fu_stance == &"" and target and s.queued != &"":

@@ -74,8 +74,11 @@ func test_grappling_counts_for_the_attacker_only() -> void:
 	assert_eq(c.current().value(Scorecard.GRAPPLING, 1), 0.0, "defence scores nothing")
 	c.record(_event(&"sweep", 1, &"guard"), 1)
 	assert_near(c.current().value(Scorecard.GRAPPLING, 1), Scorecard.REVERSAL, 0.001, "a reversal does")
-	# Following a downed fighter to the mat is no takedown.
-	c.record(_event(&"takedown", 1, &"side_control"), 1)
+	# Following a downed fighter to the mat is no takedown, wherever it lands.
+	for land: StringName in [&"side_control", &"guard", &"back"]:
+		var dive := _event(&"takedown", 1, land)
+		dive.on_downed = true
+		c.record(dive, 1)
 	assert_near(c.current().value(Scorecard.GRAPPLING, 1), Scorecard.REVERSAL, 0.001)
 
 
@@ -113,6 +116,21 @@ func test_submission_attempt_grows_with_its_depth() -> void:
 		c.sample(DT, g)
 	assert_near(c.current().value(Scorecard.SUBMISSIONS, 0),
 			Scorecard.CHOKE + Scorecard.CHOKE_DEPTH * (0.8 - GrappleData.CHOKE_START), 0.001, "the deepest point counts once")
+
+
+func test_a_guillotine_counts_for_the_one_who_chokes() -> void:
+	# From the bottom of the guard: blue chokes red, who is on top.
+	var c := Scorecard.new()
+	var g := GrappleSystem.new()
+	g.top = 0
+	g.state = &"guard"
+	c.record(_event(&"choke", 1, &"guillotine"), 0)
+	g.choke_active = true
+	g.choke = 0.8
+	c.sample(DT, g)
+	assert_eq(c.current().value(Scorecard.SUBMISSIONS, 0), 0.0, "nothing for being choked")
+	assert_near(c.current().value(Scorecard.SUBMISSIONS, 1),
+			Scorecard.CHOKE + Scorecard.CHOKE_DEPTH * (0.8 - GrappleData.CHOKE_START), 0.001)
 
 
 func test_a_knockdown_turns_a_close_round() -> void:

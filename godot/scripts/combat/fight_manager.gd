@@ -14,8 +14,8 @@ extends RefCounted
 ## Phases:
 ##   ROUND  the clock runs.
 ##   BELL   the round is over. CombatSystem.stop_play() ends what is running: strikes that have
-##          not come out yet and ground actions are broken off, a choke is let go, the referee
-##          takes the pair apart and who is down gets up in peace. A hit or tap in the very last
+##          not come out yet (also at a downed fighter) and ground actions are broken off, a
+##          choke is let go, the referee takes the pair apart and who is down gets up in peace. A hit or tap in the very last
 ##          step still counts, and so does a strike that is landing as the bell rings. Who is
 ##          free walks to his corner; when both are, a moment later comes the break.
 ##   BREAK  both rest in their corners for break_seconds; skip() shortens it. They get part of
@@ -228,7 +228,7 @@ func _ring(combat: CombatSystem, a: Variant, b: Variant) -> void:
 	var sb: FighterCombatState = b.combat
 	saved = -1
 	if combat.grapple.choke_active:
-		saved = 1 - combat.grapple.top
+		saved = 1 - combat.grapple.choker()
 	elif DamageSystem.is_down(sa) != DamageSystem.is_down(sb):
 		saved = 0 if DamageSystem.is_down(sa) else 1
 	_walks[0] = false
@@ -264,7 +264,8 @@ func _step_bell(dt: float, combat: CombatSystem, a: Variant, b: Variant) -> void
 ## Fighter i leaves as soon as he is on his feet and nobody holds him.
 func _let_go(i: int, combat: CombatSystem, me: Variant, opp: Variant) -> void:
 	var s: FighterCombatState = me.combat
-	if _walks[i] or combat.grapple.locks_strikes(i) or s.strike != &"" or DamageSystem.incapacitated(s):
+	if _walks[i] or combat.grapple.locks_strikes(i) or combat.follow.locks(i) or s.strike != &"" \
+			or DamageSystem.incapacitated(s):
 		return
 	_walks[i] = true
 	var m: FighterMovement = me.movement

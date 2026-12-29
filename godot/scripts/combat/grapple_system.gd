@@ -321,7 +321,7 @@ func on_clean_standing_hit(i: int) -> void:
 
 ## The bell (CombatSystem.stop_play): both let go of what they are doing. _step_pair then breaks
 ## the clinch and, on the ground, stands them up after BELL_STANDUP_DELAY s. A takedown in the
-## air comes down first, without the slam.
+## air comes down first, without the slam or the punch of a dive.
 func stop_play() -> void:
 	in_play = false
 	stall_time = 0.0
@@ -689,7 +689,7 @@ func _dive(i: int, punch: bool) -> bool:
 	_act_len[i] = _takedown_len
 	if punch:
 		_spend(s, FollowUpData.MOVES[&"fu_dive"].cost)
-	_emit(&"takedown", i, land)
+	_emit(&"takedown", i, land).on_downed = true
 	return true
 
 
@@ -1205,7 +1205,7 @@ func _step_pair(dt: float) -> void:
 	if state == &"takedown":
 		if _dive_punch and top >= 0 and state_time >= _takedown_len * GrappleData.DIVE_HIT - 1e-9:
 			_dive_punch = false
-			if follow != null and not fight_over:
+			if follow != null and in_play and not fight_over:
 				follow.land(top, &"fu_dive", &"head", _impact_point(1 - top, &"head"), 1.0)
 				if follow.fight_over:
 					_finish_fight(top, follow.method)
@@ -1942,6 +1942,7 @@ func _emit(type: StringName, attacker: int, strike: StringName) -> CombatEvent:
 	e.damage = 0.0
 	e.stamina_damage = 0.0
 	e.counter = false
+	e.on_downed = false
 	e.position = Vector3(anchor_x, 0.0, anchor_z)
 	_events.append(e)
 	return e
