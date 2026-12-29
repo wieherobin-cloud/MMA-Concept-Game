@@ -50,7 +50,12 @@ func _init() -> void:
 			s.finish()
 			_report("fight_" + sq, pair, p, turn_max, jolt_max, trace)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://build/qa"))
-	var f := FileAccess.open("res://build/qa/pops_%s.txt" % tag, FileAccess.WRITE)
+	var path := "res://build/qa/pops_%s.txt" % tag
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_error("qa_pops: cannot write %s (%s)" % [path, error_string(FileAccess.get_open_error())])
+		quit(1)
+		return
 	f.store_string("\n".join(_out) + "\n")
 	f.close()
 	quit()

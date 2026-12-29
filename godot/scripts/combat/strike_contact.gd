@@ -301,10 +301,13 @@ func solve(def: Dictionary, body_level: bool, root: Vector3, tip: Vector3, lunge
 		dir = Vector3(sd.x * sgn, sd.y, sd.z).normalized()
 	var back := touch_back(aim, dir, radius, mask & ~M_ARMS)
 	if TOE_IDS.has(def.id):
-		# Upright the toes would touch this much before the heel: the sole leans back by it.
-		var first := touch_back(aim + TOE / h, dir, TOE_R / h, mask & ~M_ARMS) - back
-		sole = clampf(atan2(first, TOE.y / h), -SOLE_MAX, SOLE_MAX)
-		back = maxf(back, touch_back(aim + TOE.rotated(Vector3.RIGHT, -sole) / h, dir, TOE_R / h, mask & ~M_ARMS))
+		var toes := touch_back(aim + TOE / h, dir, TOE_R / h, mask & ~M_ARMS)
+		if toes != 0.0:
+			# Upright the toes would touch this much before the heel: the sole leans back by it.
+			sole = clampf(atan2(toes - back, TOE.y / h), -SOLE_MAX, SOLE_MAX)
+			toes = touch_back(aim + TOE.rotated(Vector3.RIGHT, -sole) / h, dir, TOE_R / h, mask & ~M_ARMS)
+			if toes != 0.0:
+				back = maxf(back, toes)
 	var gw := smoothstep(GUARD_FROM, GUARD_TO, guard) if mask & M_ARMS else 0.0
 	var up := float(spec.up) / h
 	if gw > 0.0:

@@ -262,6 +262,26 @@ static func surface_gap(v: FighterVisual, def: Dictionary, sc: StrikeContact) ->
 	return gap * sc.h
 
 
+## Push kick on a body so small that the toes pass over it: only the heel lands, so the sole
+## stays as it is in the key pose and the hips go back no further than the heel asks for.
+func test_push_kick_sole_stays_when_toes_touch_nothing() -> void:
+	var sc := StrikeContact.new()
+	var pts := PackedVector3Array()
+	pts.resize(HurtProxy.COUNT)
+	pts.fill(Vector3(0.0, 0.0, -4.0))  # everything but the belly is out of the way
+	pts[HurtProxy.P_ABD_A] = Vector3(0.0, 1.9, 0.0)
+	pts[HurtProxy.P_ABD_B] = Vector3(0.0, 2.0, 0.0)
+	sc.place(pts, Vector3(0.0, 0.0, 1.0), PI, 0.5, 1.0)
+	var def: Dictionary = StrikeData.STRIKES[&"front_kick"]
+	sc.solve(def, false, Vector3(0.0, 0.95, 0.2), Vector3(0.0, 1.0, 1.0), Vector3.ZERO)
+	var m := sc.mask & ~StrikeContact.M_ARMS
+	var heel := sc.touch_back(sc.aim, sc.dir, sc.radius, m)
+	var toes := sc.touch_back(sc.aim + StrikeContact.TOE, sc.dir, StrikeContact.TOE_R, m)
+	assert_gt(heel, 0.01, "the heel lands (%.3f m)" % heel)
+	assert_eq(toes, 0.0, "the upright toes touch nothing")
+	assert_eq(sc.sole, 0.0, "the sole does not tilt towards him (%.3f rad)" % sc.sole)
+
+
 ## The fight without a script: only the commands given by the test.
 class Manual extends HurtScenarios:
 	func _script(_r: Fighter, _b: Fighter) -> void:
