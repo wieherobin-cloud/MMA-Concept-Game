@@ -1,23 +1,28 @@
 class_name MenuSettings
 extends RefCounted
-## Display and audio options of the settings screen, persisted in `user://menu_settings.cfg`.
+## Display and audio options of the settings screen and the round length of the fighter select
+## screen, persisted in `user://menu_settings.cfg`.
 ## Graphics quality is NOT stored here: it goes through the GameSettings autoload
 ## (`set_quality`, persisted by it in user://settings.cfg).
 ##
 ## File layout (ConfigFile):
 ##   [display] fullscreen: bool, vsync: bool
 ##   [audio]   master_volume: float (linear 0..1; the Master bus gets linear_to_db of it)
+##   [fight]   round_minutes: int (3 or 5)
 ## `load_settings()` only overrides the values present in the file, so a fresh install keeps
 ## the project defaults (window mode / vsync from project.godot) until the player changes one.
 
 const PATH := "user://menu_settings.cfg"
 const VOLUME_STEP := 0.1
 const SILENT_DB := -80.0
+## Round lengths to choose from; the first is the default (FightManager.ROUND_SECONDS).
+const ROUND_MINUTES: Array[int] = [3, 5]
 
 var path := PATH
 var fullscreen := false
 var vsync := true
 var master_volume := 1.0
+var round_minutes: int = ROUND_MINUTES[0]
 ## Keys that came from the file or were changed (only these are applied by apply_saved()).
 var _set_keys: Dictionary = {}
 
@@ -40,6 +45,7 @@ func load_settings() -> bool:
 	if cfg.has_section_key("audio", "master_volume"):
 		master_volume = clampf(float(cfg.get_value("audio", "master_volume")), 0.0, 1.0)
 		_set_keys[&"master_volume"] = true
+	set_round_minutes(int(cfg.get_value("fight", "round_minutes", round_minutes)))
 	return true
 
 
@@ -49,6 +55,7 @@ func save_settings() -> Error:
 	cfg.set_value("display", "fullscreen", fullscreen)
 	cfg.set_value("display", "vsync", vsync)
 	cfg.set_value("audio", "master_volume", master_volume)
+	cfg.set_value("fight", "round_minutes", round_minutes)
 	return cfg.save(path)
 
 
@@ -82,15 +89,23 @@ func set_master_volume(v: float) -> void:
 	apply_audio()
 
 
+## Anything else than one of ROUND_MINUTES is ignored.
+func set_round_minutes(m: int) -> void:
+	if ROUND_MINUTES.has(m):
+		round_minutes = m
+
+
 static func volume_db(v: float) -> float:
 	return SILENT_DB if v <= 0.001 else linear_to_db(v)
 
 
+## Exclusive full screen, as the Godot docs advise for games: Windows can cut jitter and input lag,
+## and no line of one pixel stays free at the bottom as with MODE_FULLSCREEN.
 func apply_window(window: Window) -> void:
 	if DisplayServer.get_name() == "headless" or window == null:
 		return
 	if fullscreen:
-		window.mode = Window.MODE_FULLSCREEN
+		window.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
 	elif window.mode == Window.MODE_FULLSCREEN or window.mode == Window.MODE_EXCLUSIVE_FULLSCREEN:
 		window.mode = Window.MODE_MAXIMIZED
 

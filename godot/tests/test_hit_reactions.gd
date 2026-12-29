@@ -161,6 +161,7 @@ func _fight() -> Array[String]:
 	for i in 60 * 40:
 		if i % 60 == 0:
 			f.b.health.body = 100.0
+			f.a.combat.stamina = 100.0
 			f.a.commands.strike = &"body_kick"
 		if i % 60 == 25:
 			f.b.commands.strike = &"jab"  # sometimes a counter

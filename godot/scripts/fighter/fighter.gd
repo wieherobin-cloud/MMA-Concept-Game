@@ -30,7 +30,7 @@ func setup(definition: Dictionary, fighter_corner: StringName) -> void:
 	name = "Fighter_%s" % String(corner)
 	visual = FighterVisual.new()
 	add_child(visual)
-	visual.setup(def)
+	visual.setup(def, corner)
 
 
 ## Full health and stamina, no strike in progress.
@@ -39,10 +39,6 @@ func reset_combat() -> void:
 	commands.strike = &""
 	combat.reset()
 	modifiers.reset()
-
-
-func fixed_update(dt: float, opponent: Fighter) -> void:
-	movement.step(dt, intent, opponent.movement.x, opponent.movement.z, modifiers)
 
 
 ## Interpolate between the last two simulation states and advance the visual.
@@ -94,6 +90,13 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 			if oc.evade != &"" else 0.0
 	if oc.down_state == &"" and oc.g_state == &"" and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_body)
+	if (oc.down_state != &"" or oc.g_state == &"takedown") and _opp.visual.rig != null:
+		_opp.visual.rig.body_points(a.opp_down)
+		var lying := _opp.visual.animator.root_xf
+		for k in a.opp_down.size():
+			a.opp_down[k] = lying * a.opp_down[k]
+	elif not a.opp_down.is_empty() and oc.g_state == &"":
+		a.opp_down.clear()
 	a.opp_grapple_action = oc.g_action
 	a.opp_grapple_action_time = oc.prev_g_action_time + (oc.g_action_time - oc.prev_g_action_time) * alpha \
 			if oc.g_action != &"" else 0.0

@@ -91,7 +91,7 @@ func test_sampled_idle_stands_on_the_floor() -> void:
 	rig.setup(sk)
 	var poc := UalHybridPoc.new()
 	poc.setup(rig)
-	for t in [0.0, 0.7, 1.4, 2.1]:
+	for t: float in [0.0, 0.7, 1.4, 2.1]:
 		s.sample(&"Idle", t)
 		poc.refresh_globals()
 		for side in 2:
@@ -147,7 +147,7 @@ func test_ik_override_hits_target() -> void:
 	var poc := UalHybridPoc.new()
 	poc.setup(rig)
 	var target := Vector3(0.12, 1.45, 0.45)
-	for t in [0.3, 1.2]:
+	for t: float in [0.3, 1.2]:
 		s.sample(&"Idle", t)
 		poc.ik_override_hand(0, target, Vector3(0.4, -1.0, -0.3), 1.0)
 		poc.refresh_globals()
