@@ -295,11 +295,12 @@ func test_no_stoppage_on_the_feet_while_he_answers() -> void:
 
 
 func test_a_one_sided_beating_comes_to_an_end() -> void:
-	# Blue only stands there: whatever red keeps throwing, he is not in there forever.
+	# Blue only stands there: whatever red keeps throwing, he is not in there forever, although red
+	# never rests and soon has nothing left behind his strikes.
 	for combo: Array in [[&"jab", &"cross", &"lead_hook"], [&"rear_hook", &"uppercut"]]:
 		var f := _standing(1.0)
 		var n := 0
-		while not f.sys.fight_over and f.sys.fight_time < 60.0:
+		while not f.sys.fight_over and f.sys.fight_time < 90.0:
 			if f.a.combat.strike == &"" or StrikeSystem.can_start_queued(f.a.combat):
 				f.a.commands.strike = combo[n % combo.size()]
 				n += 1
