@@ -570,7 +570,8 @@ func test_anchor_stays_inside_the_cage() -> void:
 	f.a.commands.grapple = &"clinch"
 	_run(f, 0.5)
 	assert_eq(f.g.state, &"clinch")
-	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.ANCHOR_FENCE_MARGIN - 1e-6)
+	# Standing they may be right at the fence; lying down needs more room.
+	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.CAGE_GAP - 1e-6)
 	var d := _duel(0.8, &"striker", &"striker", 1, 2.9, 2.9)
 	d.g.debug_enter(&"mount", 0, d.a, d.b)
 	_run(d, 1.0)

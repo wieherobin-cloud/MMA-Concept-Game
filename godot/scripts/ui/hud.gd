@@ -58,7 +58,7 @@ const STRIKE_NAMES := {
 const GRAPPLE_STATE_NAMES := {
 	&"clinch": "CLINCH", &"takedown": "TAKEDOWN", &"guard": "GUARD", &"half_guard": "HALF GUARD",
 	&"side_control": "SIDE CONTROL", &"mount": "MOUNT", &"back": "BACK CONTROL",
-	&"standup": "STAND-UP", &"cage": "AGAINST THE CAGE",
+	&"standup": "STAND-UP", &"cage": "CAGE",
 }
 ## States whose label names the top corner ("MOUNT · RED TOP"); `back` gets "· RED" only.
 const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount"]
@@ -498,7 +498,7 @@ static func grapple_label(state: StringName, top_corner: StringName) -> String:
 	if state == &"back":
 		return "%s  ·  %s" % [n, c]
 	if state == &"cage":
-		return "%s  ·  %s PRESSES" % [n, c]
+		return "%s  ·  %s" % [n, c]
 	return n
 
 

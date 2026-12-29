@@ -341,6 +341,13 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 
 
+## Held push of each fighter in the clinch: on the screen and on the mat (_clinch_push), and how far
+## the stick has to turn (rad) to count as a new direction.
+const PUSH_NEW := 0.5
+var _push_stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+var _push_world: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+
+
 ## Direction keys as CombatCommands.grapple_dir / deny (y up), &"" when none is held.
 static func _key_direction(x: float, y: float) -> StringName:
 	if x != 0.0:
@@ -424,8 +431,8 @@ func _physics_process(dt: float) -> void:
 		_apply_pad(pad2, blue, basis)
 	else:
 		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
-	red.commands.push = Vector2(red.intent.x, red.intent.z)
-	blue.commands.push = Vector2(blue.intent.x, blue.intent.z)
+	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
+	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 	if not ai_red:
 		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
@@ -461,6 +468,23 @@ func _physics_process(dt: float) -> void:
 			_hitstop_next = 0
 			_frozen = true
 		_hitstop_wait -= 1
+
+
+## Where fighter i pushes in the clinch (CombatCommands.push). The camera swings round to the side
+## of the pair as it turns: a player's direction stays the one it was on the mat when he pushed
+## the stick that way, otherwise holding it would lead the pair in a circle.
+func _clinch_push(i: int, f: Fighter, basis: PackedFloat32Array, player: bool) -> Vector2:
+	var world := Vector2(f.intent.x, f.intent.z)
+	if not player:
+		return world
+	if world == Vector2.ZERO or combat.grapple.state != &"clinch":
+		_push_stick[i] = Vector2.ZERO
+		return world
+	var stick := Vector2(world.x * basis[0] + world.y * basis[1], world.x * basis[2] + world.y * basis[3])
+	if _push_stick[i] == Vector2.ZERO or absf(stick.angle_to(_push_stick[i])) > PUSH_NEW:
+		_push_stick[i] = stick
+		_push_world[i] = world.normalized()
+	return _push_world[i] * world.length()
 
 
 ## The AI opponent is about to shoot (Easy announces it).

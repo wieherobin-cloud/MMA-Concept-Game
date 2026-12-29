@@ -1021,7 +1021,7 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 				_chain = false
 				return
 		elif not leans and float(c.cage) > 0.0 and _g_pushes:
-			trip *= 1.0 - float(c.cage) * iq  # takes him to the fence first
+			trip *= 1.0 - float(c.cage) * (0.5 + 0.5 * iq)  # takes him to the fence first
 		elif s.g_role == &"held" and not leans and s.stamina >= reserve + GrappleData.ACTION_COST \
 				and _rng.randf() < float(c.grip) * iq:
 			_transition(cmd, &"advance", p)

@@ -168,7 +168,7 @@ const STYLES := {
 	&"bjj": {
 		shoot_rate = 0.05, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.5, clinch_rate = 1.0,
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
-		clinch = { brk = 0.2, trip = 1.8, strike = 0.6, knee = 0.5, idle = 0.8, cage = 0.5, turn = 2.0, grip = 0.15, deny = 0.9 },
+		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
 			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5 },
 		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 2.6, up_punch = 0.8, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0 },

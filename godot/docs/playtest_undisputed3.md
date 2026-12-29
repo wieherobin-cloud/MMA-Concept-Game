@@ -48,6 +48,7 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **[Code]** Der K채fig ist nur eine Grenze: Man kann niemanden dagegen dr체cken.
 - **Besser:** Thai-Clinch, Unterhaken einfach und doppelt, Griffkampf zwischen den Positionen,
   Gegner an den K채fig dr체cken, dort Takedown und Dirty Boxing, W체rfe.
+- **Teilweise umgesetzt:** Schieben, K채figdruck, Herausdrehen, Griffwechsel, siehe [`clinch_kaefig.md`](clinch_kaefig.md).
 
 ### 4. Nur eine Aufgabe, und sie zieht sich
 - **[Code]** Einzige Aufgabe ist der Rear-Naked Choke aus der R체ckenkontrolle.

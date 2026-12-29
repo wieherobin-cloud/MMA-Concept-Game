@@ -90,7 +90,8 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Success: separate to 1.0 m centre distance (state `&""`). Fighters keep facing each other.
 - Failure: nothing. Cost: 5 stamina.
 - Each fighter can try again after `BREAK_COOLDOWN` 1.0 s.
-- `CLINCH_MAX_TIME` 12 s without a takedown: the referee separates them.
+- `CLINCH_MAX_TIME` 12 s without a clean hit, a turn or a new pin on the fence (`CLINCH_LIMIT` 30 s at most): the referee separates them.
+- Pushing, the fence and the turn (`&"advance"` in the clinch): [`clinch_kaefig.md`](clinch_kaefig.md).
 
 **Takedown – shoot** (`&"takedown"`, free):
 - Requirements: centre distance ≤ `SHOOT_RANGE` 1.5 m, otherwise as for the clinch.
