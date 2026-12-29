@@ -89,6 +89,8 @@ const BREATH_BACK := 20.0
 const CORNERED := 1.35
 const CORNERED_ATTACK := 0.5
 const CORNERED_STAMINA := 10.0
+## Below this share of the level's `short_from` it throws single strikes instead of pairs.
+const SINGLE_FROM := 0.6
 ## Going for the finish it runs in from this far (m) beyond the first strike's reach.
 const FINISH_GAP := 0.1
 ## Stamina kept back on the ground (x the style's stamina_reserve).
@@ -448,7 +450,7 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	elif s.stamina >= minf(_reserve() + BREATH_BACK, 0.9 * s.max_stamina):
 		_breathing = false
 	if _breathing:
-		_guard_posture = _rng.randf() < float(params.breath_guard)
+		_guard_posture = false
 	if state == &"attack" or opp_down or grapple_plan != &"":
 		return
 	if state == &"engage" and _state_time > ENGAGE_TIMEOUT:
@@ -508,8 +510,9 @@ func _pick_combo(finishing: bool, stamina: float) -> void:
 	_finishing = finishing
 	_combo_index = 0
 	_combo_len = mini((_combo.s as Array).size(), int(params.max_combo))
+	# Saves its breath before it runs out: two strikes, then single ones.
 	if stamina < float(params.short_from) and not finishing:
-		_combo_len = mini(_combo_len, 2 if stamina > 0.6 * float(params.short_from) else 1)
+		_combo_len = mini(_combo_len, 2 if stamina > SINGLE_FROM * float(params.short_from) else 1)
 
 
 func _combo_strike(i: int) -> StringName:
@@ -686,6 +689,11 @@ func _style_aggression() -> float:
 	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
 
 
+## How often it looks for a takedown or a clinch.
+func _grapple_wish() -> float:
+	return float(params.grapple) * (float(style.grapple_hard) if level == AIStyles.Level.HARD else 1.0)
+
+
 ## Stamina it keeps back standing up.
 func _reserve() -> float:
 	return float(style.stamina_reserve) + float(params.reserve_up)
@@ -812,7 +820,7 @@ func _roll_grapple_plan(s: FighterCombatState, d: float, opp_hurt: bool) -> bool
 	if _fight_time < float(params.grapple_delay):
 		return false
 	var interval: float = params.think
-	var g := float(params.grapple) * (2.0 if opp_hurt else 1.0)
+	var g := _grapple_wish() * (2.0 if opp_hurt else 1.0)
 	var reserve: float = style.stamina_reserve
 	var shoot_rate: float = style.shoot_rate
 	if shoot_rate > 0.0 and d < SHOOT_GO + 0.8 and s.stamina >= reserve + GrappleData.SHOOT_COST \
@@ -840,7 +848,7 @@ func _shoot_behind_combo(s: FighterCombatState, d: float) -> void:
 	for k in _combo_len:
 		if _combo_strike(k) == &"jab":
 			has_jab = true
-	if _rng.randf() < follow * float(params.grapple) * (1.0 if has_jab else 0.5):
+	if _rng.randf() < follow * _grapple_wish() * (1.0 if has_jab else 0.5):
 		_set_plan(&"shoot")
 
 
@@ -875,12 +883,12 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 	var after_hit: float = style.shoot_after_hit
 	if new_hit and after_hit > 0.0 and grapple_plan == &"" and not opp_down and d < SHOOT_GO + 0.5 \
 			and s.stamina >= float(style.stamina_reserve) + GrappleData.SHOOT_COST \
-			and _rng.randf() < after_hit * float(params.grapple):
+			and _rng.randf() < after_hit * _grapple_wish():
 		_set_plan(&"shoot")
 	# Or tie up right after eating a hit (close range, the opponent is still recovering).
 	var clinch_hit: float = style.clinch_after_hit
 	if new_hit and clinch_hit > 0.0 and grapple_plan == &"" and not opp_down and d < CLINCH_GO + 0.5 \
-			and s.stamina >= GrappleData.CLINCH_COST + 4.0 and _rng.randf() < clinch_hit * float(params.grapple):
+			and s.stamina >= GrappleData.CLINCH_COST + 4.0 and _rng.randf() < clinch_hit * _grapple_wish():
 		_set_plan(&"clinch")
 
 	# Dive on a downed opponent (one decision per knockdown).

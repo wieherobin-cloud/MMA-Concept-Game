@@ -25,6 +25,8 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - guard_up: chance to keep the guard up while in range and not attacking
 ## - finish: chance to go for the finish when the opponent is rocked or hurt
 ## - retreat_hurt: chance to back off and cover up when it is hurt itself
+## - reserve_up: added to the style's stamina_reserve while standing: gets its breath back sooner
+## - short_from: below this stamina it throws shorter combinations (0 = never)
 ## Phase 5 (grappling, docs/phase5_grappling.md section 8):
 ## - sprawl: chance to sprawl on a shoot or trip it sees in time (x the style's sprawl_mul)
 ## - choke_presses: hand-fighting presses per second while choked
@@ -50,17 +52,17 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - let_up: seconds after which it lets go of a clinch or a top position (0 = never)
 const LEVELS: Array[Dictionary] = [
 	{ reaction = 0.45, think = 0.5, block = 0.12, evade = 0.06, slip = 0.2, read = 0.15, wits = 0.4, counter = 0.0, range_error = 0.22,
-		aggression = 0.2, max_combo = 2, stand_off = 1.35, guard_up = 0.2, finish = 0.15, retreat_hurt = 0.3, reserve_up = 0.0, breath_guard = 0.0, short_from = 0.0,
+		aggression = 0.2, max_combo = 2, stand_off = 1.35, guard_up = 0.2, finish = 0.15, retreat_hurt = 0.3, reserve_up = 0.0, short_from = 0.0,
 		sprawl = 0.3, choke_presses = 3.0, ground_think = 1.2, grapple = 0.35, cover_hurt = 0.35,
 		ground_block = 0.15, back_guard = 0.2, ground_iq = 0.0, ground_reserve = 1.8,
 		ground_floor = 0.0, deny = 0.12, deny_wrong = 0.25, chain = 0.0, pace = 0.65, grapple_delay = 12.0, tell = 0.9, let_up = 7.0 },
 	{ reaction = 0.26, think = 0.28, block = 0.35, evade = 0.2, slip = 0.5, read = 0.5, wits = 0.8, counter = 0.1, range_error = 0.12,
-		aggression = 0.5, max_combo = 3, stand_off = 9.0, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6, reserve_up = 0.0, breath_guard = 0.0, short_from = 0.0,
+		aggression = 0.5, max_combo = 3, stand_off = 9.0, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6, reserve_up = 0.0, short_from = 0.0,
 		sprawl = 0.7, choke_presses = 5.2, ground_think = 0.6, grapple = 0.65, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
 		ground_floor = 25.0, deny = 0.35, deny_wrong = 0.15, chain = 0.15, pace = 0.9, grapple_delay = 5.0, tell = 0.0, let_up = 0.0 },
 	{ reaction = 0.14, think = 0.16, block = 0.55, evade = 0.34, slip = 0.6, read = 1.0, wits = 1.0, counter = 0.9, range_error = 0.04,
-		aggression = 0.3, max_combo = 4, stand_off = 9.0, guard_up = 0.4, finish = 1.0, retreat_hurt = 0.9, reserve_up = 0.0, breath_guard = 0.0, short_from = 0.0,
+		aggression = 0.22, max_combo = 4, stand_off = 9.0, guard_up = 0.4, finish = 1.0, retreat_hurt = 0.9, reserve_up = 20.0, short_from = 75.0,
 		sprawl = 0.95, choke_presses = 6.0, ground_think = 0.22, grapple = 0.45, cover_hurt = 0.95,
 		ground_block = 0.6, back_guard = 0.9, ground_iq = 1.0, ground_reserve = 0.3,
 		ground_floor = 40.0, deny = 0.5, deny_wrong = 0.05, chain = 0.5, pace = 1.0, grapple_delay = 0.0, tell = 0.0, let_up = 0.0 },
@@ -87,6 +89,7 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ## - counters: strikes thrown as counters
 ## Phase 5 grappling:
 ## - shoot_rate: shoots per second while outside within reach of a shoot (x level grapple)
+## - grapple_hard: multiplier on the level's grapple on Hard
 ## - shoot_follow: chance to shoot right after a combination (x 0.5 without a jab in it)
 ## - shoot_after_hit: chance to shoot right after eating a clean hit
 ## - clinch_after_hit: chance to tie up right after eating a clean hit at close range
@@ -111,7 +114,7 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 const STYLES := {
 	&"striker": {
 		# Phase 5 grappling (fields described above STYLES).
-		shoot_rate = 0.0, shoot_follow = 0.0, shoot_after_hit = 0.0, clinch_after_hit = 0.0, clinch_rate = 0.0,
+		shoot_rate = 0.0, grapple_hard = 1.0, shoot_follow = 0.0, shoot_after_hit = 0.0, clinch_after_hit = 0.0, clinch_rate = 0.0,
 		dive = 0.5, dive_hard = 0.5, sprawl_mul = 1.4,
 		clinch = { brk = 6.0, trip = 0.0, strike = 1.0, knee = 0.6, idle = 0.5, cage = 0.0, turn = 3.0, grip = 0.0, deny = 0.7 },
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
@@ -141,7 +144,7 @@ const STYLES := {
 		counters = [&"cross", &"lead_hook"],
 	},
 	&"wrestler": {
-		shoot_rate = 0.3, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
+		shoot_rate = 0.3, grapple_hard = 1.0, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,
@@ -170,7 +173,7 @@ const STYLES := {
 		counters = [&"rear_hook", &"uppercut"],
 	},
 	&"bjj": {
-		shoot_rate = 0.05, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
+		shoot_rate = 0.05, grapple_hard = 2.0, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
 		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
