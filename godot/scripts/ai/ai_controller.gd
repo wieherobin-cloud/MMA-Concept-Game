@@ -63,6 +63,38 @@ const PLAN_TIMEOUT := 1.3
 ## An announced shoot (level `tell`) ducks this long before it starts.
 const TELL_DUCK := 0.3
 const DIVE_PLAN_TIMEOUT := 2.5
+## Rhythm: every TEMPO_MIN..MAX s it changes how busy it is (attack chance x TEMPO_SLOW..FAST), so
+## that it does not throw in the same beat all fight.
+const TEMPO_MIN := 3.0
+const TEMPO_MAX := 8.0
+const TEMPO_SLOW := 0.3
+const TEMPO_FAST := 1.3
+## An opponent who has not struck for QUIET_AFTER s is attacked more, up to x QUIET_ATTACK after
+## twice that time: whoever only waits is not left in peace.
+const QUIET_AFTER := 4.0
+const QUIET_ATTACK := 2.5
+## From this stamina down to its reserve it attacks less and less, to TIRED_ATTACK of the time.
+const BREATHER := 85.0
+const TIRED_ATTACK := 0.1
+## With an empty head bar: added to the chance to keep the guard up / taken off the attack chance
+## (x the level's retreat_hurt).
+const WORN_GUARD := 0.5
+const WORN_ATTACK := 0.4
+## Added to the same chance (x the level's `read`) against an opponent who keeps throwing the same
+## strikes at its head: too fast to react to, so it expects them.
+const EXPECT_GUARD := 0.6
+## Out of breath (below its reserve) it keeps this much more distance (m) with its hands down, which
+## brings the breath back quickest, until it has BREATH_BACK stamina more than the reserve. Whoever
+## walks it down meanwhile (closer than CORNERED m) still gets an answer now and then.
+const BREATH_DISTANCE := 0.8
+const BREATH_BACK := 20.0
+const CORNERED := 1.35
+const CORNERED_ATTACK := 0.5
+const CORNERED_STAMINA := 10.0
+## Below this share of the level's `short_from` it throws single strikes instead of pairs.
+const SINGLE_FROM := 0.6
+## Going for the finish it runs in from this far (m) beyond the first strike's reach.
+const FINISH_GAP := 0.1
 ## Stamina kept back on the ground (x the style's stamina_reserve).
 const GROUND_RESERVE_MUL := 1.0
 ## On the ground it acts less often the closer its stamina is to the reserve: action weights
@@ -73,8 +105,6 @@ const CHAIN_AT := 0.6
 ## Blocks a transition less often while hurt / while covering up from strikes.
 const DENY_HURT_MUL := 0.6
 const DENY_COVER_MUL := 0.55
-## Hand fighting with less stamina than a press costs: rate x this.
-const EMPTY_PRESS_MUL := 0.3
 
 var archetype: StringName
 var level: int
@@ -89,6 +119,7 @@ var _pstrike: Array[StringName] = []
 var _pphase: Array[StringName] = []
 var _pbody := PackedByteArray()
 var _phurt := PackedByteArray()
+var _pguard := PackedByteArray()
 var _head := -1
 var _count := 0
 
@@ -116,6 +147,15 @@ var _countered := false
 ## One single-strike combo per counter strike, built in configure() (no allocation later).
 var _counter_combos: Array[Dictionary] = []
 var _defend_cooldown := 0.0
+## Rhythm: attack chance multiplier and seconds until it changes.
+var _tempo := 1.0
+var _tempo_left := 0.0
+## Seconds since it last saw the opponent strike.
+var _quiet := 0.0
+## The combination under way goes for the finish of a hurt opponent.
+var _finishing := false
+## Getting its breath back.
+var _breathing := false
 
 # Phase 5 grappling.
 ## Opponent's grapple action and its time, perceived late (same ring buffer as strikes).
@@ -153,6 +193,9 @@ var _seen_gtime := 0.0
 var _dive_rolled := false
 ## After a knockdown, on either side of it.
 var mat := AIFollowUp.new()
+## Choice by situation and fight memory.
+var mind := AIMind.new()
+var _mind_time := 0.0
 var _prev_hit_age := 0.0
 var _press_timer := 0.0
 var _choke_cd := 0.0
@@ -168,6 +211,7 @@ func _init(p_archetype: StringName = &"striker", p_level: int = AIStyles.Level.N
 	_pel.resize(BUFFER)
 	_pbody.resize(BUFFER)
 	_phurt.resize(BUFFER)
+	_pguard.resize(BUFFER)
 	_pstrike.resize(BUFFER)
 	_pphase.resize(BUFFER)
 	_pgact.resize(BUFFER)
@@ -183,12 +227,26 @@ func configure(p_archetype: StringName, p_level: int) -> void:
 	level = clampi(p_level, 0, AIStyles.LEVELS.size() - 1)
 	style = AIStyles.STYLES[archetype]
 	params = AIStyles.LEVELS[level]
+	mind.configure(style)
 	_counter_combos.clear()
 	for c: StringName in style.counters:
 		_counter_combos.append({ w = 1.0, s = [c], b = [false] })
 
 
+## The next round: like a new fight, but it remembers this one (the break lets some of it fade).
+func next_round(seed: int) -> void:
+	_new_round(seed)
+	mind.new_round()
+	mind.fade(FightManager.BREAK_SECONDS)
+
+
 func reset(seed: int) -> void:
+	_new_round(seed)
+	mind.reset()
+
+
+func _new_round(seed: int) -> void:
+	_mind_time = 0.0
 	tell_left = 0.0
 	_fight_time = 0.0
 	_grapple_time = 0.0
@@ -214,6 +272,11 @@ func reset(seed: int) -> void:
 	_seen_blocked = false
 	_countered = false
 	_defend_cooldown = 0.0
+	_tempo = 1.0
+	_tempo_left = 0.0
+	_quiet = 0.0
+	_finishing = false
+	_breathing = false
 	grapple_plan = &""
 	_plan_time = 0.0
 	_g_think = 0.0
@@ -265,6 +328,12 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	_defend_cooldown = maxf(0.0, _defend_cooldown - dt)
 	_g_block_timer = maxf(0.0, _g_block_timer - dt)
 	_choke_cd = maxf(0.0, _choke_cd - dt)
+	if not fight_over:
+		mind.step(s)
+		_mind_time += dt
+		if _mind_time >= 1.0:
+			_mind_time -= 1.0
+			mind.fade(1.0)
 	if fight_over or DamageSystem.is_down(s) or s.g_state != &"":
 		tell_left = 0.0
 	if fight_over or DamageSystem.is_down(s):
@@ -299,9 +368,15 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	var opp_hurt := _phurt[p] != 0
 	_opp_fence = bounds.distance_to_fence(om.x, om.z)
 
+	_quiet = 0.0 if _pstrike[p] != &"" else _quiet + dt
+	_tempo_left -= dt
+	if _tempo_left <= 0.0:
+		_tempo_left = _rng.randf_range(TEMPO_MIN, TEMPO_MAX)
+		_tempo = _rng.randf_range(TEMPO_SLOW, TEMPO_FAST)
 	_think_timer -= dt
 	if _think_timer <= 0.0:
 		_think_timer = float(params.think) * _rng.randf_range(0.7, 1.3)
+		mind.look(me, opp, bounds.distance_to_fence(mv.x, mv.z), _opp_fence, _pguard[p] != 0)
 		_think(me, s, d, opp_down, opp_hurt)
 
 	_defend(s, p, d, opp.combat)
@@ -349,6 +424,7 @@ func _record(opp: Variant) -> void:
 	_pgdeny[_head] = os.g_deny
 	_pel[_head] = os.elapsed
 	_pbody[_head] = 1 if os.level == &"body" else 0
+	_pguard[_head] = 1 if os.guard > 0.5 else 0
 	_phurt[_head] = 1 if (os.rocked or os.body_hurt > 0.0 or os.stun > 0.0) else 0
 
 
@@ -369,7 +445,16 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	_range_err = _rng.randf_range(-err, err)
 	if _rng.randf() < 0.15:
 		_circle_dir = -_circle_dir
-	_guard_posture = _rng.randf() < float(params.guard_up) * float(style.guard_mul)
+	# The more its head has taken, the more it hides behind its guard and picks its moments.
+	var worn := (1.0 - float(me.health.head) / FighterAttributes.MAX_HEALTH) * float(params.retreat_hurt)
+	_guard_posture = _rng.randf() < float(params.guard_up) * float(style.guard_mul) + WORN_GUARD * worn \
+			+ EXPECT_GUARD * float(params.read) * mind.head_habit()
+	if s.stamina < _reserve():
+		_breathing = true
+	elif s.stamina >= minf(_reserve() + BREATH_BACK, 0.9 * s.max_stamina):
+		_breathing = false
+	if _breathing:
+		_guard_posture = false
 	if state == &"attack" or opp_down or grapple_plan != &"":
 		return
 	if state == &"engage" and _state_time > ENGAGE_TIMEOUT:
@@ -392,36 +477,46 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	if state != &"outside":
 		return
 	# Attack now?
-	var tired := s.stamina < float(style.stamina_reserve) + 10.0
-	var chance := 0.32 * float(params.aggression) * float(style.aggression)
+	var reserve := _reserve()
+	var chance := 0.32 * float(params.aggression) * _style_aggression() * _tempo * (1.0 - WORN_ATTACK * worn)
+	chance *= lerpf(1.0, QUIET_ATTACK, clampf(_quiet / QUIET_AFTER - 1.0, 0.0, 1.0))
+	chance *= lerpf(TIRED_ATTACK, 1.0, clampf((s.stamina - reserve) / (BREATHER - reserve), 0.0, 1.0))
 	var finishing := opp_hurt and _rng.randf() < float(params.finish)
 	if finishing:
 		chance = 0.95
-	elif tired:
-		chance *= 0.35
-	if s.stamina < float(style.stamina_reserve) and not finishing:
-		return
+	elif _breathing:
+		if d > CORNERED or s.stamina < CORNERED_STAMINA:
+			return
+		chance = CORNERED_ATTACK * float(params.aggression)
 	if _roll_grapple_plan(s, d, opp_hurt):
 		return
 	if _rng.randf() >= chance:
 		return
-	_pick_combo(style.finishers if finishing else style.combos)
+	_pick_combo(finishing, s.stamina)
 	_set_state(&"engage")
 
 
-func _pick_combo(list: Array) -> void:
+## Weighted by the style, the moment and what it remembers (AIMind).
+func _pick_combo(finishing: bool, stamina: float) -> void:
+	var list: Array = style.finishers if finishing else style.combos
 	var total := 0.0
-	for c: Dictionary in list:
-		total += float(c.w)
+	for i in list.size():
+		total += mind.weight(list[i], i, finishing, params.wits)
 	var r := _rng.randf() * total
-	_combo = list[list.size() - 1]
-	for c: Dictionary in list:
-		r -= float(c.w)
+	var pick := list.size() - 1
+	for i in list.size():
+		r -= mind.weight(list[i], i, finishing, params.wits)
 		if r <= 0.0:
-			_combo = c
+			pick = i
 			break
+	_combo = list[pick]
+	mind.used(pick, finishing)
+	_finishing = finishing
 	_combo_index = 0
 	_combo_len = mini((_combo.s as Array).size(), int(params.max_combo))
+	# Saves its breath before it runs out: two strikes, then single ones.
+	if stamina < float(params.short_from) and not finishing:
+		_combo_len = mini(_combo_len, 2 if stamina > SINGLE_FROM * float(params.short_from) else 1)
 
 
 func _combo_strike(i: int) -> StringName:
@@ -452,7 +547,12 @@ func _attack(cmd: CombatCommands, s: FighterCombatState, d: float) -> void:
 			return
 		if _combo_index >= _combo_len:
 			if s.strike == &"":
-				_set_state(&"outside" if style.pressure else &"exit")
+				if _finishing and _phurt[_perceived()] != 0:
+					# Still hurt: no step back, the next one follows at once.
+					_set_state(&"outside")
+					_think_timer = 0.0
+				else:
+					_set_state(&"outside" if style.pressure else &"exit")
 				_shoot_behind_combo(s, d)
 				_combo_len = 0
 			return
@@ -478,7 +578,7 @@ const READ_ATTACK := 0.45
 ## Below its reserve it starts nothing new and gets its breath back, also when there is a chance to
 ## answer: swinging with an empty tank would keep it empty. A combination under way is finished.
 func _winded(s: FighterCombatState) -> bool:
-	return s.stamina < float(style.stamina_reserve)
+	return s.stamina < _reserve()
 
 
 ## React to the opponent's strikes as it perceives them.
@@ -521,6 +621,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 					_combo = _counter_combos[k]
 					_combo_index = 0
 					_combo_len = 1
+					_finishing = false
 					_set_state(&"engage")
 		_seen_strike = &""
 		return
@@ -529,6 +630,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	if not is_new:
 		return
 	_seen_strike = st
+	mind.saw(st)
 	_seen_blocked = false
 	_countered = false
 	var body := _pbody[p] != 0
@@ -539,16 +641,19 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	var block_p := float(params.block) * float(style.block_mul)
 	var evade_p := float(params.evade) * float(style.evade_mul)
 	# A strike repeated over and over is read, not only reacted to.
-	var habit := clampi(os.repeat_count - StrikeSystem.REPEAT_FREE, 0, 3) if os.repeat_id == st else 0
-	var read := float(params.read) * habit / 3.0
-	if habit >= 2 and _rng.randf() < read * READ_ATTACK and not _winded(s):
+	# The same goes for one it has seen often lately, whatever came in between; only it does not know
+	# then that it comes next, so it defends and does not try to beat him to it.
+	var again := clampf((os.repeat_count - StrikeSystem.REPEAT_FREE) / 3.0, 0.0, 1.0) if os.repeat_id == st else 0.0
+	var habit := maxf(again, mind.habit(st))
+	var read := float(params.read) * habit
+	if again > 0.5 and _rng.randf() < read * READ_ATTACK and not _winded(s):
 		# Read it completely: does not cover up but beats him to it.
 		if state == &"outside":
-			_pick_combo(style.combos)
+			_pick_combo(false, s.stamina)
 			_set_state(&"engage")
 		return
-	block_p = lerpf(block_p, 0.5, read) if habit > 0 else block_p
-	evade_p = lerpf(evade_p, 0.5, read) if habit > 0 else evade_p
+	block_p = lerpf(block_p, 0.5, read)
+	evade_p = lerpf(evade_p, 0.5, read)
 	if st == &"leg_kick":
 		block_p = 0.0  # cannot be blocked: step out instead
 		evade_p = minf(1.0, evade_p * 1.5)
@@ -562,7 +667,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 		# Head movement: off the line just before the strike arrives. What it sees is
 		# `reaction` old, so against a fast punch this is late and only meets the next one.
 		_slip_kind = _slip_for(def)
-		_slip_delay = maxf(0.0, float(def.startup) - el - float(params.reaction) - EvadeSystem.RAMP_IN) if habit == 0 else 0.0
+		_slip_delay = maxf(0.0, float(def.startup) - el - float(params.reaction) - EvadeSystem.RAMP_IN) if habit == 0.0 else 0.0
 		_abort_attack()
 	elif r < block_p + evade_p:
 		_evade_timer = clampf(remaining + 0.1, 0.2, 0.5)
@@ -583,9 +688,31 @@ func _abort_attack() -> void:
 		_combo_len = 0
 
 
+## Attack frequency of the style; Hard waits more, and not every style can afford that.
+func _style_aggression() -> float:
+	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
+
+
+## How often it looks for a takedown or a clinch: more against somebody who only boxes the same way
+## (level's `exploit`).
+func _grapple_wish() -> float:
+	return float(params.grapple) * (float(style.grapple_hard) if level == AIStyles.Level.HARD else 1.0) \
+			* (1.0 + float(params.exploit) * mind.head_habit())
+
+
+## Stamina it keeps back standing up.
+func _reserve() -> float:
+	return float(style.stamina_reserve) + float(params.reserve_up)
+
+
+## Distance it keeps while not attacking.
+func _outside() -> float:
+	return minf(float(style.outside_hard if level == AIStyles.Level.HARD else style.outside), float(params.stand_off))
+
+
 func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: OctagonBounds, d: float,
 		ux: float, uz: float, opp_down: bool) -> void:
-	var desired: float = style.outside
+	var desired := _outside()
 	var lateral := float(style.circle) * 0.6
 	var fast := false
 	if grapple_plan == &"dive":
@@ -607,17 +734,20 @@ func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: Octagon
 		var first_reach := AIStyles.reach(_combo_strike(0), _combo_body(0))
 		desired = first_reach - 0.15
 		lateral = float(style.circle) * 0.15
-		fast = d > first_reach + BURST_GAP
+		fast = d > first_reach + (FINISH_GAP if _finishing else BURST_GAP)
 	elif state == &"attack":
 		var i := mini(_combo_index, _combo_len - 1)
 		desired = AIStyles.reach(_combo_strike(i), _combo_body(i)) - 0.12 if _combo_len > 0 else 1.0
 		lateral = 0.0
 	elif state == &"exit":
-		desired = float(style.outside) + 0.3
+		desired = _outside() + 0.3
 		lateral = float(style.circle) * 0.8
 	elif state == &"defend":
-		desired = float(style.outside) + 0.4
+		desired = _outside() + 0.4
 		lateral = 0.7
+	if _breathing and state == &"outside" and grapple_plan == &"" and not opp_down:
+		desired += BREATH_DISTANCE
+		lateral = maxf(lateral, 0.5)
 	var radial := clampf((d - desired) * 2.5, -1.0, 1.0)
 	if _evade_timer > 0.0:
 		radial = -1.0
@@ -696,7 +826,7 @@ func _roll_grapple_plan(s: FighterCombatState, d: float, opp_hurt: bool) -> bool
 	if _fight_time < float(params.grapple_delay):
 		return false
 	var interval: float = params.think
-	var g := float(params.grapple) * (2.0 if opp_hurt else 1.0)
+	var g := _grapple_wish() * (2.0 if opp_hurt else 1.0)
 	var reserve: float = style.stamina_reserve
 	var shoot_rate: float = style.shoot_rate
 	if shoot_rate > 0.0 and d < SHOOT_GO + 0.8 and s.stamina >= reserve + GrappleData.SHOOT_COST \
@@ -724,7 +854,7 @@ func _shoot_behind_combo(s: FighterCombatState, d: float) -> void:
 	for k in _combo_len:
 		if _combo_strike(k) == &"jab":
 			has_jab = true
-	if _rng.randf() < follow * float(params.grapple) * (1.0 if has_jab else 0.5):
+	if _rng.randf() < follow * _grapple_wish() * (1.0 if has_jab else 0.5):
 		_set_plan(&"shoot")
 
 
@@ -750,10 +880,12 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 	var os: FighterCombatState = opp.combat
 	var busy := _g_busy(s)
 	# Sprawl on a shoot it sees (late, by the perception delay) while it still runs.
+	mind.saw_shoot(_pgact[p] == &"shoot")
 	if _pgact[p] == &"shoot":
 		if not _seen_takedown:
 			_seen_takedown = true
-			var chance := float(params.sprawl) * float(style.sprawl_mul)
+			var chance := lerpf(float(params.sprawl) * float(style.sprawl_mul), 1.0,
+					0.6 * float(params.read) * mind.shoot_habit())
 			if _rng.randf() < chance and _running(os, &"shoot") and not busy \
 					and not DamageSystem.incapacitated(s):
 				cmd.grapple = &"takedown"
@@ -783,12 +915,12 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 	var after_hit: float = style.shoot_after_hit
 	if new_hit and after_hit > 0.0 and grapple_plan == &"" and not opp_down and d < SHOOT_GO + 0.5 \
 			and s.stamina >= float(style.stamina_reserve) + GrappleData.SHOOT_COST \
-			and _rng.randf() < after_hit * float(params.grapple):
+			and _rng.randf() < after_hit * _grapple_wish():
 		_set_plan(&"shoot")
 	# Or tie up right after eating a hit (close range, the opponent is still recovering).
 	var clinch_hit: float = style.clinch_after_hit
 	if new_hit and clinch_hit > 0.0 and grapple_plan == &"" and not opp_down and d < CLINCH_GO + 0.5 \
-			and s.stamina >= GrappleData.CLINCH_COST + 4.0 and _rng.randf() < clinch_hit * float(params.grapple):
+			and s.stamina >= GrappleData.CLINCH_COST + 4.0 and _rng.randf() < clinch_hit * _grapple_wish():
 		_set_plan(&"clinch")
 
 	# Dive on a downed opponent (one decision per knockdown).
@@ -796,6 +928,8 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 		if not _dive_rolled:
 			_dive_rolled = true
 			var dive: float = style.dive_hard if level == AIStyles.Level.HARD else style.dive
+			if level == AIStyles.Level.EASY:
+				dive *= float(params.finish)  # lets a beginner up again most of the time
 			if dive > 0.0 and not os.ko and _rng.randf() < dive:
 				_set_plan(&"dive")
 	else:
@@ -1108,18 +1242,14 @@ func _guards_submission(p: int, gs: StringName) -> bool:
 	return _sub_guard
 
 
-## Caught in a submission: holds block and fights the hands at the level's rate (slower when tired).
+## Caught in a submission: holds block and fights the hands at the level's rate (what a press is worth when
+## he is tired is a rule of the GrappleSystem, the same as for a player).
 func _fight_submission(dt: float, cmd: CombatCommands, s: FighterCombatState) -> void:
 	cmd.block = true
 	_press_timer -= dt
 	if _press_timer <= 0.0:
 		cmd.grapple = &"advance"
-		var frac := clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
-		var rate := float(params.choke_presses) \
-				* (AIStyles.CHOKE_FATIGUE_MIN + (1.0 - AIStyles.CHOKE_FATIGUE_MIN) * frac)
-		if s.stamina < GrappleData.HAND_FIGHT_COST:
-			rate *= EMPTY_PRESS_MUL
-		_press_timer = maxf(_press_timer + _rng.randf_range(0.8, 1.2) / rate, 0.0)
+		_press_timer = maxf(_press_timer + _rng.randf_range(0.8, 1.2) / float(params.choke_presses), 0.0)
 
 
 func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName, p: int) -> void:

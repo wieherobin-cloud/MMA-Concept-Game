@@ -177,7 +177,7 @@ func test_picture_guard() -> void:
 
 func _pictures(st: StringName) -> void:
 	for pair: Array in PAIRS:
-		for fights in [false, true]:
+		for fights: bool in [false, true]:
 			_picture(st, pair, fights)
 
 

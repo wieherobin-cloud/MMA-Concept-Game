@@ -9,6 +9,7 @@ class Fight:
 	var a: TestCombatant
 	var b: TestCombatant
 	var sys := CombatSystem.new()
+	var bounds := OctagonBounds.new()
 
 
 ## a at (0,0) facing +Z, b at (0,d) facing a (yaw PI) unless `b_yaw` is given.
@@ -30,14 +31,7 @@ func _step(f: Fight) -> Array[CombatEvent]:
 
 ## One fixed step with movement (lunges, knockback).
 func _step_moving(f: Fight) -> void:
-	f.sys.pre_step(DT, f.a, f.b)
-	var still := MoveIntent.new()
-	var ma: FighterMovement = f.a.movement
-	var mb: FighterMovement = f.b.movement
-	ma.step(DT, still, mb.x, mb.z, f.a.modifiers)
-	mb.step(DT, still, ma.x, ma.z, f.b.modifiers)
-	FighterMovement.separate_fighters(ma, mb)
-	f.sys.post_step(DT, f.a, f.b)
+	f.sys.step(DT, f.a, f.b, f.bounds)
 
 
 ## Run steps, collecting copies of all events.
@@ -623,3 +617,22 @@ static func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
 	var ab := b - a
 	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
 	return p.distance_to(a + ab * t)
+
+
+## AIDuel has the fight step written out itself: it must stay the same as CombatSystem.step.
+func test_ai_duel_runs_the_same_step() -> void:
+	for seed: int in [1, 2, 3]:
+		var d := AIDuel.new(&"wrestler", 2, &"striker", 2, seed)
+		var e := AIDuel.new(&"wrestler", 2, &"striker", 2, seed)
+		for i in 60 * 60:
+			if d.combat.fight_over:
+				break
+			d.step()
+			e.ai_a.step(DT, e.a, e.b, e.bounds, e.a.intent, false)
+			e.ai_b.step(DT, e.b, e.a, e.bounds, e.b.intent, false)
+			e.combat.step(DT, e.a, e.b, e.bounds)
+			if d.a.movement.x != e.a.movement.x or d.b.movement.z != e.b.movement.z \
+					or d.a.health.head != e.a.health.head or d.b.health.head != e.b.health.head:
+				fail("seed %d: apart after %d steps" % [seed, i + 1])
+				break
+		assert_eq(d.combat.fight_time, e.combat.fight_time, "seed %d" % seed)

@@ -70,6 +70,7 @@ class_name FighterMovement extends RefCounted
 #   reset(x, z, yaw), step(dt, intent: MoveIntent, target_x, target_z, mods: MoveModifiers)
 #   local_forward_speed() -> float, local_right_speed() -> float, speed() -> float
 #   static separate_fighters(a: FighterMovement, b: FighterMovement) -> void
+#   static keep_apart(a, b, bounds: OctagonBounds) -> void   # separation + cage, twice
 class_name OctagonBounds extends RefCounted
 #   _init(inradius: float); circumradius() -> float
 #   constrain(m: FighterMovement, radius := FighterMovement.BODY_RADIUS) -> void
@@ -92,6 +93,8 @@ class_name FighterCombatState extends RefCounted
 #   busy() -> bool, get_anim_state(out: CombatAnimState, alpha: float) -> void
 class_name CombatSystem extends RefCounted
 #   events: Array[CombatEvent] (pooled, valid until the next pre_step)
+#   step(dt, a, b, bounds, rounds: FightManager = null) -> void   # one whole fight step: pre_step,
+#                                # movement, keep_apart, post_step. Game, tests and tools call this
 #   pre_step(dt, a, b) -> void   # before movement; writes a.modifiers / b.modifiers
 #   post_step(dt, a, b) -> void  # after movement + separation + cage constraint
 #   reset(a, b) -> void
@@ -184,7 +187,7 @@ Rounds and judges. `Game` and `AIDuel.run_rounds()` drive the same `FightManager
 ```gdscript
 class_name FightManager extends RefCounted  # phases &"round" -> &"bell" -> &"break" -> &"round" ... &"over"
 #   per step: pre_step(a, b) before CombatSystem.pre_step, move(dt, a, b) instead of the two
-#   movement steps, step(dt, combat, a, b) after CombatSystem.post_step
+#   movement steps (both inside CombatSystem.step), step(dt, combat, a, b) after it
 #   event: &"bell" / &"break" / &"round" / &"decision" in the step it happens, else &""
 #   rounds := 3, round_seconds := 180, break_seconds := 60 (set before reset())
 #   phase, round_no, round_time, clock(), clock_text(s), live(), last_round(), fade(), skip(), saved
@@ -321,7 +324,7 @@ class_name MainMenu extends CanvasLayer  # PROCESS_MODE_ALWAYS; built in code on
 #   quality_selected(q)
 #   input: mouse, keyboard (arrows, Enter / Space, Esc) or pad (D-pad / left stick, ✕, ○)
 class_name MenuSettings extends RefCounted  # fullscreen, vsync, master_volume, round_minutes (3 or 5) in
-#   user://menu_settings.cfg
+#   user://menu_settings.cfg; full screen is MODE_EXCLUSIVE_FULLSCREEN
 #   (graphics quality stays in GameSettings / user://settings.cfg)
 class_name FightStats extends RefCounted    # reset(), sample(red.combat, blue.combat), record(e),
 #   to_dict(winner, method, finish, time, red_id, blue_id) -> results Dictionary
@@ -572,6 +575,7 @@ Commands (from inside `godot/`; `godot` = `Godot_v4.8-stable_win64_console.exe`)
 ```bash
 godot --headless --path . --import                                  # once, and after adding assets
 godot --headless --path . --script res://tests/test_runner.gd       # unit tests
+godot --headless --path . --script res://tools/qa/type_check.gd     # declarations without a type (also a unit test)
 godot --headless --path . -- --smoke                                # end-to-end run through key events
 godot --headless --path . --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI report (also only=<filter>)
 godot --headless --path . --script res://tests/ko_report.gd -- fights=N   # what ends AI-vs-AI fights (options in the file)
@@ -631,7 +635,8 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
   rest. A missed strike (not the jab) recovers longer.
 - **Special strikes**: `superman`, `elbow`, `front_kick`, `spin_kick` in `StrikeData`. A leap
   (`lunge`) gets shorter with fatigue (`StaminaSystem.BURST`) and repetition (`CombatSystem.LUNGE_STALE`).
-- **Fight length**: `CombatSystem.HEAD_WEAR` lowers the lasting head damage of standing strikes;
+- **Fight length**: `CombatSystem.HEAD_WEAR` (and `GrappleData.HEAD_WEAR` in the clinch and on the
+  ground) lowers the lasting head damage of strikes; measured in `docs/ki_balance.md`;
   stun and daze still come from the full damage.
 - **Reactions under a strike** (`HurtProxy._hit_rot`): the baked wobble and hit deltas turn with
   the whole torso (yaw and lean) of the strike pose, as the animator's joint rotations do.

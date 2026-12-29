@@ -1,12 +1,14 @@
 class_name CombatSystem
 extends RefCounted
-## Combat orchestration for a pair of fighters. Call order per fixed step:
-##   combat.pre_step(dt, a, b)   - commands, strike machines, stun timers, guard, stamina,
-##                                 writes a.modifiers / b.modifiers
+## Combat orchestration for a pair of fighters. One fixed step is step(dt, a, b, bounds, rounds),
+## the same for the game, the tests and the tools:
+##   pre_step(dt, a, b)   - commands, strike machines, stun timers, guard, stamina,
+##                          writes a.modifiers / b.modifiers
 ##   movement + separation + cage constraint
-##   combat.post_step(dt, a, b)  - hit detection, damage, stun, knockback, events
+##   post_step(dt, a, b)  - hit detection, damage, stun, knockback, events
 ##
-## `a` / `b` are combatants (duck-typed): movement: FighterMovement, attributes: Dictionary,
+## `a` / `b` are combatants (duck-typed): movement: FighterMovement, intent: MoveIntent (only
+## for step()), attributes: Dictionary,
 ## health: HealthZones, modifiers: MoveModifiers, commands: CombatCommands,
 ## height_scale: float, combat: FighterCombatState.
 ##
@@ -57,7 +59,7 @@ const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
 ## Head health lost per damage of a standing strike: the stun and the daze (rocked, knockdown)
 ## come from the full damage, the slow wear is lower, so stand-up fights last.
-const HEAD_WEAR := 0.5
+const HEAD_WEAR := 0.35
 ## Loss of lunge speed per repeat of the strike (StrikeSystem stale).
 const LUNGE_STALE := 0.18
 ## Damage giving hit strength 1 for the animation.
@@ -98,6 +100,25 @@ func _init() -> void:
 	grapple.bind_events(events, _pool)
 	follow.bind_events(events, _pool)
 	grapple.follow = follow
+
+
+## One whole fight step. The order counts: combat before movement (strike state machines, stamina,
+## guard, movement modifiers), then the movement, then the hits against the final positions.
+## With `rounds` nobody takes commands between the rounds; the caller runs rounds.step() after
+## it has read `events`.
+func step(dt: float, a: Variant, b: Variant, bounds: OctagonBounds, rounds: FightManager = null) -> void:
+	var ma: FighterMovement = a.movement
+	var mb: FighterMovement = b.movement
+	if rounds:
+		rounds.pre_step(a, b)
+	pre_step(dt, a, b)
+	if rounds:
+		rounds.move(dt, a, b)
+	else:
+		ma.step(dt, a.intent, mb.x, mb.z, a.modifiers)
+		mb.step(dt, b.intent, ma.x, ma.z, b.modifiers)
+	FighterMovement.keep_apart(ma, mb, bounds)
+	post_step(dt, a, b)
 
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:

@@ -162,3 +162,12 @@ static func separate_fighters(a: FighterMovement, b: FighterMovement, min_dist: 
 		a.vz += nz * imp
 		b.vx -= nx * imp
 		b.vz -= nz * imp
+
+
+## Both fighters out of each other and inside the cage. Twice, because the fence can push one
+## of them back into the other.
+static func keep_apart(a: FighterMovement, b: FighterMovement, bounds: OctagonBounds) -> void:
+	for i in 2:
+		separate_fighters(a, b)
+		bounds.constrain(a)
+		bounds.constrain(b)

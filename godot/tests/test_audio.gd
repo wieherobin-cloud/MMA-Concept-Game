@@ -277,7 +277,7 @@ func test_kick_whiff_uses_the_kick_swoosh() -> void:
 
 
 func test_no_swoosh_over_a_landed_or_blocked_strike() -> void:
-	for blocked in [false, true]:
+	for blocked: bool in [false, true]:
 		var fa := _audio_off_tree()
 		var tr := WhiffTracker.new()
 		var sys := CombatSystem.new()

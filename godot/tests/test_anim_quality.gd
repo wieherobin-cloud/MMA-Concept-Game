@@ -621,7 +621,7 @@ func test_block_absorbs_the_impact() -> void:
 ## (no &"falling"). He must stay on the ground (no Death01 collapse from standing height),
 ## crossfade from the grapple pose without a pop, and come round later (DownPoses).
 func test_ground_ko_stays_on_the_ground() -> void:
-	for clips_on in [true, false]:
+	for clips_on: bool in [true, false]:
 		var v := _make(&"bjj", true)
 		v.animator.clip_ko_enabled = clips_on
 		var a := CombatAnimState.new()
@@ -682,7 +682,7 @@ func test_celebration_variants() -> void:
 ## Loser after the fight (CombatAnimState.lost, read by name): standing, hands go onto the
 ## hips and the head drops, without pops; sitting bottom of a stand-up likewise smooth.
 func test_loser_pose() -> void:
-	for grappled in [false, true]:
+	for grappled: bool in [false, true]:
 		var v := _make(&"striker", true)
 		var a := CombatAnimState.new()
 		if grappled:

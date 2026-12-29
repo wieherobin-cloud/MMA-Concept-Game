@@ -220,7 +220,7 @@ const POSITION_HOLD := {
 const BACK_HOLD_SUB_MUL := 0.15
 ## Escapes never drop below this, so a weaker fighter under a strong top still
 ## gets out now and then instead of being held until the finish.
-const ESCAPE_MIN := 0.1
+const ESCAPE_MIN := 0.3
 ## sweep: 0.5 + (bottom skill - top skill) x 0.5 + 0.1 from guard.
 const SWEEP_BASE := 0.5
 const SWEEP_MUL := 0.5
@@ -261,6 +261,9 @@ const POSITION_STRIKE_MUL := {
 	&"guard": 0.5, &"half_guard": 0.65, &"side_control": 0.8, &"mount": 1.05, &"back": 0.75, &"clinch": 1.0,
 }
 const STRIKE_COST := 3.0
+## Head health lost per damage of a clinch or ground strike, like CombatSystem.HEAD_WEAR on the feet: the
+## daze and the referee's stoppage come from the full damage.
+const HEAD_WEAR := 0.5
 ## A good guard (guard and half guard) smothers ground and pound: strikes from the top are
 ## x (GUARD_DEF_BASE - GUARD_DEF_MUL x att(bottom submission_defense)), at most 1.
 const GUARD_DEF_BASE := 1.2
@@ -320,19 +323,20 @@ const SINK_SKILL_MUL := 0.4
 const SINK_SKILL_REF := 0.5
 const SINK_TIME_BASE := 1.3
 const SINK_TIME_MUL := 0.5
-const CHOKE_START := 0.15
-## choke/s = 0.13 x (0.5 + att(submission_attack) x 0.6) x (1.3 - 0.6 x opp stamina / max).
-const CHOKE_RATE := 0.13
+const CHOKE_START := 0.22
+## choke/s = 0.18 x (0.5 + att(submission_attack) x 0.6) x (1.3 - 0.6 x opp stamina / max).
+const CHOKE_RATE := 0.18
 const CHOKE_ATTACK_BASE := 0.5
 const CHOKE_ATTACK_MUL := 0.6
 const CHOKE_STAMINA_BASE := 1.3
 const CHOKE_STAMINA_MUL := 0.6
 ## Choke rate multiplier while the bottom holds block (hand fighting).
 const CHOKE_BLOCK_MUL := 0.7
-## Each hand-fighting press: choke -= 0.03 x (0.4 + att(submission_defense)), costs 2 stamina.
-const HAND_FIGHT_RELIEF := 0.03
+## Each hand-fighting press: choke -= 0.042 x (0.4 + att(submission_defense)) x StaminaSystem.GRIP,
+## costs 2.8 stamina.
+const HAND_FIGHT_RELIEF := 0.042
 const HAND_FIGHT_BASE := 0.4
-const HAND_FIGHT_COST := 2.0
+const HAND_FIGHT_COST := 2.8
 ## Length of the &"hand_fight" animation action (restarts on every press).
 const HAND_FIGHT_TIME := 0.3
 const CHOKE_TOP_DRAIN := 2.0
