@@ -150,6 +150,7 @@ static func strike_sphere_position(def: Dictionary, body_level: bool, p: float, 
 ## Start a strike now (no checks). Costs stamina and resets the regen delay.
 static func start_strike(s: FighterCombatState, id: StringName, body_level: bool) -> void:
 	var def: Dictionary = StrikeData.STRIKES[id]
+	_leave_strike(s)
 	s.time_scale = strike_time_scale(def, s)
 	s.power = StaminaSystem.curve(StaminaSystem.POWER, s.stamina)
 	s.strike = id
@@ -188,6 +189,7 @@ static func start_strike(s: FighterCombatState, id: StringName, body_level: bool
 
 ## Abort the current strike (e.g. hit cleanly during startup).
 static func interrupt_strike(s: FighterCombatState) -> void:
+	_leave_strike(s)
 	s.strike = &""
 	s.def = FighterCombatState.NO_DEF
 	s.phase = &"startup"
@@ -197,6 +199,20 @@ static func interrupt_strike(s: FighterCombatState) -> void:
 	s.contact_share = -1.0
 	s.hit_guard = false
 	s.fallback_pending = false
+
+
+## Remembers the strike that ends here (FighterCombatState.cut_*).
+static func _leave_strike(s: FighterCombatState) -> void:
+	if s.strike == &"":
+		return
+	s.cut_strike = s.strike
+	s.cut_level = s.level
+	s.cut_elapsed = s.elapsed
+	s.cut_scale = s.time_scale
+	s.cut_hit = s.has_hit
+	s.cut_share = s.contact_share
+	s.cut_guard = s.hit_guard
+	s.cut_age = 0.0
 
 
 ## Whether the buffered strike may start now.
@@ -226,6 +242,7 @@ static func step_strike_machine(s: FighterCombatState, dt: float, cmd: CombatCom
 	s.prev_elapsed = s.elapsed
 	s.prev_last_hit_age = s.last_hit_age
 	s.last_hit_age += dt
+	s.cut_age += dt
 	if s.hitstun > 0.0:
 		s.hitstun = maxf(0.0, s.hitstun - dt)
 	if s.blockstun > 0.0:
