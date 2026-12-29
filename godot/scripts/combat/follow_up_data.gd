@@ -48,7 +48,7 @@ const ASTRIDE_COS := 0.6
 ## Distance (m) from where the other one gets up, to which he steps back.
 const CLEAR := 0.95
 ## Upkick: range from the hips (m), earliest after the landing (s), push and stun.
-const UPKICK_RANGE := 1.15
+const UPKICK_RANGE := 1.2
 const UPKICK_AFTER := 0.5
 const UPKICK_PUSH := 2.6
 const UPKICK_STUN := 0.45

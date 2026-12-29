@@ -79,6 +79,11 @@ func locks(i: int) -> bool:
 	return _c[i] != null and (_c[i].combat as FighterCombatState).fu_stance != &""
 
 
+## Power of the strike fighter i starts now (his stamina).
+func wind(i: int, s: FighterCombatState) -> void:
+	_power[i] = StaminaSystem.curve(StaminaSystem.POWER, s.stamina)
+
+
 ## In the middle of a follow-up that has not landed yet.
 func winding_up(i: int) -> bool:
 	if _c[i] == null:
@@ -252,7 +257,7 @@ func _start(i: int, key: StringName, low: bool) -> bool:
 	s.prev_fu_time = 0.0
 	s.fu_windup = windup
 	s.fu_len = windup + float(d.recovery) * scale_t
-	s.fu_side = 0 if not kick and StrikeSystem.strike_side(StrikeData.STRIKES[key]) == 0 else 1
+	s.fu_side = (0 if StrikeSystem.strike_side(StrikeData.STRIKES[key]) == 0 else 1) if not kick else _leg(spot)
 	s.fu_zone = zone
 	s.fu_landed = false
 	s.fu_seq += 1
@@ -260,7 +265,7 @@ func _start(i: int, key: StringName, low: bool) -> bool:
 	_to[i] = spot
 	s.fu_spot = spot
 	_body[i] = zone == &"body"
-	_power[i] = StaminaSystem.curve(StaminaSystem.POWER, s.stamina)
+	wind(i, s)
 	StaminaSystem.spend(s, float(d.cost))
 	s.regen_delay = StaminaSystem.regen_delay(s.stamina)
 	_rest[i] = 0.0
@@ -268,6 +273,23 @@ func _start(i: int, key: StringName, low: bool) -> bool:
 
 
 var _astride := false
+
+
+## Leg he kicks with from `spot`: the one towards the feet of the other one, so that it does not
+## swing across his head.
+func _leg(spot: Vector3) -> int:
+	var axis := _head(_w) - (_w[HurtProxy.P_HIP_L] + _w[HurtProxy.P_HIP_R]) * 0.5
+	return 0 if axis.x * cos(spot.y) - axis.z * sin(spot.y) < -0.1 else 1
+
+
+## The other one stands where the legs of i, who lies on his back, can reach him.
+func _before_his_feet(i: int) -> bool:
+	look(i, 0.0, _w)
+	var m: FighterMovement = _c[1 - i].movement
+	var hips := (_w[HurtProxy.P_HIP_L] + _w[HurtProxy.P_HIP_R]) * 0.5
+	var axis := hips - _head(_w)
+	var way := Vector2(m.x - hips.x, m.z - hips.z)
+	return way.length() <= FollowUpData.UPKICK_RANGE and way.dot(Vector2(axis.x, axis.z).normalized()) > 0.3 * way.length()
 
 
 static func _head(w: PackedVector3Array) -> Vector3:
@@ -309,8 +331,8 @@ func _spot(i: int, lie: StringName, zone: StringName, kick: bool) -> Vector3:
 			# Beside him, not on top of him: off the line of his trunk (a body kick comes from the side).
 			var side := Vector2(axis.y, -axis.x)
 			var sg := 1.0 if u.dot(side) >= 0.0 else -1.0
-			var most := 0.3 if zone == &"head" else 0.45
-			var a := clampf(along, -most if zone != &"head" else -1.0, most)
+			# To the head from beyond it is fine, to the ribs from there would go across the head.
+			var a := clampf(along, -1.0 if zone == &"head" else -0.35, 0.3 if zone == &"head" else 0.45)
 			if absf(a - along) > 1e-4:
 				u = (-axis * a + side * sg * sqrt(1.0 - a * a)).normalized()
 	var at := tp + u * off
@@ -416,7 +438,8 @@ func _on_the_mat(i: int, dt: float, cmd: CombatCommands, s: FighterCombatState) 
 		return
 	var key := cmd.strike
 	if key == &"" or s.ko or fight_over or s.down_state != &"down" or lie_of(s) != &"back" or _up_cd[i] > 0.0 \
-			or s.down_timer < FollowUpData.UPKICK_AFTER or StrikeData.STRIKES[key].kind != &"kick":
+			or s.down_timer < FollowUpData.UPKICK_AFTER or StrikeData.STRIKES[key].kind != &"kick" \
+			or (_c[1 - i].combat as FighterCombatState).fu_stance == &"astride":
 		return
 	var d: Dictionary = FollowUpData.MOVES[&"fu_upkick"]
 	s.fu_strike = &"fu_upkick"
@@ -429,7 +452,7 @@ func _on_the_mat(i: int, dt: float, cmd: CombatCommands, s: FighterCombatState) 
 	s.fu_side = 1
 	s.fu_seq += 1
 	_up_cd[i] = FollowUpData.UPKICK_COOLDOWN
-	_power[i] = StaminaSystem.curve(StaminaSystem.POWER, s.stamina)
+	wind(i, s)
 	StaminaSystem.spend(s, float(d.cost))
 
 
@@ -442,15 +465,13 @@ func _impact(i: int) -> void:
 	if fight_over:
 		return
 	if s.fu_strike == &"fu_upkick":
-		look(i, 0.0, _w)
-		var hips := (_w[HurtProxy.P_HIP_L] + _w[HurtProxy.P_HIP_R]) * 0.5
-		var way := Vector2(om.x - hips.x, om.z - hips.z)
-		if os.down_state != &"" or way.length() > FollowUpData.UPKICK_RANGE:
+		if os.down_state != &"" or not _before_his_feet(i):
 			return
 		land(i, &"fu_upkick", &"body", Vector3(om.x, 0.95, om.z), 1.0)
 		if os.down_state == &"":
 			clear(j)
 			os.hitstun = maxf(os.hitstun, FollowUpData.UPKICK_STUN)
+			var way := Vector2(om.x - m.x, om.z - m.z)
 			way = way.normalized() if way.length() > 0.05 else Vector2(sin(m.yaw), cos(m.yaw))
 			om.vx = way.x * FollowUpData.UPKICK_PUSH
 			om.vz = way.y * FollowUpData.UPKICK_PUSH

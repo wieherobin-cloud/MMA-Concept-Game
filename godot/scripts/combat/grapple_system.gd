@@ -87,6 +87,8 @@ var _flip: bool = false
 ## Takedown state: length, the state it lands in, and whether it slams (shoot / trip).
 var _takedown_len: float = GrappleData.TAKEDOWN_TIME
 var _landing: StringName = &""
+## The one who dives throws a punch on the way down (FollowUpData.MOVES.fu_dive); it lands at DIVE_HIT.
+var _dive_punch := false
 var _slam: bool = false
 ## The takedown began at the fence: the pair slides off it evenly to have room to fall.
 var _slide: bool = false
@@ -188,6 +190,7 @@ func reset(seed: int) -> void:
 	_flip = false
 	_takedown_len = GrappleData.TAKEDOWN_TIME
 	_landing = &""
+	_dive_punch = false
 	_slam = false
 	_post_fight = 0.0
 	_frozen = -1
@@ -552,7 +555,12 @@ func _commands(i: int, g: StringName, dir: StringName) -> void:
 			# Busy with a standing grapple action: no strikes, no new actions.
 			cmd.strike = &""
 			return
-		if g == &"" or fight_over:
+		if g == &"" and cmd.strike == &"" or fight_over:
+			return
+		if g == &"" and cmd.strike != &"":
+			if FollowUpData.STANDING.get(cmd.strike, &"") == &"fu_dive" and _dive(i, true):
+				cmd.strike = &""
+				s.queued = &""
 			return
 		if _free_command(i, g):
 			cmd.strike = &""
@@ -613,26 +621,58 @@ func _free_command(i: int, g: StringName) -> bool:
 		s.guard = 0.0  # no guard during the shoot, from its first frame
 		return true
 	if g == &"advance":
-		if os.down_state != &"down" or os.ko or DamageSystem.incapacitated(s) or s.strike != &"" \
-				or dist > GrappleData.DIVE_RANGE:
-			return false
-		var spot := _lying_at(1 - i, _c[i].movement)
-		# The downed fighter is now in the grapple and no longer counts as down.
-		os.down_state = &""
-		os.down_timer = 0.0
-		os.prev_down_timer = 0.0
-		os.down_duration = 0.0
-		_enter_grapple(&"takedown", i, 1 - i)
-		_anchor_on_the_mat(1 - i, spot)
-		_landing = &"side_control"
-		_slam = false
-		_start(i, &"dive", GrappleData.DIVE_TIME, _dt)
-		_target(i)
-		_takedown_len = maxf(GrappleData.DIVE_TIME, Vector2(_tgx - _px[i], _tgz - _pz[i]).length() / GrappleData.DIVE_SPEED)
-		_act_len[i] = _takedown_len
-		_emit(&"takedown", i, &"side_control")
-		return true
+		return _dive(i, false)
 	return false
+
+
+## The dive on a downed opponent, also while he is still falling: into side control, with a punch
+## (superman key) from his feet into his guard, from behind one on his knees onto his back.
+func _dive(i: int, punch: bool) -> bool:
+	var s: FighterCombatState = _c[i].combat
+	var os: FighterCombatState = _c[1 - i].combat
+	var falling := os.down_state == &"falling" and os.down_timer >= GrappleData.DIVE_FALL_AFTER
+	if (os.down_state != &"down" and not falling) or os.ko or DamageSystem.incapacitated(s) \
+			or s.hitstun > 0.0 or _dist() > GrappleData.DIVE_RANGE:
+		return false
+	if s.strike != &"" and not s.has_hit and s.phase != &"recovery":
+		return false
+	if follow != null and follow.winding_up(i):
+		return false
+	var lie := FollowUpSystem.lie_of(os)
+	var m: FighterMovement = _c[i].movement
+	var om: FighterMovement = _c[1 - i].movement
+	var spot := _lying_at(1 - i, m)
+	var land: StringName = &"side_control"
+	var front := (m.x - om.x) * sin(om.yaw) + (m.z - om.z) * cos(om.yaw)
+	if lie == &"knees" and front < -0.25 * _dist():
+		land = &"back"
+		spot = Vector3(om.x, om.z, om.yaw)
+	elif punch:
+		var way := Vector2(m.x - spot.x, m.z - spot.y)
+		if way.dot(Vector2(sin(spot.z), cos(spot.z))) > 0.7 * way.length():
+			land = &"guard"
+	if follow != null:
+		follow.clear(i)
+		follow.wind(i, s)
+	# The downed fighter is now in the grapple and no longer counts as down.
+	os.down_state = &""
+	os.down_timer = 0.0
+	os.prev_down_timer = 0.0
+	os.down_duration = 0.0
+	_enter_grapple(&"takedown", i, 1 - i)
+	_anchor_on_the_mat(1 - i, spot)
+	_landing = land
+	_slam = false
+	_dive_punch = punch
+	_start(i, &"dive", GrappleData.DIVE_TIME, _dt)
+	_target(i)
+	_takedown_len = maxf(GrappleData.DIVE_TIME, Vector2(_tgx - _px[i], _tgz - _pz[i]).length() / GrappleData.DIVE_SPEED) \
+			* (GrappleData.DIVE_PUNCH_LEN if punch else 1.0)
+	_act_len[i] = _takedown_len
+	if punch:
+		_spend(s, FollowUpData.MOVES[&"fu_dive"].cost)
+	_emit(&"takedown", i, land)
+	return true
 
 
 func _can_start_standing(s: FighterCombatState, os: FighterCombatState) -> bool:
@@ -1145,6 +1185,13 @@ func _step_pair(dt: float) -> void:
 			_separate()
 		return
 	if state == &"takedown":
+		if _dive_punch and top >= 0 and state_time >= _takedown_len * GrappleData.DIVE_HIT - 1e-9:
+			_dive_punch = false
+			if follow != null and not fight_over:
+				follow.land(top, &"fu_dive", &"head", _impact_point(1 - top, &"head"), 1.0)
+				if follow.fight_over:
+					_finish_fight(top, follow.method)
+					return
 		if state_time >= _takedown_len - 1e-9:
 			_set_state(_landing, top)
 			if _slam:
@@ -1610,7 +1657,7 @@ func _lying_at(j: int, m: FighterMovement) -> Vector3:
 	if s.fall_kind == &"front" and s.down_zone() != &"body":
 		# On his knees, facing the attack: he is bowled over backwards.
 		return Vector3(o.x - sin(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.z - cos(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.yaw)
-	if not _proxy.evaluate(c):
+	if not (_proxy.on_the_mat(c, DamageSystem.FALL_TIME + 0.02) if s.down_state == &"falling" else _proxy.evaluate(c)):
 		return Vector3(o.x, o.z, o.yaw)
 	var b := _proxy.body
 	var hips := (b[HurtProxy.P_HIP_L] + b[HurtProxy.P_HIP_R]) * 0.5
@@ -1790,6 +1837,10 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 	s.g_recover = _recover[i]
 	s.g_cage = cage_of(i)
 	s.g_landing = _landing if state == &"takedown" else &""
+	if state == &"":
+		s.g_punch = false
+	elif _act[i] == &"dive":
+		s.g_punch = s.g_punch or _dive_punch
 	s.g_choke = choke
 	s.prev_g_choke = prev_choke
 	s.g_tapped = tapped >= 0

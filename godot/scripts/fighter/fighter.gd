@@ -94,7 +94,7 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 			if oc.evade != &"" else 0.0
 	if oc.down_state == &"" and oc.g_state == &"" and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_body)
-	if oc.down_state != &"" and _opp.visual.rig != null:
+	if (oc.down_state != &"" or oc.g_state == &"takedown") and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_down)
 		var lying := _opp.visual.animator.root_xf
 		for k in a.opp_down.size():

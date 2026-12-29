@@ -38,6 +38,14 @@ const HEADS := {
 	heads_b = Vector3(-0.55, 0.45, -1.0),
 	heads_t = Vector3(-0.2, 1.0, 0.15),
 }
+## The same with the middle between both bodies, from further away and in world directions.
+const PAIR := {
+	pair_s = Vector3(0.0, 0.25, 1.0),
+	pair_o = Vector3(0.0, 0.25, -1.0),
+	pair_f = Vector3(1.0, 0.45, 0.6),
+	pair_b = Vector3(-1.0, 0.45, 0.6),
+	pair_t = Vector3(0.0, 1.0, 0.12),
+}
 const EVADES := { slip_l = &"cross", slip_r = &"cross", duck = &"lead_hook", lean = &"jab" }
 
 
@@ -266,6 +274,16 @@ func _aim(view: String) -> void:
 		_cam.fov = 26.0
 		_cam.position = mid + _s.red.global_transform.basis * (HEADS[view] as Vector3).normalized() * 2.0
 		_cam.look_at(mid)
+		return
+	if PAIR.has(view):
+		var at := Vector3.ZERO
+		for g: Fighter in [_s.red, _s.blue]:
+			var x := g.visual.global_transform * g.visual.model.transform
+			at += (x * g.visual.rig.head_pos + x.origin) * 0.25
+		at.y = 0.55
+		_cam.fov = 34.0
+		_cam.position = at + (PAIR[view] as Vector3).normalized() * 3.6
+		_cam.look_at(at)
 		return
 	if view.begins_with("face"):
 		var sk := f.visual.skeleton

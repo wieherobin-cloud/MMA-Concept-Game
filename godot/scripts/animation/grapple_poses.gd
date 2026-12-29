@@ -2636,12 +2636,13 @@ func _dive_down(a: CombatAnimState, out: FighterPose, u: float, end: GKey, land:
 	# Stretches out over the mat while the node carries him, holds that for a moment in the
 	# flight and settles into the hold.
 	var r: Transform3D
-	if u < DIVE_PASS:
-		var w := _smooth(u / DIVE_PASS)
+	var pass_u := GrappleData.DIVE_HIT * 0.94 if a.grapple_punch else DIVE_PASS
+	if u < pass_u:
+		var w := _smooth(u / pass_u)
 		r = _blend_poses(out, from, xf0, dk.pose, Transform3D(dk.root, Vector3.ZERO), w)
 		live = live0 * (1.0 - w)
 	else:
-		var w := _smooth((u - DIVE_PASS) / (1.0 - DIVE_PASS))
+		var w := _smooth((u - pass_u) / (1.0 - pass_u))
 		r = _blend_poses(out, dk.pose, Transform3D(dk.root, Vector3.ZERO), end.pose, Transform3D(end.root, Vector3.ZERO), w)
 		live = 0.0
 		_apply_grip_fix(out, end, a, w)
@@ -2659,7 +2660,47 @@ func _dive_down(a: CombatAnimState, out: FighterPose, u: float, end: GKey, land:
 		if far > SOFT_REACH:
 			p = hip + (p - hip) * ((1.0 - (1.0 - SOFT_REACH) * exp((SOFT_REACH - far) / (1.0 - SOFT_REACH))) / far)
 		out.v[ch] = ri * p
+	if a.grapple_punch and not a.opp_down.is_empty():
+		_dive_punch(a, out, u, r)
 	return r
+
+
+## The right fist of the dive: cocked behind the ear in the push-off, on his head at
+## GrappleData.DIVE_HIT, then into the hold. The trunk goes along as far as the arm needs.
+func _dive_punch(a: CombatAnimState, out: FighterPose, u: float, r: Transform3D) -> void:
+	var x := Transform3D(Basis(Vector3.UP, a.opp_yaw).scaled(Vector3.ONE * a.opp_height), a.opp_pos)
+	var head := r.affine_inverse() * (x * FollowUpSystem.target_point(a.opp_down, &"head") / lib.height)
+	var hit := u / GrappleData.DIVE_HIT
+	var back := clampf((u - GrappleData.DIVE_HIT) / (1.0 - GrappleData.DIVE_HIT), 0.0, 1.0)
+	var reach := rig.max_arm_reach(1) * 0.97
+	var w := _smooth((hit - 0.45) / 0.55) * (1.0 - _smooth(back))
+	# Shoulder forward and down to it.
+	var spine: Vector3 = out.v[FighterPose.SPINE_ROT]
+	var wind := _smooth(hit / 0.45) * (1.0 - _smooth((hit - 0.45) / 0.55))
+	spine.y -= 0.45 * wind
+	for n in 6:
+		out.v[FighterPose.SPINE_ROT] = spine + Vector3(0.12 * n, 0.4, 0.0) * w
+		if rig.fk_shoulder(out, 1).distance_to(head) < reach + FollowPoses.AT_HEAD:
+			break
+	var sh := rig.fk_shoulder(out, 1)
+	var dir := (sh - head).normalized()
+	var at := head + dir * FollowPoses.AT_HEAD
+	if at.distance_to(sh) > reach:
+		at = sh - dir * reach
+	var inv := r.basis.inverse()
+	var cock := sh + inv * Vector3(-0.12, 0.16, -0.16)
+	var hand: Vector3 = out.v[FighterPose.HAND_R]
+	if hit < 0.45:
+		hand = hand.lerp(cock, _smooth(hit / 0.45))
+	elif hit < 1.0:
+		var v := (hit - 0.45) / 0.55
+		hand = cock.lerp(at, v * v * (1.8 - 0.8 * v))
+	else:
+		hand = at.lerp(hand, _smooth((back - 0.15) / 0.85))
+	out.v[FighterPose.HAND_R] = hand
+	var pole := (inv * Vector3(-1.0, 0.35, -0.5)).normalized()
+	var pw := _smooth(hit / 0.45) * (1.0 - _smooth(back))
+	out.v[FighterPose.ELBOW_R] = (out.v[FighterPose.ELBOW_R] as Vector3).normalized().slerp(pole, pw)
 
 
 ## Where progress u lies in the technique phases `ph`: (index of the key it moves to, blend

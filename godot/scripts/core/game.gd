@@ -449,7 +449,8 @@ func _physics_process(dt: float) -> void:
 	for e: CombatEvent in combat.events:
 		stats.record(e)
 		# Grapple strikes run inside GrappleSystem (no combat.strike to sample): count them here.
-		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and GrappleData.STRIKES.has(e.strike):
+		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and (GrappleData.STRIKES.has(e.strike) \
+				or FollowUpData.MOVES.has(e.strike)):
 			stats.corner(e.attacker).thrown += 1
 		_on_combat_event(e)
 	# After the events: a strike that connected this step gets no swoosh.
@@ -623,6 +624,8 @@ const GRAPPLE_FINISH := {
 static func _finish_name(e: CombatEvent) -> String:
 	if StrikeData.STRIKES.has(e.strike):
 		return String(StrikeData.STRIKES[e.strike].name)
+	if FollowUpData.MOVES.has(e.strike):
+		return String(FollowUpData.MOVES[e.strike].name)
 	return String(GRAPPLE_FINISH.get(e.strike, "Knockout"))
 
 

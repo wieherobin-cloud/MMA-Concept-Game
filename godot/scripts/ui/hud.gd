@@ -52,6 +52,10 @@ const STRIKE_NAMES := {
 	# Phase 5 ground / clinch strikes
 	&"g_punch": "G&P", &"g_elbow": "ELBOW", &"g_body": "BODY", &"g_up_punch": "UP PUNCH",
 	&"knee": "KNEE", &"short_punch": "SHORT",
+	# Striking the one who falls or lies there
+	&"fu_straight": "FOLLOW-UP", &"fu_hook": "FOLLOW-UP HOOK", &"fu_upper": "FOLLOW-UP UPPERCUT",
+	&"fu_hammer": "HAMMERFIST", &"fu_elbow": "DROPPING ELBOW", &"fu_kick": "KICK", &"fu_upkick": "UPKICK",
+	&"fu_dive": "DIVING PUNCH",
 }
 
 ## Phase 5 grapple states as shown in the position label under the VS badge.
@@ -98,6 +102,7 @@ const HELP_RED: Array[String] = [
 	"hold [Q] body shots   hold [Space] block",
 	"[C] slip   + direction: duck / lean back",
 	"[E] clinch   [F] takedown / sprawl",
+	"he is down: strike keys follow up   [P] / [G] dive",
 	"clinch: move = push to the cage   [G] turn / better grip",
 	"ground: [G] + [A] [D] pass / escape   ([G] fight hands)",
 	"ground: hold [Space] + direction: block his move",
@@ -126,6 +131,7 @@ const HELP_PAD: Array[String] = [
 	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
 	"[R-STICK] flick ← → duck / lean back",
 	"hold [R2] + [R-STICK] flick: slip any way",
+	"he is down: strikes follow up   [R1] + {tri} diving punch",
 	"clinch: [L-STICK] push to the cage   [R-STICK] ← → turn",
 	"ground: [R-STICK] ← → pass / escape / hands",
 	"ground: hold [R2] + [R-STICK] block his move",

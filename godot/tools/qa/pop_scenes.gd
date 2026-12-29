@@ -69,6 +69,10 @@ static func all() -> Dictionary:
 	o["fu_cover"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_cover]
 	o["fu_upkick"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_upkick]
 	o["fu_ko"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_ko]
+	for how: Array in FALLS:
+		o["dive_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(1.1)]
+		o["divefall_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(0.45)]
+	o["dive_ko"] = [2.6, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_dive.bind(1.1, true)]
 	o["fu_ko_knees"] = [3.0, 0.95, _knock_down.bind(0.0, &"front", &"legs"), _follow_ko]
 	for role in 2:
 		for id: StringName in [&"jab", &"uppercut", &"leg_kick"]:
@@ -157,6 +161,7 @@ static func _knock_down(s: PopProbe.Scene, side: float, kind: StringName, zone: 
 	c.fall_kind = kind
 	c.fall_side = side
 	c.last_hit_zone = zone
+	c.last_down_zone = zone
 	c.knockdowns = 1
 
 
@@ -190,8 +195,8 @@ static func _follow_cover(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
 
 
 static func _follow_upkick(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
-	_follow(s, r, b, [&"cross", &"cross"], 1.1)
-	if s.at(1.75):
+	_follow(s, r, b, [&"cross", &"cross"], 1.55)
+	if s.at(1.5):
 		s.strike(b, &"body_kick")
 
 
@@ -199,3 +204,10 @@ static func _follow_ko(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
 	if s.t > 1.0:
 		b.health.head = minf(b.health.head, 1.0)
 	_follow(s, r, b, [&"rear_hook"], 1.1)
+
+
+static func _follow_dive(s: PopProbe.Scene, r: Fighter, b: Fighter, at: float, ko := false) -> void:
+	if ko and s.t > at:
+		b.health.head = minf(b.health.head, 1.0)
+	if s.at(at):
+		s.strike(r, &"superman")

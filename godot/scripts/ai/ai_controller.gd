@@ -148,6 +148,8 @@ var _seen_takedown := false
 var _seen_gact: StringName = &""
 var _seen_gtime := 0.0
 var _dive_rolled := false
+## After a knockdown, on either side of it.
+var mat := AIFollowUp.new()
 var _prev_hit_age := 0.0
 var _press_timer := 0.0
 var _choke_cd := 0.0
@@ -218,6 +220,7 @@ func reset(seed: int) -> void:
 	_seen_gact = &""
 	_seen_gtime = 0.0
 	_dive_rolled = false
+	mat.reset()
 	_prev_hit_age = 0.0
 	_press_timer = 0.0
 	_choke_cd = 0.0
@@ -264,6 +267,9 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 		_set_state(&"outside")
 		_combo_len = 0
 		grapple_plan = &""
+		if not fight_over:
+			mat.defend(dt, cmd, s, opp.combat, Vector2(opp.movement.x - mv.x, opp.movement.z - mv.z).length(),
+					params.reaction, level, _rng)
 		return
 	if s.g_state != &"":
 		if not _was_grappling:
@@ -302,6 +308,7 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 			cmd.evade = _slip_kind
 			_slip_kind = &""
 	_free_grapple(dt, cmd, opp, s, p, d, opp_down)
+	mat.attack(dt, cmd, s, opp.combat, d, opp_down, grapple_plan == &"dive" or cmd.grapple != &"", _winded(s), level, _rng)
 
 	# Offence (not while blocking or stepping out of a strike, nor while busy with a grapple
 	# action or plan).
@@ -582,8 +589,8 @@ func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: Octagon
 		lateral = 0.0
 		fast = d > DIVE_GO + 0.3
 	elif opp_down:
-		desired = DOWN_DISTANCE
-		lateral = 0.3
+		desired = AIFollowUp.NEAR if mat.active else DOWN_DISTANCE
+		lateral = 0.0 if mat.active else 0.3
 	elif grapple_plan == &"shoot":
 		desired = SHOOT_DESIRED
 		lateral = float(style.circle) * 0.15
@@ -813,6 +820,9 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 			cmd.grapple = &"advance"
 	if go:
 		cmd.strike = &""
+		if grapple_plan == &"dive" and mat.dives_with_a_punch(level, _rng):
+			cmd.grapple = &""
+			cmd.strike = &"superman"
 		grapple_plan = &""
 
 

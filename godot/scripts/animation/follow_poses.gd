@@ -106,7 +106,7 @@ func evaluate(dt: float, a: CombatAnimState, p: FighterPose, last: FighterPose, 
 	if not off:
 		if kick:
 			_bend += (0.12 - _bend) * (1.0 - exp(-14.0 * dt))
-		elif aim != Vector3.INF:
+		elif aim != Vector3.INF and a.fu_strike != &"":
 			var need := _solve_bend(a, b, aim, s, elbow)
 			_bend = need if _w_from <= 0.0 else lerpf(_bend, need, 1.0 - exp(-22.0 * dt))
 	# Hips and trunk. The shoulder of the striking arm winds up and drives.
@@ -124,8 +124,8 @@ func evaluate(dt: float, a: CombatAnimState, p: FighterPose, last: FighterPose, 
 	_trunk(b, _bend * _env, turn, _elbow_down)
 	if kick:
 		var sw := _smooth(hit) * (1.0 - _smooth(back))
-		b.v[FighterPose.SPINE_ROT] += Vector3(-0.22, 0.25, 0.0) * sw
-		b.v[FighterPose.HIP_ROT] += Vector3(-0.1, 0.5, 0.0) * sw
+		b.v[FighterPose.SPINE_ROT] += Vector3(-0.22, 0.25 if s == 1 else -0.25, 0.0) * sw
+		b.v[FighterPose.HIP_ROT] += Vector3(-0.1, 0.5 if s == 1 else -0.5, 0.0) * sw
 	# Looks at what he strikes.
 	if aim != Vector3.INF:
 		var hd := rig.fk_head(b)
@@ -321,14 +321,16 @@ func _feet(a: CombatAnimState, p: FighterPose, inv: Transform3D, way: float, kic
 	p.v[FighterPose.MISC] = Vector3(p.v[FighterPose.MISC].x, 0.0, 0.0)
 	if not kick or aim == Vector3.INF:
 		return
-	# The rear leg swings low into his ribs or his legs.
-	var home: Vector3 = p.v[FighterPose.FOOT_R]
-	var hip := rig.fk_hip(p, 1)
+	# The leg swings low into his ribs or his legs.
+	var s := a.fu_side
+	var sg := 1.0 if s == 0 else -1.0
+	var home: Vector3 = p.v[FighterPose.FOOT_L + s]
+	var hip := rig.fk_hip(p, s)
 	var from := Vector3(hip.x - aim.x, 0.0, hip.z - aim.z).normalized()
-	var at := aim + (from + Vector3(-0.7, 0.15, 0.0)).normalized() * (_radius(a) + 0.02)
+	var at := aim + (from + Vector3(0.7 * sg, -0.25, 0.0)).normalized() * (_radius(a) + 0.02)
 	at.y = maxf(at.y, PoseLibrary.ANKLE_Y + 0.02)
-	var cock := home + Vector3(-0.12, 0.2, -0.3)
-	var via := at + Vector3(-0.34, 0.1, -0.12)
+	var cock := home + Vector3(0.12 * sg, 0.2, -0.3)
+	var via := at + Vector3(0.34 * sg, 0.1, -0.12)
 	contact = at
 	var h: Vector3
 	if hit < 0.45:
@@ -339,11 +341,11 @@ func _feet(a: CombatAnimState, p: FighterPose, inv: Transform3D, way: float, kic
 		h = cock.lerp(via, v).lerp(via.lerp(at, v), v)
 	else:
 		h = at.lerp(home, _smooth((back - 0.1) / 0.8)) + Vector3(0.0, 0.12 * sin(PI * clampf((back - 0.1) / 0.8, 0.0, 1.0)), 0.0)
-	p.v[FighterPose.FOOT_R] = h
+	p.v[FighterPose.FOOT_L + s] = h
 	var sw := _smooth(hit / 0.7) * (1.0 - _smooth(back / 0.8))
-	p.v[FighterPose.MISC] = Vector3(p.v[FighterPose.MISC].x, 0.0, sw)
-	p.v[FighterPose.FOOT_R_ROT] = p.v[FighterPose.FOOT_R_ROT] * (1.0 - sw) + Vector3(0.0, 0.0, 0.0)
-	p.v[FighterPose.KNEE_R] = (p.v[FighterPose.KNEE_R] as Vector3).normalized().slerp(Vector3(-0.35, 0.3, 1.0).normalized(), sw)
+	p.v[FighterPose.MISC] = Vector3(p.v[FighterPose.MISC].x, sw if s == 0 else 0.0, sw if s == 1 else 0.0)
+	p.v[FighterPose.FOOT_L_ROT + s] = p.v[FighterPose.FOOT_L_ROT + s] * (1.0 - sw) + Vector3(0.0, 0.0, 0.0)
+	p.v[FighterPose.KNEE_L + s] = (p.v[FighterPose.KNEE_L + s] as Vector3).normalized().slerp(Vector3(0.35 * sg, 0.3, 1.0).normalized(), sw)
 
 
 ## Planted feet out of reach: the heel comes up, then the hips go to them.

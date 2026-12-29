@@ -223,6 +223,8 @@ var g_recover: float = 0.0
 ## Clinch at the fence: &"pressing", &"pinned" (his back is on it) or &"" (away from the fence).
 var g_cage: StringName = &""
 var g_landing: StringName = &""
+## Takedown: the dive comes with a punch.
+var g_punch: bool = false
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
 var g_tapped: bool = false
@@ -351,6 +353,7 @@ func reset() -> void:
 	g_recover = 0.0
 	g_cage = &""
 	g_landing = &""
+	g_punch = false
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
@@ -452,6 +455,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.grapple_action_len = g_action_len
 	out.grapple_action_ok = g_action_ok
 	out.grapple_landing = g_landing
+	out.grapple_punch = g_punch
 	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
