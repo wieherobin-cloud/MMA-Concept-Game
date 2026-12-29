@@ -234,9 +234,9 @@ func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
 		if f:
 			f.queue_free()
 	red = Fighter.new()
-	red.setup(FighterAttributes.ARCHETYPES[red_id], &"red")
+	red.setup(FighterAttributes.for_corner(red_id, &"red", blue_id), &"red")
 	blue = Fighter.new()
-	blue.setup(FighterAttributes.ARCHETYPES[blue_id], &"blue")
+	blue.setup(FighterAttributes.for_corner(blue_id, &"blue", red_id), &"blue")
 	add_child(red)
 	add_child(blue)
 	hitbox_view.fighters = [red, blue]

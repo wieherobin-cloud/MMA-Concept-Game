@@ -30,7 +30,7 @@ func setup(definition: Dictionary, fighter_corner: StringName) -> void:
 	name = "Fighter_%s" % String(corner)
 	visual = FighterVisual.new()
 	add_child(visual)
-	visual.setup(def)
+	visual.setup(def, corner)
 
 
 ## Full health and stamina, no strike in progress.

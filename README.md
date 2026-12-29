@@ -102,7 +102,8 @@ It covers Phases 1 to 6, plus parts of Phase 7 (audio, camera, animation). Phase
 - **Fighters:** rigged CC0 character model with a skin shader, hair and open-finger gloves. Strikes, guard, footwork and hit reactions are procedural, and the fist or ankle meets the simulated hit path within 1 cm.
 - **Arena:** cage with a near side that fades out in front of the fighters, two-tier stands, up to 10,000 instanced spectators who react to hard hits, LED boards, volumetric light.
 - **Quality presets:** Low, Medium, High (default) and Ultra. The choice is saved.
-- **Camera:** as in the browser version, but with a 35° field of view so the fighters are larger on screen.
+- **Camera:** as in the browser version, but closer: standing fighters fill a good half of the picture height, and the near cage fades out in front of them.
+- **Corner colours:** the red corner always wears red shorts, the blue corner blue ones; cut, stripes and lettering stay each fighter's own. When both corners pick the same fighter, the blue one gets a second outfit, another hair colour and the name "Blue Viper" ("Blue Anvil", "Blue Octopus").
 
 **Phase 3 – damage, hurt states, knockdowns, KO** (Godot only; rules and numbers in
 [`damage_system.gd`](godot/scripts/combat/damage_system.gd)):
