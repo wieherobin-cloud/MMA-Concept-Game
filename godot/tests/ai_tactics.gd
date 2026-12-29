@@ -79,8 +79,8 @@ class Bot:
 func _init() -> void:
 	var want := OS.get_cmdline_user_args()
 	var arch := StringName(want[0])
-	for lv in [int(want[1])]:
-		for k in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
+	for lv: int in [int(want[1])]:
+		for k: StringName in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
 			var w := 0; var ko := 0; var tt := 0.0; var land := 0; var opl := 0; var ev := 0; var thr := 0
 			for s in N:
 				var D := AIDuel.new(arch, lv, arch, lv, 100 + s)
@@ -91,12 +91,7 @@ func _init() -> void:
 					var d := Vector2(a.movement.x-b.movement.x, a.movement.z-b.movement.z).length()
 					bot.step(a, b, d, D.combat.grapple)
 					D.ai_b.step(DT, b, a, D.bounds, b.intent, D.combat.fight_over)
-					D.combat.pre_step(DT, a, b)
-					a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
-					b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
-					for i in 2:
-						FighterMovement.separate_fighters(a.movement, b.movement); D.bounds.constrain(a.movement); D.bounds.constrain(b.movement)
-					D.combat.post_step(DT, a, b)
+					D.combat.step(DT, a, b, D.bounds)
 					if a.combat.strike != &"" and a.combat.prev_elapsed == 0.0: thr += 1
 					for e: CombatEvent in D.combat.events:
 						if e.type == &"hit": if e.attacker == 0: land += 1 

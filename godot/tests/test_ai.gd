@@ -18,13 +18,7 @@ func _step_dummy(duel: AIDuel, block: bool = false, strike: StringName = &"") ->
 	duel.b.intent.set_to(0.0, 0.0)
 	duel.b.commands.block = block
 	duel.b.commands.strike = strike
-	duel.combat.pre_step(DT, duel.a, duel.b)
-	duel.a.movement.step(DT, duel.a.intent, duel.b.movement.x, duel.b.movement.z, duel.a.modifiers)
-	duel.b.movement.step(DT, duel.b.intent, duel.a.movement.x, duel.a.movement.z, duel.b.modifiers)
-	FighterMovement.separate_fighters(duel.a.movement, duel.b.movement)
-	duel.bounds.constrain(duel.a.movement)
-	duel.bounds.constrain(duel.b.movement)
-	duel.combat.post_step(DT, duel.a, duel.b)
+	duel.combat.step(DT, duel.a, duel.b, duel.bounds)
 	for e in duel.combat.events:
 		if e.type == &"hit" and e.attacker == 0:
 			duel.landed[0] += 1
