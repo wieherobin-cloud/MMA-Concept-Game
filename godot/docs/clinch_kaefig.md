@@ -29,6 +29,7 @@ Alle Zahlen sind Annahmen und stehen in `scripts/combat/grapple_data.gd`, die Re
 
 Der Ringer sucht den Käfig am stärksten, der BJJ-Kämpfer etwas weniger, der Striker will nur weg. Steht der
 Gegner schon nah am Zaun, gehen Ringer und BJJ-Kämpfer öfter in den Clinch. Easy drückt selten, Hard ständig.
+Welche Schläge sie im Clinch wählt und die neueste Messung: [`ki_clinch.md`](ki_clinch.md).
 
 ## Messung: 288 Kämpfe KI gegen KI, je 32 pro Zeile, gleiche Startwerte
 
@@ -66,7 +67,7 @@ Alles liegt in `scripts/animation/clinch_poses.gd` (Klasse `ClinchPoses`), selbs
   sie dauert so lange wie vorher (`GrappleData.swing_way`).
 - **Griffwechsel:** Erst kommt der eine Arm innen durch, dann der andere. Wird er abgewehrt, gehen die Hände zurück.
 - **Ellbogen** (`c_elbow`, Taste H, Controller R1 + □): 6 Schaden gegen 4,5 beim kurzen Schlag, aber 0,26 s statt
-  0,15 s bis zum Treffer. Mit dem Zaun im Rücken kommt er von oben. Die KI benutzt ihn noch nicht.
+  0,15 s bis zum Treffer. Mit dem Zaun im Rücken kommt er von oben. Die KI benutzt ihn auch, siehe [`ki_clinch.md`](ki_clinch.md).
 - **Zaun:** Kein Körperteil geht durch den Zaun, und der Rücken liegt an, egal wer gegen wen kämpft (`fence`).
 
 Nachmessen: `tests/test_anim_clinch.gd`, Sprünge mit `tools/qa/qa_pops.gd -- --only=cage_,grip_,clinch_`, Bilder:

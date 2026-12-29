@@ -113,8 +113,7 @@ KI gegen KI auf Hard (144 Kämpfe): Kampflänge 334 → 346 s, Ende in Runde 1 1
 
 ## Offen
 
-- **Striker auf Hard:** gewinnt gegen Ringer und BJJ nur 36 % (Schwankung etwa ±12 Punkte, beim Abstimmen waren es 53 %).
-- **BJJ-Kämpfer auf Hard:** gegen „smart“ noch zu leicht zu schlagen (71 % Spielersiege, vorher 96 %).
+- **Striker und BJJ-Kämpfer auf Hard:** weiter untersucht in [`ki_clinch.md`](ki_clinch.md).
 - Ob sich der Gegner beim Spielen lebendiger und Hard fair anfühlt, zeigt nur der Spieltest.
 
 ## Nachmessen

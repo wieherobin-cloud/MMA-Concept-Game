@@ -330,3 +330,15 @@ func test_the_elbow_lands_in_real_clinches() -> void:
 				if e.type == &"hit" and e.strike == &"c_elbow":
 					landed += 1
 	assert_gt(landed, 0)
+
+
+## Only on Hard the BJJ fighter counters less than the level says: he looks for the clinch instead.
+func test_the_bjj_fighter_rarely_counters_on_hard() -> void:
+	for lvl: int in 3:
+		var chance: float = AIStyles.LEVELS[lvl].counter
+		assert_near(AIController.new(&"striker", lvl, 1)._counter_chance(), chance, 1e-6)
+		var bjj := AIController.new(&"bjj", lvl, 1)._counter_chance()
+		if lvl == AIStyles.Level.HARD:
+			assert_lt(bjj, chance * 0.5)
+		else:
+			assert_near(bjj, chance, 1e-6)
