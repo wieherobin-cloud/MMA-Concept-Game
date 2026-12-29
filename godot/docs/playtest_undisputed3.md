@@ -113,7 +113,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
     **Behoben:** Im Stand füllt ein Kämpfer jetzt gut die Hälfte der Bildhöhe, die Bodenkamera ist gleich.
 21. **Kein Ringrichter. [Code]** Trennung, Abbruch und Aufstehen passieren ohne sichtbare Figur.
 22. **Keine Spuren des Kampfes. [Code]** Keine Cuts, Schwellungen, Blut oder zunehmender Schweiß.
-    Nach 27 Treffern sieht der Kämpfer aus wie am Anfang.
+    Nach 27 Treffern sieht der Kämpfer aus wie am Anfang. **Teilweise umgesetzt:** Rötungen, blaue
+    Flecken, Schwellungen und zunehmender Schweiß dort, wo getroffen wurde. Offen: Platzwunden und Blut.
 23. **Hosenfarbe widerspricht der Ecke. [gespielt]** Der blaue Wrestler in der roten Ecke gegen den roten
     Striker in der blauen Ecke ist direkt verwirrend. **Behoben:** Die Hose hat immer die Eckfarbe.
 24. **Spiegelkampf nicht unterscheidbar. [gespielt]** Striker gegen Striker heißt zweimal gleicher Name und

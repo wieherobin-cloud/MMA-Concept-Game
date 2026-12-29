@@ -18,8 +18,8 @@ const FULL_LEG := 38.0
 ## Forearms take the blocked hits (their damage is small).
 const FULL_ARM := 70.0
 
-## Redness of a fresh hit: at no damage (blocked: on the arm), and full at FRESH_DAMAGE or more; half of it is gone after
-## FRESH_HALF seconds.
+## Redness of a fresh hit at no damage (a blocked one: FRESH_ARM, on the forearm). It is full at
+## FRESH_DAMAGE or more, and half of it is gone after FRESH_HALF seconds.
 const FRESH_MIN := 0.50
 const FRESH_ARM := 0.30
 const FRESH_DAMAGE := 12.0

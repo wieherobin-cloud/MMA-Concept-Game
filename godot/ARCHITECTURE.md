@@ -362,6 +362,10 @@ class_name FighterVisual extends Node3D
 #   setup(def: Dictionary, corner := &"") -> void    # build/instance the character; shorts and glove straps
 #     get the colour of the corner (gear.gdshader), def.second_look = the second outfit of a mirror match
 #   update_visual(delta: float, loco_forward: float, loco_right: float, anim: CombatAnimState) -> void
+#   show_marks(marks: FightMarks) -> void            # sends them to the skin shader, only when one changed visibly
+class_name FightMarks extends RefCounted  # redness, bruises, swelling, sweat; owned by Fighter (`marks`)
+#   on_hit(e, state) from Game._on_combat_event ("hit", "blocked"); update(dt, stamina); reset() at a new fight
+#   red(region), bruise(region), sweat: 0..1. Presentation only, nothing in the simulation reads it
 class_name GrapplePoses extends RefCounted  # Phase 5 key poses (clinch, takedowns, ground, strikes, RNC)
 #   driven only by the Phase 5 CombatAnimState fields; owned by FighterAnimator (`grapples`)
 #   evaluate() -> root transform; `live` = how much of the standing layers stays on (1 standing, 0 ground)
@@ -605,6 +609,14 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
   fighter who was hit trembles meanwhile (`Game.tremble`): sideways in the picture, first away
   from the striker, more in a long freeze (a hard hit) and dying away. `tools/qa/qa_hitstop.tscn`
   measures it in pixels on whole fights and takes pictures of a freeze.
+- **Marks of the fight** (`FightMarks`, `skin.gdshader`): a clean hit marks the region it landed on
+  (eyes, nose, mouth, sides of the head, jaw, ribs, belly, chest, thighs), a blocked one the
+  forearms. Fresh redness fades, the damage of a region stays and becomes a bruise, on the head also
+  a swelling. No blood and no open cuts. The regions are painted per fighter in his own texture
+  layout, four per sheet (`<id>_<head|body>_marks_<a|b>.png`). After a change of the regions, the
+  mesh or its UVs run `godot --headless --path . --script res://tools/marks/bake_marks.gd -- <id>`
+  and then `--import`. `tools/qa/qa_marks.tscn` takes pictures of a whole AI fight at given seconds
+  (`--clean`: without marks, `--numbers`: only the values, works headless).
 - **Anti-spam** (`StrikeSystem` REPEAT_* / STALE_*): the third identical strike in a row and
   every further one is weaker, slower, dearer and stuns less. Quick clean hits stun shorter each
   time (`CombatSystem.CHAIN_STUN`), except heavy hits and rocked fighters. The AI reads
