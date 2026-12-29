@@ -171,7 +171,7 @@ func test_two_reaches_at_once() -> void:
 
 
 func test_standing_guillotine_against_the_shot() -> void:
-	for sprawl in [false, true]:
+	for sprawl: bool in [false, true]:
 		var f := _standing()
 		var g := f.combat.grapple
 		_neck(f, sprawl)
@@ -280,7 +280,7 @@ func test_picture_ankle_lock() -> void:
 
 func _pictures(id: StringName) -> void:
 	for pair: Array in PAIRS:
-		for fights in [false, true]:
+		for fights: bool in [false, true]:
 			var f := _fight(id, pair[0], pair[1])
 			var by := _press(f, id)
 			var n := "%s %s-%s%s" % [id, pair[0], pair[1], " defended" if fights else ""]
@@ -290,7 +290,7 @@ func _pictures(id: StringName) -> void:
 
 func test_picture_standing_guillotine() -> void:
 	for pair: Array in PAIRS:
-		for sprawl in [false, true]:
+		for sprawl: bool in [false, true]:
 			var f := _standing(pair[1], pair[0])
 			_neck(f, sprawl)
 			Subs.look(self, f, 0, "neck %s-%s%s" % [pair[1], pair[0], " sprawl" if sprawl else ""], false, func() -> float:

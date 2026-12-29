@@ -1958,7 +1958,7 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 		s.g_sub = sub
 		s.g_sub_mine = i == sub_by
 	else:
-		for k in [i, 1 - i]:
+		for k: int in [i, 1 - i]:
 			if s.g_sub == &"" and _act[k] == &"choke_sink":
 				s.g_sub = _reach[k]
 				s.g_sub_mine = k == i
