@@ -182,6 +182,8 @@ var _g_block_timer := 0.0
 var _g_cover := false
 ## Pushes in the clinch until its next decision.
 var _g_pushes := false
+## Key of its last strike in the clinch.
+var _clinch_last: StringName = &""
 var _opp_fence := INF
 ## A perceived shoot / trip already judged (sprawl or not).
 var _seen_takedown := false
@@ -797,6 +799,7 @@ func _ground_interval() -> float:
 
 
 func _enter_grapple_mode() -> void:
+	_clinch_last = &""
 	_was_grappling = true
 	_g_pushes = false
 	_grapple_time = 0.0
@@ -1186,10 +1189,33 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 			cmd.grapple = &"takedown"
 			return
 		if k == 2:
-			cmd.strike = &"body_kick" if _rng.randf() < float(c.knee) else &"jab"
+			cmd.strike = _clinch_strike(p)
 			cmd.body_level = false
 			return
 	cmd.block = _g_cover or _g_block_timer > 0.0
+
+
+## Knee, elbow or short punch in the clinch: by the style, and by what it sees as far as its level
+## goes by that (`wits`). The key it presses, as a player would.
+func _clinch_strike(p: int) -> StringName:
+	var c: Dictionary = style.clinch
+	var wits: float = params.wits
+	var elbow: float = c.elbow
+	var knee := (1.0 - elbow) * float(c.knee)
+	var punch := (1.0 - elbow) * (1.0 - float(c.knee))
+	if _phurt[p] != 0:
+		elbow *= 1.0 + 2.0 * wits  # the heavy one for the finish
+	if _pguard[p] != 0:
+		# Hands up: the knee goes underneath.
+		knee *= 1.0 + 2.0 * wits
+	# Not the same one again and again.
+	match _clinch_last:
+		&"elbow": elbow *= 1.0 - 0.6 * wits
+		&"body_kick": knee *= 1.0 - 0.6 * wits
+		&"jab": punch *= 1.0 - 0.6 * wits
+	var x := _rng.randf() * (elbow + knee + punch)
+	_clinch_last = &"elbow" if x < elbow else (&"body_kick" if x < elbow + knee else &"jab")
+	return _clinch_last
 
 
 ## Submission cooldowns as the GrappleSystem keeps them (it does not expose them per fighter).

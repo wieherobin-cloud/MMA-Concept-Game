@@ -97,8 +97,9 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ## - clinch_rate: clinch attempts per second while outside (x level grapple)
 ## - dive / dive_hard: chance to dive on a downed opponent (Normal and Easy / Hard)
 ## - sprawl_mul: multiplier on the level's sprawl chance
-## - clinch: decision weights in the clinch (brk = break, trip, strike; knee = share of
-##   strikes that are knees, the rest short punches; idle = do nothing this time;
+## - clinch: decision weights in the clinch (brk = break, trip, strike; elbow = share of
+##   strikes that are elbows, knee = share of the others that are knees, the rest short punches;
+##   idle = do nothing this time;
 ##   cage = how much it wants the opponent on the fence before it trips him, 0 = pushes back to
 ##   the middle; turn = weight of turning off the fence; grip = chance to fight for the better grip;
 ##   deny = multiplier on the level's chance to block a turn)
@@ -117,7 +118,7 @@ const STYLES := {
 		# Phase 5 grappling (fields described above STYLES).
 		shoot_rate = 0.0, grapple_hard = 1.0, shoot_follow = 0.0, shoot_after_hit = 0.0, clinch_after_hit = 0.0, clinch_rate = 0.0,
 		dive = 0.5, dive_hard = 0.5, sprawl_mul = 1.4,
-		clinch = { brk = 6.0, trip = 0.0, strike = 1.0, knee = 0.6, idle = 0.5, cage = 0.0, turn = 3.0, grip = 0.0, deny = 0.7 },
+		clinch = { brk = 6.0, trip = 0.0, strike = 1.0, knee = 0.6, elbow = 0.25, idle = 0.5, cage = 0.0, turn = 3.0, grip = 0.0, deny = 0.7 },
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
 			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {} },
 		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0 },
@@ -147,7 +148,7 @@ const STYLES := {
 	&"wrestler": {
 		shoot_rate = 0.3, grapple_hard = 1.0, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
-		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
+		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, elbow = 0.35, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,
 			gnp = 1.4, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.0, choke_min = 35.0, finish_back = 12.0,
 			subs = { &"side_control": 0.35, &"mount": 0.3 } },
@@ -176,7 +177,7 @@ const STYLES := {
 	&"bjj": {
 		shoot_rate = 0.05, grapple_hard = 1.4, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
-		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
+		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, elbow = 0.2, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
 			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5,
 			subs = { &"side_control": 0.9, &"mount": 1.0 } },
