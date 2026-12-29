@@ -392,6 +392,20 @@ func test_bell_ends_a_choke() -> void:
 	assert_gt(f.rounds.card.current().value(Scorecard.SUBMISSIONS, 0), 0.0, "but the judges have seen it")
 
 
+func test_bell_saves_the_one_in_the_choke() -> void:
+	# state, top -> who is choked: the bottom, but in the guillotine from the guard the top.
+	for state: StringName in GrappleData.SUBS:
+		for top in 2:
+			var f := Bout.new(1.0, 0.8)
+			f.sys.grapple.debug_enter(state, top, f.a, f.b)
+			f.run(50)
+			f.sys.grapple.choke_active = true
+			f.sys.grapple.choke = 0.6
+			f.run(10)
+			assert_eq(f.rounds.event, FightManager.BELL)
+			assert_eq(f.rounds.saved, top if state == &"guard" else 1 - top, "%s, top %d" % [state, top])
+
+
 func test_tap_in_the_last_step_counts() -> void:
 	var f := Bout.new(1.0, 0.8)
 	f.sys.grapple.debug_enter(&"back", 0, f.a, f.b)
@@ -433,6 +447,147 @@ func test_a_shot_after_the_bell_goes_nowhere() -> void:
 	f.log.clear()
 	assert_true(f.until(FightManager.BREAK, 4.0))
 	assert_false(f.log.has(&"takedown"))
+
+
+## Red over blue, who has just been dropped and lies on his back. `head`: what is left of his head bar.
+func _downed(seconds: float, d: float, head := 100.0) -> Bout:
+	var f := Bout.new(seconds, d)
+	f.b.health.head = head
+	f.b.combat.last_hit_zone = &"head"
+	DamageSystem._knock_down(f.b.combat, &"back", 5.0, 1.0, true)
+	return f
+
+
+func test_bell_breaks_off_strikes_at_a_downed_fighter() -> void:
+	# The bell comes `late` steps after the key; a second strike is waiting behind the first.
+	var landed_before := 0
+	for late: int in [1, 4, 12, 24, 36, 48, 60]:
+		var f := _downed(5.0, 1.05, 1.0)
+		f.run(60)
+		f.a.commands.strike = &"cross"
+		f.step()
+		f.a.commands.strike = &"rear_hook"
+		f.run(late - 1)
+		assert_true(f.a.combat.fu_stance != &"", "red is at it")
+		var before := f.log.has(&"hit")
+		landed_before += int(before)
+		if f.sys.fight_over:
+			continue  # knocked out in time
+		f.rounds.round_time = f.rounds.round_seconds - DT
+		f.step()
+		if f.sys.fight_over:
+			continue
+		var what := "bell %d steps after the key" % late
+		assert_eq(f.rounds.event, FightManager.BELL, what)
+		f.log.clear()
+		var head := f.b.health.head
+		assert_true(f.until(FightManager.BREAK, 8.0), "%s: off to the corners" % what)
+		assert_eq(f.log, [&"break"] as Array[StringName], "%s: nothing lands any more" % what)
+		assert_eq(f.b.health.head, head, what)
+		assert_false(f.sys.fight_over, what)
+		assert_eq(f.a.combat.fu_stance, &"", what)
+		assert_true(f.rounds.skip() or f.until(FightManager.ROUND, 61.0))
+	assert_gt(landed_before, 0, "also right after a hit")
+
+
+func test_a_strike_at_a_downed_fighter_landing_at_the_bell_counts() -> void:
+	var probe := _downed(9.0, 1.05)
+	probe.run(60)
+	probe.a.commands.strike = &"cross"
+	var lands := 60
+	while not probe.log.has(&"hit") and lands < 240:
+		probe.step()
+		lands += 1
+	for early: int in [0, 1]:
+		var f := _downed((lands - early) * DT, 1.05)
+		f.run(60)
+		f.a.commands.strike = &"cross"
+		f.run(lands - 60 + 30)
+		assert_eq(f.rounds.phase, FightManager.BELL)
+		assert_eq(f.log.has(&"hit"), early == 0, "the last step still counts, the one after does not")
+
+
+func test_walking_off_waits_until_he_has_straightened_up() -> void:
+	var f := _downed(2.0, 1.05)
+	f.run(118)
+	f.a.commands.strike = &"cross"
+	f.run(2)
+	assert_eq(f.rounds.event, FightManager.BELL)
+	var bent := 0
+	while f.rounds.phase == FightManager.BELL:
+		var at := Vector2(f.a.movement.x, f.a.movement.z)
+		f.step()
+		if f.a.combat.fu_stance != &"":
+			bent += 1
+			assert_false(f.rounds._walks[0], "still getting off him")
+		if f.rounds.phase == FightManager.BELL:
+			assert_lt(at.distance_to(Vector2(f.a.movement.x, f.a.movement.z)), 0.08, "no jumps")
+	assert_gt(bent, 5)
+
+
+func test_bell_during_a_kick_from_the_back() -> void:
+	for bell: bool in [false, true]:
+		var f := _downed(5.0, 0.6)
+		f.run(90)
+		f.b.commands.strike = &"body_kick"
+		f.run(4)
+		assert_eq(f.b.combat.fu_strike, &"fu_upkick")
+		if not bell:
+			f.run(60)
+			assert_true(f.log.has(&"hit"), "lands when nothing stops it")
+			continue
+		f.rounds.round_time = f.rounds.round_seconds - DT
+		f.step()
+		assert_eq(f.rounds.event, FightManager.BELL)
+		f.log.clear()
+		assert_true(f.until(FightManager.BREAK, 8.0))
+		assert_eq(f.log, [&"break"] as Array[StringName], "the kick never lands")
+		assert_eq(f.a.health.body, 100.0)
+
+
+func test_bell_during_a_diving_punch() -> void:
+	var f := _downed(5.0, 1.6, 1.0)
+	f.run(60)
+	f.a.commands.strike = &"superman"
+	f.run(3)
+	assert_eq(f.sys.grapple.state, &"takedown", "in the air")
+	f.rounds.round_time = f.rounds.round_seconds - DT
+	f.step()
+	assert_eq(f.rounds.event, FightManager.BELL)
+	f.log.clear()
+	assert_true(f.until(FightManager.BREAK, 8.0))
+	assert_eq(f.log, [&"standup", &"break"] as Array[StringName], "he comes down without the punch")
+	assert_eq(f.b.health.head, 1.0)
+
+
+## A dive is no takedown for the judges, from wherever it comes; a real one is.
+func test_a_dive_scores_no_takedown() -> void:
+	var lands := {}
+	for key: StringName in [&"advance", &"superman"]:
+		for fall: Array in [[&"back", PI], [&"front", PI], [&"front", 0.0]]:
+			var f := Bout.new(30.0, 1.5)
+			f.b.movement.reset(0.0, 1.5, fall[1])
+			f.b.combat.last_hit_zone = &"head"
+			DamageSystem._knock_down(f.b.combat, fall[0], 5.0, 1.0, true)
+			f.run(60)
+			if key == &"advance":
+				f.a.commands.grapple = key
+			else:
+				f.a.commands.strike = key
+			f.run(60)
+			var state := f.sys.grapple.state
+			lands[state] = true
+			assert_true(GrappleData.is_ground_state(state), "%s, %s" % [key, fall])
+			assert_eq(f.log.count(&"takedown"), 1)
+			assert_lt(f.rounds.card.current().value(Scorecard.GRAPPLING, 0), 1.0, "%s into %s: only the time on top" % [key, state])
+	assert_true(lands.has(&"guard") and lands.has(&"back") and lands.has(&"side_control"), "all three landings: %s" % [lands.keys()])
+	var t := Bout.new(30.0, 0.8)
+	t.run(40)
+	t.sys.grapple.force_roll = 0.0
+	t.a.commands.grapple = &"takedown"
+	t.run(90)
+	assert_eq(t.log.count(&"takedown"), 1)
+	assert_ge(t.rounds.card.current().value(Scorecard.GRAPPLING, 0), Scorecard.TAKEDOWN, "a real takedown counts")
 
 
 func test_a_downed_fighter_gets_up_in_peace() -> void:

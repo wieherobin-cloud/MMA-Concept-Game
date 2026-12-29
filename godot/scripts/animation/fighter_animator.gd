@@ -57,6 +57,9 @@ var _mat_ko := false
 var _mat_hit := 0.0
 var _mat_seq := 0
 var _mat_cover := 0.0
+## How far the kick from the back has taken the foot and the hips: goes back from there when it is broken off.
+var _mat_foot := Vector3.ZERO
+var _mat_hips := Vector3.ZERO
 ## Dead blend on grapple changes (tests switch it off to check the contract blends alone).
 var grapple_dead_blend := true
 ## Lowest joint height (minus its body-part radius) of the last frame, for tests.
@@ -599,8 +602,13 @@ func _on_the_mat(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 		var h := home.lerp(inv * knee, _smooth(u / 0.5)) if u < 0.5 else (inv * knee).lerp(inv * at, _smooth((u - 0.5) / 0.5))
 		if u >= 1.0:
 			h = (inv * at).lerp(home, _smooth(back))
-		p.v[FighterPose.FOOT_R] = h
-		p.v[FighterPose.HIP_POS] += inv.basis * Vector3(0.0, 0.09, 0.0) * sin(PI * clampf(a.fu_time / maxf(a.fu_len, 0.01), 0.0, 1.0))
+		_mat_foot = h - home
+		_mat_hips = inv.basis * Vector3(0.0, 0.09, 0.0) * sin(PI * clampf(a.fu_time / maxf(a.fu_len, 0.01), 0.0, 1.0))
+	else:
+		_mat_foot *= exp(-12.0 * dt)
+		_mat_hips *= exp(-12.0 * dt)
+	p.v[FighterPose.FOOT_R] += _mat_foot
+	p.v[FighterPose.HIP_POS] += _mat_hips
 
 
 ## Grapple pose: key pose from GrapplePoses + live standing layers + ground layers + the

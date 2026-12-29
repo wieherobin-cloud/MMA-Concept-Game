@@ -73,6 +73,11 @@ static func all() -> Dictionary:
 		o["dive_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(1.1)]
 		o["divefall_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(0.45)]
 	o["dive_ko"] = [2.6, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_dive.bind(1.1, true)]
+	# The bell while he is on his way to strike the one on the mat, that many steps after the key.
+	for how: Array in [FALLS[0], FALLS[2]]:
+		for key: StringName in [&"lead_hook", &"body_kick"]:
+			for late: int in [10, 18]:
+				o["bell_%s_%s_%d" % [how[0], key, late]] = [2.4, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_bell.bind(key, late)]
 	o["fu_ko_knees"] = [3.0, 0.95, _knock_down.bind(0.0, &"front", &"legs"), _follow_ko]
 	for role in 2:
 		for id: StringName in [&"jab", &"uppercut", &"leg_kick"]:
@@ -204,6 +209,14 @@ static func _follow_ko(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
 	if s.t > 1.0:
 		b.health.head = minf(b.health.head, 1.0)
 	_follow(s, r, b, [&"rear_hook"], 1.1)
+
+
+static func _follow_bell(s: PopProbe.Scene, r: Fighter, b: Fighter, key: StringName, late: int) -> void:
+	_follow(s, r, b, [key], 1.1)
+	var n: int = s._flags.get(&"since", 0) + int(s._flags.get(&"n", 0))
+	s._flags[&"since"] = n
+	if n == late:
+		s.combat.stop_play(r.combat, b.combat)
 
 
 static func _follow_dive(s: PopProbe.Scene, r: Fighter, b: Fighter, at: float, ko := false) -> void:

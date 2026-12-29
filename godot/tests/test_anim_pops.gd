@@ -5,6 +5,7 @@ extends TestCase
 ##  - the knee of the spinning back kick stays on its side while the leg folds and comes back,
 ##  - a fighter who lies on his back stays where he lies while the other follows him down,
 ##  - the point of the elbow travels evenly into the elbow strike and on, it does not leap,
+##  - a strike at a downed fighter that the bell breaks off goes back into the guard without a leap,
 ##  - the fist of a short punch in the clinch leaves and reaches the grip without a jump.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
@@ -19,6 +20,8 @@ const MAX_KNEE := 0.19
 const MAX_ELBOW := 0.24
 const MAX_ELBOW_JOLT := 0.18
 const MAX_LYING := 0.03
+## Change of the way from one frame to the next (0.163 measured, up to 0.97 when the strike was just gone).
+const MAX_BELL_JOLT := 0.2
 const MAX_CLINCH_FIST := 0.12
 
 
@@ -67,6 +70,16 @@ func test_lying_fighter_stays_put_when_followed_down() -> void:
 			# The dive is pressed at 1.5 s; before that he is still falling.
 			var w := _measure(scene, pair).worst_step(["pelvis", "head"], 1, 85)
 			assert_lt(w.m, MAX_LYING, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
+
+
+func test_strike_broken_off_by_the_bell_does_not_leap_back() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in PopScenes.all():
+			if not scene.begins_with("bell_"):
+				continue
+			var p := _measure(scene, pair)
+			var w := p.worst_jolt(PopProbe.POINTS, 0, 60)
+			assert_lt(w.m, MAX_BELL_JOLT, "%s %s: %s changes by %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
 
 
 func test_clinch_punch_fist_does_not_jump() -> void:
