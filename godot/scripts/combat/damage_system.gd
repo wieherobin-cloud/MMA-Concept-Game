@@ -363,15 +363,13 @@ static func on_clean_hit(s: FighterCombatState, h: HealthZones, zone: StringName
 			# Nobody falls over on the ground: doubled up instead of a body knockdown.
 			if s.body_hurt_cooldown > 0.0 or s.body_hurt > 0.0:
 				return &""
-			s.body_hurt = BODY_HURT_TIME
-			s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+			_double_up(s)
 			return &"body_hurt"
 		if h.body <= 0.0 and s.getup_guard <= 0.0 and (body_before > 0.0 or damage >= REPEAT_DOWN_DAMAGE):
 			return _knock_down(s, &"front", DOWN_BODY, 1.0)
 		var crossed := (body_before >= 50.0 and h.body < 50.0) or (body_before >= 25.0 and h.body < 25.0)
 		if (crossed or (h.body < 50.0 and damage >= BODY_HURT_DAMAGE)) and s.body_hurt_cooldown <= 0.0:
-			s.body_hurt = BODY_HURT_TIME
-			s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+			_double_up(s)
 			StrikeSystem.interrupt_strike(s)
 			s.queued = &""
 			return &"body_hurt"
@@ -417,6 +415,14 @@ static func stun_roll(s: FighterCombatState, h: HealthZones, damage: float) -> f
 	return float(hash(x) & 0xFFFF) / 65536.0
 
 
+## Doubled over from the hit just recorded in last_hit_*.
+static func _double_up(s: FighterCombatState) -> void:
+	s.body_hurt = BODY_HURT_TIME
+	s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+	s.body_hurt_side = HurtProxy.hurt_side(s)
+	s.body_hurt_var = HurtProxy.hit_var(s)
+
+
 ## Body-shot stun or liver shot after a clean standing body hit that caused nothing else.
 ## Returns &"stunned", &"body_hurt" (liver shot) or &"".
 static func roll_body_stun(s: FighterCombatState, h: HealthZones, strike: StringName, damage: float,
@@ -435,8 +441,7 @@ static func roll_body_stun(s: FighterCombatState, h: HealthZones, strike: String
 	var liver_side := s.last_hit_side < LIVER_SIDE or counter
 	if liver_side and r < p * LIVER_SHARE and s.body_hurt_cooldown <= 0.0:
 		s.last_hit_liver = true
-		s.body_hurt = BODY_HURT_TIME
-		s.body_hurt_cooldown = BODY_HURT_COOLDOWN
+		_double_up(s)
 		return &"body_hurt"
 	s.stun_len = lerpf(STUN_TIME_MIN, STUN_TIME_MAX, clampf((damage - 6.0) / 8.0, 0.0, 1.0))
 	s.stun = s.stun_len

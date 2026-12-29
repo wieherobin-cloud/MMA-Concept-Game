@@ -38,6 +38,16 @@ var has_hit: bool = false
 ## whether it was blocked: for the animation and the hurt proxy (StrikeContact).
 var contact_share: float = -1.0
 var hit_guard: bool = false
+## The strike before it as it was when it was cut off (by a hit, by the next strike) or ended, and
+## the seconds since: the body needs a moment to leave it (HurtProxy).
+var cut_strike: StringName = &""
+var cut_level: StringName = &"head"
+var cut_elapsed: float = 0.0
+var cut_scale: float = 1.0
+var cut_hit: bool = false
+var cut_share: float = -1.0
+var cut_guard: bool = false
+var cut_age: float = 0.0
 ## A head strike touched the torso but not (yet) the head. Resolved as a reduced &"body" hit
 ## at the end of the active phase unless the head is hit first.
 var fallback_pending: bool = false
@@ -122,6 +132,9 @@ var daze_delay: float = 0.0
 var body_hurt: float = 0.0
 ## Seconds after a body hurt during which it cannot happen again.
 var body_hurt_cooldown: float = 0.0
+## Hurt side (0 liver, 1 right, 2 left) and reaction variant of that shot (HurtProxy), -1 = none yet.
+var body_hurt_side: int = -1
+var body_hurt_var: int = 0
 ## Seconds left of a body-shot stun (DamageSystem.on_clean_hit): cannot strike or block, slowed.
 var stun: float = 0.0
 ## Length of the current / last stun (s), for the animation.
@@ -212,6 +225,14 @@ func reset() -> void:
 	has_hit = false
 	contact_share = -1.0
 	hit_guard = false
+	cut_strike = &""
+	cut_level = &"head"
+	cut_elapsed = 0.0
+	cut_scale = 1.0
+	cut_hit = false
+	cut_share = -1.0
+	cut_guard = false
+	cut_age = 0.0
 	fallback_pending = false
 	queued = &""
 	queued_body_level = false
@@ -261,6 +282,8 @@ func reset() -> void:
 	daze_delay = 0.0
 	body_hurt = 0.0
 	body_hurt_cooldown = 0.0
+	body_hurt_side = -1
+	body_hurt_var = 0
 	knockdowns = 0
 	getup_guard = 0.0
 	head_out = false
