@@ -40,11 +40,16 @@ func test_same_seed_same_fight() -> void:
 
 
 func test_closes_distance_and_lands_on_a_passive_opponent() -> void:
+	# Several fights: a wrestler may well spend one of them in the clinch or on the ground.
 	for id: StringName in [&"striker", &"wrestler", &"bjj"]:
-		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0)
-		for i in 600:
-			_step_dummy(duel)
-		assert_gt(duel.landed[0], 3, "%s lands strikes within 10 s" % id)
+		var landed := 0
+		for seed in range(3, 9):
+			var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0, seed)
+			for i in 600:
+				_step_dummy(duel)
+			assert_gt(duel.landed[0], 0, "%s, seed %d" % [id, seed])
+			landed += duel.landed[0]
+		assert_gt(landed, 6 * 3, "%s lands strikes within 10 s" % id)
 
 
 func test_keeps_its_outside_distance_when_not_attacking() -> void:
@@ -90,11 +95,13 @@ func test_hard_defends_more_than_easy() -> void:
 
 
 func test_no_strikes_at_a_downed_opponent_or_after_the_fight() -> void:
-	# Normal: since Phase 5 a Hard striker may dive on a downed opponent (and then strike on
-	# the ground legitimately); dives are tested in test_ai_grapple.gd.
+	# When it has decided neither to dive nor to follow up (tested in test_ai_grapple.gd and
+	# test_follow_up.gd).
 	var duel := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.0)
 	duel.b.combat.down_state = &"down"
 	duel.b.combat.down_duration = 100.0
+	duel.ai_a._dive_rolled = true
+	duel.ai_a.mat._rolled = true  # and lets him up again
 	for i in 120:
 		_step_dummy(duel)
 		assert_eq(duel.a.commands.strike, &"")
@@ -138,3 +145,14 @@ func test_hard_beats_easy() -> void:
 		if w == 0:
 			wins += 1
 	assert_ge(wins, 7, "hard won %d of 10" % wins)
+
+
+func test_gets_its_breath_back_instead_of_standing_there_empty() -> void:
+	# Hard used to drain itself behind its guard against an opponent who stays in range.
+	var duel := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 1.4)
+	duel.a.combat.stamina = 5.0
+	var best := 0.0
+	for i in 480:
+		_step_dummy(duel)
+		best = maxf(best, duel.a.combat.stamina)
+	assert_gt(best, 35.0, "back to %.0f stamina within 8 s" % best)

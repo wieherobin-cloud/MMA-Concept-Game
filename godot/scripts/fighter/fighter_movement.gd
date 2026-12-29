@@ -98,9 +98,9 @@ func step(dt: float, intent: MoveIntent, target_x: float, target_z: float, mods:
 	var back_speed: float
 	var lat_speed: float
 	if intent.fast:
-		fwd_speed = FAST_SPEED
-		back_speed = FAST_SPEED * (BACKWARD_SPEED / FORWARD_SPEED)
-		lat_speed = FAST_SPEED * (LATERAL_SPEED / FORWARD_SPEED)
+		fwd_speed = lerpf(FORWARD_SPEED, FAST_SPEED, mods.sprint)
+		back_speed = fwd_speed * (BACKWARD_SPEED / FORWARD_SPEED)
+		lat_speed = fwd_speed * (LATERAL_SPEED / FORWARD_SPEED)
 	else:
 		fwd_speed = FORWARD_SPEED
 		back_speed = BACKWARD_SPEED
@@ -120,7 +120,7 @@ func step(dt: float, intent: MoveIntent, target_x: float, target_z: float, mods:
 		var target_speed := sqrt(tvx * tvx + tvz * tvz)
 		var cur_speed := sqrt(vx * vx + vz * vz)
 		var speeding_up := target_speed >= cur_speed and tvx * vx + tvz * vz >= 0.0
-		var rate := (ACCELERATION if speeding_up else DECELERATION) * mods.accel_mul
+		var rate := ACCELERATION * mods.accel_mul if speeding_up else DECELERATION
 		var max_delta := rate * dt
 		if dv_len <= max_delta:
 			vx = tvx

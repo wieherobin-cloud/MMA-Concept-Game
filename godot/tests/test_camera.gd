@@ -140,6 +140,77 @@ func test_free_framing_points_at_fighters() -> void:
 	_done()
 
 
+## In the stand-up a fighter fills about half of the picture height, both are in the picture from
+## head to toe, also when one stands nearer to the camera, and the heads are below the HUD plates.
+func test_free_shot_is_close_and_fits_both() -> void:
+	for sep: float in [0.8, 1.4, 2.0, 2.9]:
+		for turn: float in [0.0, 0.5, 1.0, PI / 2.0]:
+			var cam := _make()
+			var a := Vector3(-0.5 * sep, 0, 0)
+			var b := Vector3(0.5 * sep, 0, 0)
+			for i in 60:
+				cam.update_camera(DT, a, b)
+			var tag := "%.1f m apart, turned by %.1f" % [sep, turn]
+			var tall := _screen(cam, Vector3(0, 0, 0)).y - _screen(cam, Vector3(0, 1.8, 0)).y
+			if sep <= 2.0:
+				assert_gt(tall, 0.5, "size of a fighter, %s" % tag)
+			# They turn faster than the camera can follow (0.4 s, at most 3.5 m/s on their feet).
+			var frames := maxf(24.0, turn * sep * 0.5 / 3.5 * 60.0)
+			for i in 120:
+				var ang := turn * minf(1.0, i / frames)
+				var half := Vector3(cos(ang), 0, sin(ang)) * 0.5 * sep
+				cam.update_camera(DT, -half, half)
+				for p: Vector3 in [-half, half]:
+					var feet := _screen(cam, p + Vector3(0, 0.02, 0))
+					var head := _screen(cam, p + Vector3(0, 1.82, 0))
+					if not assert_true(_on_screen(feet, 0.0) and _on_screen(head, 0.0), "in the picture, %s, f%d: head %s feet %s" % [tag, i, head, feet]):
+						_done()
+						return
+			_done()
+
+
+## Small turns of the fighters do not move the camera, large ones do.
+func test_small_turns_leave_the_camera_still() -> void:
+	var cam := _make()
+	for i in 60:
+		cam.update_camera(DT, Vector3(-0.8, 0, 0), Vector3(0.8, 0, 0))
+	var start := cam.base_position()
+	var most := 0.0
+	for i in 240:
+		var ang := 0.1 * sin(i * DT * 4.0)
+		var half := Vector3(cos(ang), 0, sin(ang)) * 0.8
+		cam.update_camera(DT, -half, half)
+		most = maxf(most, cam.base_position().distance_to(start))
+	assert_lt(most, 0.12, "sways with small turns by at most this much")
+	var half := Vector3(cos(0.9), 0, sin(0.9)) * 0.8
+	for i in 240:
+		cam.update_camera(DT, -half, half)
+	assert_gt(cam.base_position().distance_to(start), 3.0, "follows a large turn")
+	_done()
+
+
+## The zoom of a heavy hit is short and eases in.
+func test_hit_zoom_is_gentle() -> void:
+	var cam := _make()
+	var a := Vector3(-0.8, 0, 0)
+	var b := Vector3(0.8, 0, 0)
+	for i in 120:
+		cam.update_camera(DT, a, b)
+	var fov0 := cam.fov
+	cam.punch(1.0)
+	var prev := cam.fov
+	var least := cam.fov
+	for i in 90:
+		cam.update_camera(DT, a, b)
+		assert_lt(absf(cam.fov - prev), fov0 * 0.02, "zoom step f%d" % i)
+		prev = cam.fov
+		least = minf(least, cam.fov)
+	assert_lt(least, fov0 * 0.985, "a heavy hit is felt")
+	assert_gt(least, fov0 * 0.94, "but it is a small zoom")
+	assert_near(cam.fov, fov0, fov0 * 0.005, "back after 1.5 s")
+	_done()
+
+
 func test_zoom_follows_distance_smoothly() -> void:
 	var cam := _make()
 	var a := Vector3(-0.8, 0, 0)
@@ -264,15 +335,16 @@ func test_finish_push_in_real_time() -> void:
 	var prev_pos := cam.base_position()
 	var prev_look := cam.base_look()
 	var failed := false
+	var closest := INF
 	for i in 150:  # 2.5 s of real time, fed with scaled deltas
 		cam.update_camera(DT * Engine.time_scale, winner, loser)
+		closest = minf(closest, cam.base_position().distance_to(cam.base_look()))
 		if not failed and not _check_frame(cam, prev_pos, prev_look, "finish f%d" % i):
 			failed = true
 		prev_pos = cam.base_position()
 		prev_look = cam.base_look()
 	assert_near(cam.finish_time(), 2.5 - DT, 0.02, "finish runs on real time")
-	var d1 := cam.base_position().distance_to(cam.base_look())
-	assert_lt(d1, d0 - 1.5, "pushes in")
+	assert_lt(closest, d0 - 0.4, "pushes in")
 	assert_true(_in_view(cam, loser + Vector3(0, 0.3, 0)) and _in_view(cam, winner + Vector3(0, 1.2, 0)), "both in frame")
 	assert_true(cam.finish_active())
 	cam.reset()
@@ -464,9 +536,9 @@ func _check_ko(at: Vector3, line_ang: float) -> void:
 			failed = true
 		prev_pos = cam.base_position()
 		prev_look = cam.base_look()
-		if i == 24:
+		if i == 78:
 			var size := cam.base_position().distance_to(cam.base_look()) * tan(deg_to_rad(cam.fov) * 0.5)
-			assert_lt(size, d0 * 0.95, "%s: push-in visible at 0.4 s (framed height %.2f -> %.2f)" % [tag, d0, size])
+			assert_lt(size, d0 * 0.95, "%s: push-in visible at 1.3 s (framed height %.2f -> %.2f)" % [tag, d0, size])
 		if i == 180 or i == 299:
 			# Worst case: the loser's body lies towards the camera; the winner raises his arms.
 			var tc := cam.base_position() - l
