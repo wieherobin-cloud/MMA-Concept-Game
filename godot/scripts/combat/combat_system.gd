@@ -13,13 +13,14 @@ extends RefCounted
 ## Damage on a clean hit:
 ##   base x level factor (0.9 for body-level punches) x fallback (0.6 when a head strike
 ##   misses the head but catches the torso) x attribute_modifier(punch_power|kick_power)
-##   x defence_factor(zone) x fatigue_damage_factor(attacker) x counter (1.25 if the
-##   defender was in a strike's startup; that strike is interrupted).
-## Clean body hits drain defender stamina (damage x 0.8). Blocked hits: see DefenseSystem.
+##   x defence_factor(zone) x power (attacker's stamina at the start of the strike) x counter
+##   (1.25 if the defender was in a strike's startup; that strike is interrupted).
+## Clean body hits drain defender stamina (damage x 0.8, StaminaSystem.drain). Blocked hits: see
+## DefenseSystem.
 ## Only clean hits during startup interrupt the defender's strike; hits during active /
 ## recovery let it finish (the defender is in hitstun afterwards).
 ## Hitstun: no new strikes (commands are buffered), no guard, movement x 0.35.
-## Blockstun: no new strikes, guard held, movement x 0.5.
+## Blockstun: no new strikes, guard held, movement x 0.5. Both are shorter after a tired strike.
 ## Knockback: defender velocity += attacker forward x knockback x strength.
 ##
 ## Phase 3 (DamageSystem): hurt states, knockdowns, KO / TKO. A fighter on the ground cannot
@@ -56,10 +57,9 @@ const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
 ## Head health lost per damage of a standing strike: the stun and the daze (rocked, knockdown)
 ## come from the full damage, the slow wear is lower, so stand-up fights last.
-const HEAD_WEAR := 0.6
-## Loss of lunge speed per repeat of the strike (StrikeSystem stale) and at zero stamina.
+const HEAD_WEAR := 0.5
+## Loss of lunge speed per repeat of the strike (StrikeSystem stale).
 const LUNGE_STALE := 0.18
-const LUNGE_FATIGUE := 0.6
 ## Damage giving hit strength 1 for the animation.
 const STRENGTH_REF := 20.0
 ## Lateral distance (m) of the strike origin giving hit_side +-1.
@@ -196,7 +196,7 @@ func _lunge(c: Variant, opp: Variant) -> void:
 		return
 	# A tired or predictable leap is shorter.
 	var v: float = float(s.def.get("lunge", 0.0)) * (1.0 - LUNGE_STALE * s.stale) \
-			* (1.0 - LUNGE_FATIGUE * StaminaSystem.fatigue_level(s.stamina))
+			* StaminaSystem.curve(StaminaSystem.BURST, s.stamina)
 	if v <= 0.0 or s.elapsed < StrikeData.LUNGE_FROM * float(s.def.startup) * s.time_scale:
 		return
 	var mv: FighterMovement = c.movement
@@ -235,11 +235,12 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	if g_guard >= 0:
 		# Covering up / hand fighting on the ground also works while doubled over.
 		guard_held = g_guard == 1 and not s.ko and s.down_state == &""
-	s.guard = minf(DefenseSystem.step_guard(s.guard, guard_held, dt), grapple.guard_cap(index))
+	s.guard = minf(DefenseSystem.step_guard(s.guard, guard_held, dt), minf(grapple.guard_cap(index),
+			StaminaSystem.curve(DefenseSystem.GUARD_CAP, s.stamina)))
 
 	# Regen delay counts from the END of a strike.
 	if striking:
-		s.regen_delay = StaminaSystem.REGEN_DELAY
+		s.regen_delay = StaminaSystem.regen_delay(s.stamina)
 	StaminaSystem.step_stamina(s, dt, s.attributes.recovery, s.guard, striking,
 			mv.speed() > StaminaSystem.FAST_MOVE_SPEED)
 
@@ -257,13 +258,14 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	if s.evade != &"" and not striking:
 		spd = minf(spd, EvadeSystem.MOVE_MUL)
 	spd *= 1.0 - (1.0 - DefenseSystem.GUARD_MOVE_MUL) * s.guard
-	spd *= StaminaSystem.fatigue_move_factor(s.stamina)
+	spd *= StaminaSystem.curve(StaminaSystem.MOVE, s.stamina)
 	spd *= DamageSystem.move_factor(s, h)
 	if DamageSystem.is_down(s):
 		rotate = false
 	var m: MoveModifiers = c.modifiers
 	m.speed_mul = spd
-	m.accel_mul = 1.0
+	m.accel_mul = StaminaSystem.curve(StaminaSystem.ACCEL, s.stamina)
+	m.sprint = StaminaSystem.curve(StaminaSystem.SPRINT, s.stamina)
 	m.can_rotate = rotate
 	grapple.apply_modifiers(index, m)
 
@@ -354,16 +356,17 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	var power: float = att_attrs.punch_power if is_punch else att_attrs.kick_power
 	var base_damage: float = def.damage
 	var damage := base_damage * level_mul * fallback_mul * FighterAttributes.attribute_modifier(power) \
-			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * s.power \
 			* StrikeSystem.momentum_damage_factor(s.momentum) * StrikeSystem.stale_damage_factor(s.stale) \
 			* StrikeSystem.rhythm_damage_factor(s)
 	var full_damage := damage
 	var stamina_damage := 0.0
 	if blocked:
-		damage *= DefenseSystem.CHIP_MUL
-		stamina_damage = base_damage * DefenseSystem.BLOCK_STAMINA_MUL
-		ds.blockstun = maxf(ds.blockstun, def.blockstun)
-		ds.regen_delay = StaminaSystem.REGEN_DELAY
+		damage *= StaminaSystem.curve(DefenseSystem.CHIP, ds.stamina)
+		stamina_damage = full_damage * DefenseSystem.BLOCK_STAMINA_MUL
+		ds.blockstun = maxf(ds.blockstun, float(def.blockstun) * s.power)
+		if StaminaSystem.is_hard(full_damage):
+			ds.regen_delay = maxf(ds.regen_delay, StaminaSystem.REGEN_DELAY)
 	else:
 		if counter:
 			damage *= EVADE_COUNTER_MUL if s.evade_counter else COUNTER_MUL
@@ -376,11 +379,11 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		var stun := float(def.hitstun) * (1.0 if full_stun else CHAIN_STUN[ds.stun_chain]) * StrikeSystem.stale_stun_factor(s.stale)
 		if s.evade_counter:
 			stun = float(def.hitstun) * EVADE_COUNTER_STUN
-		ds.hitstun = maxf(ds.hitstun, stun)
+		ds.hitstun = maxf(ds.hitstun, stun * s.power)
 		if evading and zone != &"legs":
 			# Caught: the evade ends here (the pose eases out, FighterAnimator._evade).
 			EvadeSystem.clear(ds)
-			ds.evade_cooldown = EvadeSystem.COOLDOWN
+			ds.evade_cooldown = EvadeSystem.cooldown(ds.stamina)
 
 	# Health / stamina.
 	var h: HealthZones = dfd.health
@@ -396,7 +399,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	else:
 		h.leg_r = maxf(0.0, h.leg_r - damage)
 		leg = 1
-	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
+	StaminaSystem.drain(ds, stamina_damage, full_damage if blocked else damage)
 
 	# Animation info: side from the strike origin in the defender's frame (+ = defender's left).
 	var from: Vector3 = def.from
@@ -413,6 +416,9 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	ds.set_hit_detail(def.id, counter, leg)
 	if not blocked:
 		ds.last_hit_seq += 1
+		if zone == &"head":
+			ds.last_hit_flush = _hit.head_flush(_vol, StrikeSystem.strike_sphere_position(def, body, 0.0, am, att_height, gap),
+					StrikeSystem.strike_sphere_position(def, body, 1.0, am, att_height, gap), def.hit_radius, Vector3(am.x, 0.0, am.z))
 
 	# Knockback along the attacker's facing.
 	var kb := KNOCKBACK * (BLOCKED_KNOCKBACK_MUL if blocked else 1.0) * maxf(0.3, strength) * float(def.get("knockback", 1.0)) \
@@ -440,7 +446,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 	# Phase 3: hurt states, knockdowns, the end of the fight.
 	if blocked or fight_over:
 		return
-	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before, false, def.id)
+	var result := DamageSystem.on_clean_hit(ds, h, zone, leg, damage, counter, body_before, false, def.id, ds.last_hit_flush)
 	if result == &"":
 		return
 	if DamageSystem.is_down(ds):

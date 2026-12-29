@@ -144,7 +144,7 @@ const STYLES := {
 			gnp = 1.6, elbow = 0.45, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.1, choke_min = 35.0, finish_back = 12.0 },
 		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
 		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.7,
-		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 12.0,
+		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 18.0,
 		combos = [
 			{ w = 3.0, s = [&"rear_hook"], b = [false] },
 			{ w = 3.0, s = [&"cross", &"lead_hook"], b = [false, false] },

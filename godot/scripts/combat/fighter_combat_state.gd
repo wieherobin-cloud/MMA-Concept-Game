@@ -30,12 +30,24 @@ var elapsed: float = 0.0
 var prev_elapsed: float = 0.0
 ## Phase duration multiplier fixed at strike start (attribute speed x fatigue).
 var time_scale: float = 1.0
+## Force left in it, fixed at its start as well (StaminaSystem.POWER).
+var power: float = 1.0
 ## The current strike already connected (hit or blocked); each strike hits at most once.
 var has_hit: bool = false
 ## Share of the active phase after which it connected (end of that step), -1 = not yet, and
 ## whether it was blocked: for the animation and the hurt proxy (StrikeContact).
 var contact_share: float = -1.0
 var hit_guard: bool = false
+## The strike before it as it was when it was cut off (by a hit, by the next strike) or ended, and
+## the seconds since: the body needs a moment to leave it (HurtProxy).
+var cut_strike: StringName = &""
+var cut_level: StringName = &"head"
+var cut_elapsed: float = 0.0
+var cut_scale: float = 1.0
+var cut_hit: bool = false
+var cut_share: float = -1.0
+var cut_guard: bool = false
+var cut_age: float = 0.0
 ## A head strike touched the torso but not (yet) the head. Resolved as a reduced &"body" hit
 ## at the end of the active phase unless the head is hit first.
 var fallback_pending: bool = false
@@ -108,6 +120,8 @@ var last_hit_seq: int = 0
 var last_hit_leg: int = -1
 ## That clean body hit was a liver shot (DamageSystem body-shot stun, liver tier).
 var last_hit_liver: bool = false
+## How squarely the last clean head strike landed, 0..1 (HitDetection.head_flush).
+var last_hit_flush: float = 0.0
 
 # --- Phase 3 damage state (DamageSystem) ---------------------------------------
 ## Short-term head trauma; see DamageSystem.
@@ -118,6 +132,9 @@ var daze_delay: float = 0.0
 var body_hurt: float = 0.0
 ## Seconds after a body hurt during which it cannot happen again.
 var body_hurt_cooldown: float = 0.0
+## Hurt side (0 liver, 1 right, 2 left) and reaction variant of that shot (HurtProxy), -1 = none yet.
+var body_hurt_side: int = -1
+var body_hurt_var: int = 0
 ## Seconds left of a body-shot stun (DamageSystem.on_clean_hit): cannot strike or block, slowed.
 var stun: float = 0.0
 ## Length of the current / last stun (s), for the animation.
@@ -127,6 +144,14 @@ var stun_cooldown: float = 0.0
 ## Stun rolls made so far (part of the deterministic roll hash).
 var stun_rolls: int = 0
 var knockdowns: int = 0
+## Seconds left after getting up in which nothing knocks him down again.
+var getup_guard: float = 0.0
+## Head health reached 0 (and he was rocked for it).
+var head_out: bool = false
+## Clean head hits in a row on the empty head without an answer from him, on the feet
+## (DamageSystem, the referee), and the seconds left until the count runs out.
+var unanswered: int = 0
+var unanswered_left: float = 0.0
 ## &"" standing, &"falling", &"down", &"getting_up".
 var down_state: StringName = &""
 var down_timer: float = 0.0
@@ -150,8 +175,10 @@ var rocked: bool = false
 var rocked_anim: float = 0.0
 var limp_anim: float = 0.0
 var limp_leg: int = 0
-## Phase 5: clean hits in a row on the ground at the knockdown threshold (DamageSystem).
+## Phase 5: clean hits in a row on the ground while helpless (DamageSystem), and the seconds
+## left until the count runs out.
 var ground_hurt: int = 0
+var ground_hurt_left: float = 0.0
 
 # --- Phase 5 grapple view (written by GrappleSystem.post_step, read by get_anim_state) ---
 ## Pair-level GrappleSystem values copied per fighter, with previous-step copies of the
@@ -194,9 +221,18 @@ func reset() -> void:
 	elapsed = 0.0
 	prev_elapsed = 0.0
 	time_scale = 1.0
+	power = 1.0
 	has_hit = false
 	contact_share = -1.0
 	hit_guard = false
+	cut_strike = &""
+	cut_level = &"head"
+	cut_elapsed = 0.0
+	cut_scale = 1.0
+	cut_hit = false
+	cut_share = -1.0
+	cut_guard = false
+	cut_age = 0.0
 	fallback_pending = false
 	queued = &""
 	queued_body_level = false
@@ -237,6 +273,7 @@ func reset() -> void:
 	last_hit_leg = -1
 	last_hit_seq = 0
 	last_hit_liver = false
+	last_hit_flush = 0.0
 	stun = 0.0
 	stun_len = 0.0
 	stun_cooldown = 0.0
@@ -245,7 +282,13 @@ func reset() -> void:
 	daze_delay = 0.0
 	body_hurt = 0.0
 	body_hurt_cooldown = 0.0
+	body_hurt_side = -1
+	body_hurt_var = 0
 	knockdowns = 0
+	getup_guard = 0.0
+	head_out = false
+	unanswered = 0
+	unanswered_left = 0.0
 	down_state = &""
 	down_timer = 0.0
 	prev_down_timer = 0.0
@@ -263,6 +306,7 @@ func reset() -> void:
 	limp_anim = 0.0
 	limp_leg = 0
 	ground_hurt = 0
+	ground_hurt_left = 0.0
 	g_state = &""
 	g_role = &""
 	g_time = 0.0
