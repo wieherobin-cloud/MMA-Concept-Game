@@ -20,10 +20,8 @@ var visual: FighterVisual
 var marks := FightMarks.new()
 var _anim_state := CombatAnimState.new()
 var _opp: Fighter = null
-## In the clinch: his body as it was drawn last (HurtProxy points), and whether the rig holds a newer pose
-## that the other fighter has not seen yet.
+## In the clinch: his body as it was drawn last (HurtProxy points), taken before he is posed anew.
 var _drawn := PackedVector3Array()
-var _posed := false
 
 
 func setup(definition: Dictionary, fighter_corner: StringName) -> void:
@@ -66,7 +64,6 @@ func render_update(alpha: float, delta: float) -> void:
 		visual.rig.body_points(_drawn)
 	else:
 		_drawn.clear()
-	_posed = true
 	_anim_state.self_pos = Vector3(x, 0.0, z)
 	_anim_state.self_yaw = yaw
 	_anim_state.cage_inradius = GrappleData.CAGE_INRADIUS
@@ -106,12 +103,12 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 	a.opp_guard = oc.prev_guard + (oc.guard - oc.prev_guard) * alpha
 	a.opp_evade = EvadeSystem.weight(oc.prev_evade_time + (oc.evade_time - oc.prev_evade_time) * alpha) \
 			if oc.evade != &"" else 0.0
-	if oc.g_state == &"clinch" and _opp._posed and _opp._drawn.size() == HurtProxy.COUNT:
-		# (He has his new pose already, but not the one the body collision leaves: the one drawn last.)
+	if oc.g_state == &"clinch" and corner == &"blue" and _opp._drawn.size() == HurtProxy.COUNT:
+		# (Red is always posed first: he has his new pose already, but not the one the body collision leaves.
+		# What counts for both is the pose drawn last.)
 		a.opp_body = _opp._drawn.duplicate()
 	elif oc.down_state == &"" and (oc.g_state == &"" or oc.g_state == &"clinch") and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_body)
-	_opp._posed = false
 	if (oc.down_state != &"" or oc.g_state == &"takedown") and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_down)
 		var lying := _opp.visual.animator.root_xf

@@ -67,6 +67,9 @@ Alles liegt in `scripts/animation/clinch_poses.gd` (Klasse `ClinchPoses`), selbs
 - **Griffwechsel:** Erst kommt der eine Arm innen durch, dann der andere. Wird er abgewehrt, gehen die Hände zurück.
 - **Ellbogen** (`c_elbow`, Taste H, Controller R1 + □): 6 Schaden gegen 4,5 beim kurzen Schlag, aber 0,26 s statt
   0,15 s bis zum Treffer. Mit dem Zaun im Rücken kommt er von oben. Die KI benutzt ihn noch nicht.
+  Wer am Zaun drückt, trifft 1,2-mal so hart und kann damit K.o. schlagen (ab 7 Schaden): ausgeruht der
+  Striker mit 7,5 bis 7,6, der Ringer knapp mit 7,0, der BJJ-Kämpfer mit höchstens 6,9 nicht. Ohne Zaun und
+  aus der gedrückten Lage reicht es nie.
 - **Zaun:** Kein Körperteil geht durch den Zaun, und der Rücken liegt an, egal wer gegen wen kämpft (`fence`).
 
 Nachmessen: `tests/test_anim_clinch.gd`, Sprünge mit `tools/qa/qa_pops.gd -- --only=cage_,grip_,clinch_`, Bilder:
