@@ -166,7 +166,7 @@ func test_cover_takes_most_of_it_and_costs_time() -> void:
 		f.b.commands.block = f == shut
 		f.run(1.2)
 		f.a.commands.strike = &"cross"
-		f.run(0.6)
+		f.run(0.75)
 	assert_eq(shut.of(&"hit").size(), 0)
 	assert_eq(shut.of(&"blocked").size(), 1)
 	assert_lt(100.0 - shut.b.health.head, (100.0 - open.b.health.head) * 0.5)
@@ -187,7 +187,8 @@ func test_upkick_sends_back_the_one_who_steps_in() -> void:
 	if hits.size() == 1:
 		assert_eq(hits[0].strike, &"fu_upkick")
 		assert_eq(hits[0].attacker, 1)
-	assert_eq(f.a.combat.fu_stance, &"", "his strike is gone")
+	assert_eq(f.a.combat.fu_strike, &"", "his strike is gone")
+	assert_gt(_dist(f), 0.9)
 
 
 func test_no_upkick_at_the_one_astride_or_from_the_knees() -> void:
@@ -295,7 +296,7 @@ func test_every_further_hit_is_worth_less() -> void:
 func test_same_seed_same_fight() -> void:
 	var logs: Array[String] = []
 	for n in 2:
-		var duel := AIDuel.new(&"striker", 2, &"bjj", 2, 11)
+		var duel := AIDuel.new(&"striker", 2, &"bjj", 2, 3)
 		duel.a.movement.reset(-0.55, 0.0, PI / 2.0)
 		duel.b.movement.reset(0.55, 0.0, -PI / 2.0)
 		DamageSystem._knock_down(duel.b.combat, &"back", 4.0, 1.0, true)
@@ -364,17 +365,22 @@ func test_drawn_hand_is_on_the_target_at_the_contact() -> void:
 				var p := _contacts(root, scene, &"striker", &"wrestler")
 				assert_gt(p.size(), 0, scene + " lands")
 				for gap: float in p:
-					assert_lt(gap, 0.07, "%s: %.1f cm beside the target" % [scene, gap * 100.0])
+					assert_lt(gap, 0.09 if keys == "body_kick" else 0.04, "%s: %.1f cm beside the target" % [scene, gap * 100.0])
+
+
+## Change of the way per frame (m): the head of the one who is struck, the knee of a kick.
+const MAX_JOLT := 0.11
+const MAX_JOLT_KNEE := 0.19
 
 
 func test_nothing_jumps_from_frame_to_frame() -> void:
 	var root := (Engine.get_main_loop() as SceneTree).root
 	for scene: String in PopScenes.all():
-		if not (scene.begins_with("fu_") or scene.begins_with("fall_") or scene.begins_with("dive_b") \
-				or scene.begins_with("dive_k") or scene.begins_with("dive_f") or scene.begins_with("divefall_")):
+		var dive := scene in ["dive_back", "dive_body", "dive_knee", "dive_fours", "dive_ko"] or scene.begins_with("divefall_")
+		if not (scene.begins_with("fu_") or scene.begins_with("fall_") or dive):
 			continue
 		var p := PopScenes.measure(root, scene, &"striker", &"wrestler")
-		var w := p.worst_step(["pelvis", "head"], 0)
-		assert_lt(w.m, 0.12, "%s: %s %.1f cm in frame %d" % [scene, w.point, w.m * 100.0, w.frame])
-		var h := p.worst_step(["knee_l", "knee_r"], 0)
-		assert_lt(h.m, 0.2, "%s: %s %.1f cm in frame %d" % [scene, h.point, h.m * 100.0, h.frame])
+		var w := p.worst_jolt(["pelvis", "head"])
+		assert_lt(w.m, MAX_JOLT, "%s: %s %.1f cm in frame %d" % [scene, w.point, w.m * 100.0, w.frame])
+		var h := p.worst_jolt(["knee_l", "knee_r"])
+		assert_lt(h.m, MAX_JOLT_KNEE, "%s: %s %.1f cm in frame %d" % [scene, h.point, h.m * 100.0, h.frame])

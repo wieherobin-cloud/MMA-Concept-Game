@@ -2658,7 +2658,9 @@ func _dive_down(a: CombatAnimState, out: FighterPose, u: float, end: GKey, land:
 		var reach := rig.leg_l1[f] + rig.leg_l2[f]
 		var far := (p - hip).length() / reach
 		if far > SOFT_REACH:
-			p = hip + (p - hip) * ((1.0 - (1.0 - SOFT_REACH) * exp((SOFT_REACH - far) / (1.0 - SOFT_REACH))) / far)
+			# (Not at once: he may push off out of a long step.)
+			p = p.lerp(hip + (p - hip) * ((1.0 - (1.0 - SOFT_REACH) * exp((SOFT_REACH - far) / (1.0 - SOFT_REACH))) / far),
+					_smooth(u / 0.3))
 		out.v[ch] = ri * p
 	if a.grapple_punch and not a.opp_down.is_empty():
 		_dive_punch(a, out, u, r)
@@ -2678,10 +2680,9 @@ func _dive_punch(a: CombatAnimState, out: FighterPose, u: float, r: Transform3D)
 	var spine: Vector3 = out.v[FighterPose.SPINE_ROT]
 	var wind := _smooth(hit / 0.45) * (1.0 - _smooth((hit - 0.45) / 0.55))
 	spine.y -= 0.45 * wind
-	for n in 6:
-		out.v[FighterPose.SPINE_ROT] = spine + Vector3(0.12 * n, 0.4, 0.0) * w
-		if rig.fk_shoulder(out, 1).distance_to(head) < reach + FollowPoses.AT_HEAD:
-			break
+	out.v[FighterPose.SPINE_ROT] = spine + Vector3(0.0, 0.4, 0.0) * w
+	var short := rig.fk_shoulder(out, 1).distance_to(head) - reach - FollowPoses.AT_HEAD
+	out.v[FighterPose.SPINE_ROT] = spine + Vector3(clampf(short * 2.5 + 0.05, 0.0, 0.6), 0.4, 0.0) * w
 	var sh := rig.fk_shoulder(out, 1)
 	var dir := (sh - head).normalized()
 	var at := head + dir * FollowPoses.AT_HEAD

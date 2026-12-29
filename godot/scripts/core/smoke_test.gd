@@ -145,10 +145,12 @@ func _run() -> void:
 	await _steps(38)
 	_check("hurt fighter is knocked down", blue.combat.down_state != &"", "state %s" % blue.combat.down_state)
 	var head := blue.health.head
-	await _tap(KEY_J)
 	await _tap(KEY_KP_2)
+	await _steps(30)
+	_check("no punches from the mat", blue.health.head == head and red.health.head == 100.0 and red.combat.fu_stance == &"")
+	await _tap(KEY_J)
 	await _steps(40)
-	_check("no hits on the ground", blue.health.head == head and red.health.head == 100.0)
+	_check("a strike key follows up on the mat", blue.health.head < head and red.health.head == 100.0 and red.combat.fu_seq > 0)
 	var waited := 0
 	while blue.combat.down_state != &"" and waited < 400:
 		await _steps(10)

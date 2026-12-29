@@ -505,7 +505,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_was_down = false
 		_reset_steps()
 		if anim.fu_strike != &"":
-			strike_limb = 3 if anim.fu_strike == &"fu_kick" else anim.fu_side
+			strike_limb = anim.fu_side + (2 if anim.fu_strike == &"fu_kick" else 0)
 			strike_drive = smoothstep(0.5, 1.0, anim.fu_time / maxf(anim.fu_windup, 0.01))
 		_keep_goals_above_floor(p)
 		rig.floor_on = true

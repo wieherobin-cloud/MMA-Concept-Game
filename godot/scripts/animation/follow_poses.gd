@@ -48,6 +48,9 @@ var _bend := 0.0
 var _foot_from: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]  # world / height
 var _foot_now: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _foot_to: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+## Height of each foot over the mat: a step that is cut short goes on from there.
+var _lift_from := PackedFloat64Array([0.0, 0.0])
+var _lift_now := PackedFloat64Array([0.0, 0.0])
 var _first := 0
 var _yaw_from: Array[float] = [0.0, 0.0]
 var _yaw_now: Array[float] = [0.0, 0.0]
@@ -108,7 +111,7 @@ func evaluate(dt: float, a: CombatAnimState, p: FighterPose, last: FighterPose, 
 			_bend += (0.12 - _bend) * (1.0 - exp(-14.0 * dt))
 		elif aim != Vector3.INF and a.fu_strike != &"":
 			var need := _solve_bend(a, b, aim, s, elbow)
-			_bend = need if _w_from <= 0.0 else lerpf(_bend, need, 1.0 - exp(-22.0 * dt))
+			_bend = need if weight < 0.05 else lerpf(_bend, need, 1.0 - exp(-22.0 * dt))
 	# Hips and trunk. The shoulder of the striking arm winds up and drives.
 	var turn := 0.0
 	if a.fu_strike != &"" and not kick:
@@ -151,10 +154,12 @@ func _begin(a: CombatAnimState, last: FighterPose, last_node: Transform3D, fresh
 	for s in 2:
 		if fresh:
 			_foot_from[s] = last_node * (last.v[FighterPose.FOOT_L + s] as Vector3)
+			_lift_from[s] = maxf(0.0, _foot_from[s].y - PoseLibrary.ANKLE_Y)
 			_foot_from[s].y = PoseLibrary.ANKLE_Y
 			_yaw_from[s] = last_node.basis.get_euler().y + last.v[FighterPose.FOOT_L_ROT + s].y
 		else:
 			_foot_from[s] = _foot_now[s]
+			_lift_from[s] = _lift_now[s]
 			_yaw_from[s] = _yaw_now[s]
 		_hand_from[s] = last.v[FighterPose.HAND_L + s]
 	var spot := Transform3D(Basis(Vector3.UP, a.fu_spot.y), Vector3(a.fu_spot.x, 0.0, a.fu_spot.z) / height)
@@ -309,6 +314,8 @@ func _feet(a: CombatAnimState, p: FighterPose, inv: Transform3D, way: float, kic
 		var d := Vector2(_foot_to[s].x - _foot_from[s].x, _foot_to[s].z - _foot_from[s].z).length()
 		var g := _foot_from[s].lerp(_foot_to[s], w)
 		var lift := sin(PI * u) * minf(d * 0.32, 0.24)
+		lift = maxf(lift, _lift_from[s] * (1.0 - _smooth(way / 0.5)))
+		_lift_now[s] = lift
 		_foot_now[s] = Vector3(g.x, PoseLibrary.ANKLE_Y, g.z)
 		_yaw_now[s] = lerp_angle(_yaw_from[s], _yaw_to + st.v[FighterPose.FOOT_L_ROT + s].y * (0.5 if a.fu_stance != &"off" else 1.0), w)
 		var f := inv * Vector3(g.x, PoseLibrary.ANKLE_Y + lift, g.z)

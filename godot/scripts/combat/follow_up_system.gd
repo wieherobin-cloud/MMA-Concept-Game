@@ -353,8 +353,8 @@ func _inside(p: Vector2, margin := 0.3) -> Vector2:
 	return p
 
 
-## Straightens up and, when he stands over the other one, gets off him.
-func _leave(i: int, s: FighterCombatState, os: FighterCombatState) -> void:
+## Straightens up and, when he stands over the other one, gets off him. `push`: kicked back that far.
+func _leave(i: int, s: FighterCombatState, os: FighterCombatState, push := Vector2.ZERO) -> void:
 	var m: FighterMovement = _c[i].movement
 	var om: FighterMovement = _c[1 - i].movement
 	var me := Vector2(m.x, m.z)
@@ -372,6 +372,8 @@ func _leave(i: int, s: FighterCombatState, os: FighterCombatState) -> void:
 	elif s.fu_stance == &"astride":
 		var side := Vector2(cos(m.yaw), -sin(m.yaw))
 		to = _inside(me + side * 0.7, 0.4)
+	if push != Vector2.ZERO:
+		to = _inside(me + push, 0.4)
 	var look_at := o - to
 	s.fu_strike = &""
 	s.fu_stance = &"off"
@@ -469,12 +471,10 @@ func _impact(i: int) -> void:
 			return
 		land(i, &"fu_upkick", &"body", Vector3(om.x, 0.95, om.z), 1.0)
 		if os.down_state == &"":
-			clear(j)
 			os.hitstun = maxf(os.hitstun, FollowUpData.UPKICK_STUN)
 			var way := Vector2(om.x - m.x, om.z - m.z)
 			way = way.normalized() if way.length() > 0.05 else Vector2(sin(m.yaw), cos(m.yaw))
-			om.vx = way.x * FollowUpData.UPKICK_PUSH
-			om.vz = way.y * FollowUpData.UPKICK_PUSH
+			_leave(j, os, s, way * FollowUpData.UPKICK_PUSH)
 		return
 	if os.down_state == &"" or os.ko:
 		return

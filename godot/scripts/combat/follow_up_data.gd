@@ -34,8 +34,8 @@ const CHAIN := 0.5
 const REST := 0.35
 ## Way (m) he covers on his own to get at him, its speed (m/s), and how long it takes at the most (s).
 const REACH := 1.75
-const SPEED := 3.6
-const MAX_WINDUP := 0.6
+const SPEED := 2.9
+const MAX_WINDUP := 0.62
 ## A target this much further off (m) than planned is missed.
 const MISS := 0.32
 ## Standing off the target (m), low / high target, kicks.
@@ -47,10 +47,10 @@ const ASTRIDE_BACK := 0.5
 const ASTRIDE_COS := 0.6
 ## Distance (m) from where the other one gets up, to which he steps back.
 const CLEAR := 0.95
-## Upkick: range from the hips (m), earliest after the landing (s), push and stun.
+## Upkick: range from the hips (m), earliest after the landing (s), way he is kicked back (m) and stun (s).
 const UPKICK_RANGE := 1.2
 const UPKICK_AFTER := 0.5
-const UPKICK_PUSH := 2.6
+const UPKICK_PUSH := 0.6
 const UPKICK_STUN := 0.45
 const UPKICK_COOLDOWN := 1.2
 
