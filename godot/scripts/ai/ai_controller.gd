@@ -98,6 +98,8 @@ const GROUND_RESERVE_MUL := 1.0
 ## On the ground it acts less often the closer its stamina is to the reserve: action weights
 ## x clamp((stamina - reserve) / FRESH_RANGE, 0, 1) (the idle weight stays), so it rests.
 const FRESH_RANGE := 25.0
+## Chance to cover up against a clinch strike it has read completely (x the level's `read`).
+const REPEAT_BLOCK := 0.85
 ## Share of its transition after which it presses a planned follow-up.
 const CHAIN_AT := 0.6
 ## Blocks a transition less often while hurt / while covering up from strikes.
@@ -994,7 +996,7 @@ func _lets_up() -> bool:
 
 
 ## Cover up against a grapple strike (clinch or ground) it sees start, by the level's chance.
-func _watch_grapple_strike(p: int) -> void:
+func _watch_grapple_strike(p: int, os: FighterCombatState = null) -> void:
 	var pa := _pgact[p]
 	var pt := _pgtime[p]
 	_g_strike_seen = false
@@ -1003,7 +1005,12 @@ func _watch_grapple_strike(p: int) -> void:
 			_seen_gact = pa
 			_g_strike_seen = true
 			var def: Dictionary = GrappleData.STRIKES[pa]
-			if _rng.randf() < float(params.ground_block):
+			var chance: float = params.ground_block
+			if os and os.repeat_id == pa:
+				# In the clinch: one he keeps repeating is read.
+				chance = lerpf(chance, REPEAT_BLOCK, float(params.read)
+						* clampf((os.repeat_count - StrikeSystem.REPEAT_FREE) / 3.0, 0.0, 1.0))
+			if _rng.randf() < chance:
 				_g_block_timer = maxf(_g_block_timer, float(def.windup) - pt + 0.12)
 	else:
 		_seen_gact = &""
@@ -1140,7 +1147,7 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 				return
 	else:
 		_seen_takedown = false
-	_watch_grapple_strike(p)
+	_watch_grapple_strike(p, os)
 	if busy or _block_transition(cmd, s, p, style.clinch.deny):
 		return
 	if _lets_up():

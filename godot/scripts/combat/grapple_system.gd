@@ -912,7 +912,16 @@ func _start_strike(i: int, id: StringName) -> void:
 		return
 	var d: Dictionary = GrappleData.STRIKES[id]
 	_start(i, id, float(d.windup) + float(d.recovery), _dt)
-	_spend(_c[i].combat, GrappleData.STRIKE_COST)
+	var s: FighterCombatState = _c[i].combat
+	var stale := 0
+	if state == &"clinch":
+		# The same one over and over gets weaker and costs more, like on the feet.
+		s.repeat_count = s.repeat_count + 1 if id == s.repeat_id else 1
+		s.repeat_id = id
+		s.repeat_age = 0.0
+		stale = clampi(s.repeat_count - StrikeSystem.REPEAT_FREE, 0, StrikeSystem.STALE_MAX)
+	s.stale = stale
+	_spend(s, GrappleData.STRIKE_COST * (1.0 + StrikeSystem.STALE_COST * stale))
 
 
 # ------------------------------------------------------------------------------
@@ -1114,6 +1123,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var damage := base * FighterAttributes.attribute_modifier(float(att_c.attributes.punch_power)) \
 			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.curve(StaminaSystem.POWER, s.stamina) \
 			* float(GrappleData.POSITION_STRIKE_MUL.get(state, 1.0))
+	if state == &"clinch":
+		damage *= StrikeSystem.stale_damage_factor(s.stale)
 	if cage >= 0:
 		damage *= GrappleData.PINNED_STRIKE_MUL if i == cage else GrappleData.PRESS_STRIKE_MUL
 	if j != top and (state == &"guard" or state == &"half_guard"):
