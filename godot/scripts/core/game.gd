@@ -3,7 +3,7 @@ extends Node3D
 ## Composition root: arena, environment, camera, fighters, combat, HUD, fixed-step loop.
 ## Simulation runs in _physics_process (60 Hz); rendering interpolates in _process.
 
-const START_SEPARATION := 3.0
+const START_SEPARATION := FightManager.START_SEPARATION
 ## Crowd excitement at rest (0..1); hard hits raise it, then it settles back.
 const CROWD_IDLE := 0.25
 ## KO slow motion: time scale, real seconds at that scale, then real seconds to ramp back.
@@ -14,8 +14,14 @@ const SLOWMO_RAMP := 0.6
 ## + 0.6 s ramp), near the end of the 2.5 s finish push-in. The strip sits in the lower third
 ## (FightBanner.RESULT_BOTTOM), so it never covers the faces in the finish shot.
 const RESULT_DELAY := 2.2
+## A decision has no finish to look at: the result comes as the winner raises his arms.
+const DECISION_DELAY := 1.4
 ## Demo mode (AI vs AI): seconds after the result before the next fight starts.
 const DEMO_REMATCH_DELAY := 4.0
+## Demo mode: nobody is there to end the break, it goes on by itself after this long (s).
+const DEMO_BREAK := 7.0
+## The fight behind the title (no HUD) is one long round (s): no bell, no breaks.
+const TITLE_ROUND := 3600.0
 
 ## Hit-stop: a clean hit freezes both fighters for a few steps, by damage, so it lands with
 ## weight. Presentation only (the simulation pauses, its results do not change); presses made
@@ -29,8 +35,10 @@ const HITSTOP_MIN := 1.0
 const HITSTOP_MAX := 7.0
 const HITSTOP_HURT := 7
 const HITSTOP_KNOCKDOWN := 9
-## Tremble of the fighter who was hit during the freeze (m).
-const HITSTOP_TREMBLE := 0.012
+## Tremble of the fighter who was hit during the freeze: metres per step of the freeze still to
+## come, so a hard hit (long freeze) shakes more and the tremble dies away; radians per second.
+const HITSTOP_TREMBLE := 0.0016
+const HITSTOP_TREMBLE_RATE := 110.0
 
 const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
@@ -61,6 +69,8 @@ var perf: PerfOverlay
 var red: Fighter
 var blue: Fighter
 var combat := CombatSystem.new()
+## Rounds, clock, breaks and judges.
+var rounds := FightManager.new()
 var combat_stats := { "hits": 0, "blocked": 0 }
 var sim_time := 0.0
 var step_count := 0
@@ -97,6 +107,7 @@ var _hitstop_wait := 0
 ## Drawn at the exact impact state until the next simulation step runs.
 var _frozen := false
 var _hit_victim: Fighter = null
+var _tremble_time := 0.0
 var _render_time := 0.0
 var _crowd_hype := CROWD_IDLE
 var _benchmark: Benchmark
@@ -104,6 +115,8 @@ var _slowmo_start_us := -1
 var _result_at_us := -1
 var _finish := ""
 var _fight_seed := 0
+## `-- --round-seconds=N`: short rounds for testing, instead of the length set in the menu.
+var _round_seconds := 0.0
 var _demo_rematch_us := -1
 ## Phase 6: title, fighter select, pause and results menus (absent in smoke / benchmark runs).
 var menu: MainMenu
@@ -114,6 +127,9 @@ const RESULTS_MENU_DELAY := 3.5
 
 func _ready() -> void:
 	InputSetup.register_actions()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--round-seconds="):
+			_round_seconds = maxf(0.0, arg.get_slice("=", 1).to_float())
 
 	environment_node = ArenaEnvironment.new()
 	add_child(environment_node)
@@ -182,31 +198,33 @@ func _setup_menu() -> void:
 		_update_pads()
 		if lvl >= 0:
 			set_ai_level(lvl)
-		set_fighters(r, b)
-		hud.visible = true)
+		hud.visible = true
+		set_fighters(r, b))
 	menu.demo_requested.connect(func() -> void:
 		get_tree().paused = false
+		hud.visible = true
 		set_demo(true)
-		reset_fight()
-		hud.visible = true)
+		reset_fight())
 	menu.pause_requested.connect(func() -> void:
 		Engine.time_scale = 1.0
+		menu.set_pause_info(_round_line())
+		hud.cover_break()
 		get_tree().paused = true)
 	menu.resume_requested.connect(func() -> void: get_tree().paused = false)
 	menu.rematch_requested.connect(func() -> void:
 		get_tree().paused = false
-		reset_fight()
-		hud.visible = true)
+		hud.visible = true
+		reset_fight())
 	menu.main_menu_requested.connect(func() -> void:
 		get_tree().paused = false
+		hud.visible = false
 		set_demo(true)
-		reset_fight()
-		hud.visible = false)
+		reset_fight())
 	menu.quit_requested.connect(func() -> void: get_tree().quit())
+	hud.visible = false
 	set_demo(true)
 	reset_fight()
 	menu.show_title()
-	hud.visible = false
 
 
 func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
@@ -219,9 +237,9 @@ func set_fighters(p_red_id: StringName, p_blue_id: StringName) -> void:
 		if f:
 			f.queue_free()
 	red = Fighter.new()
-	red.setup(FighterAttributes.ARCHETYPES[red_id], &"red")
+	red.setup(FighterAttributes.for_corner(red_id, &"red", blue_id), &"red")
 	blue = Fighter.new()
-	blue.setup(FighterAttributes.ARCHETYPES[blue_id], &"blue")
+	blue.setup(FighterAttributes.for_corner(blue_id, &"blue", red_id), &"blue")
 	add_child(red)
 	add_child(blue)
 	hitbox_view.fighters = [red, blue]
@@ -273,6 +291,16 @@ func reset_fight() -> void:
 	combat.reset(red, blue, _fight_seed)
 	combat.grapple.cage_inradius = Arena.CAGE_INRADIUS
 	reset_positions()
+	rounds.round_seconds = FightManager.ROUND_SECONDS
+	if not hud.visible:
+		rounds.round_seconds = TITLE_ROUND
+	elif _round_seconds > 0.0:
+		rounds.round_seconds = _round_seconds
+	elif menu:
+		rounds.round_seconds = menu.settings.round_minutes * 60.0
+	rounds.reset()
+	hud.hide_break()
+	banner.show_callout("ROUND 1", "%s against %s" % [_short_name(red), _short_name(blue)], FightBanner.TEXT)
 
 
 func reset_positions() -> void:
@@ -301,6 +329,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed(&"reset_fight"):
 		reset_fight()
+	elif not rounds.live() and _starts_round(event):
+		rounds.skip()
 	elif event is InputEventKey and event.pressed and (event as InputEventKey).keycode == KEY_F2:
 		set_demo(ai_red == null)
 		reset_fight()
@@ -339,6 +369,17 @@ func _unhandled_input(event: InputEvent) -> void:
 						id = PadInput.SPECIALS.get(id, id)
 					blue.commands.strike = id
 					return
+
+
+## Enter, ✕ or a click ends the break. Not Space: that is the guard, often still held.
+static func _starts_round(event: InputEvent) -> bool:
+	if not event.is_pressed():
+		return false
+	if event is InputEventKey:
+		return (event as InputEventKey).keycode in [KEY_ENTER, KEY_KP_ENTER]
+	if event is InputEventJoypadButton:
+		return (event as InputEventJoypadButton).button_index == JOY_BUTTON_A
+	return event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
 
 
 ## Direction keys as CombatCommands.grapple_dir / deny (y up), &"" when none is held.
@@ -406,8 +447,9 @@ func _physics_process(dt: float) -> void:
 	pad1.poll()
 	pad2.poll()
 	_pad_menu(pad1)
+	var stopped := combat.fight_over or not combat.in_play
 	if ai_red:
-		ai_red.step(dt, red, blue, arena.bounds, red.intent, combat.fight_over)
+		ai_red.step(dt, red, blue, arena.bounds, red.intent, stopped)
 	else:
 		_write_intent(red, basis, px, py, Input.is_action_pressed(&"move_fast"))
 		red.commands.block = Input.is_action_pressed(&"block")
@@ -423,17 +465,20 @@ func _physics_process(dt: float) -> void:
 		blue.commands.body_level = Input.is_action_pressed(&"p2_body_level")
 		_apply_pad(pad2, blue, basis)
 	else:
-		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
+		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, stopped)
 	if not ai_red:
 		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
 		blue.commands.block = true
+	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
+	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 
+	# Between the rounds nobody takes commands.
+	rounds.pre_step(red, blue)
 	# Combat before movement: strike state machines, stamina, guard, movement modifiers.
 	combat.pre_step(dt, red, blue)
 
-	red.fixed_update(dt, blue)
-	blue.fixed_update(dt, red)
+	rounds.move(dt, red, blue)
 	for i in 2:
 		FighterMovement.separate_fighters(red.movement, blue.movement)
 		arena.bounds.constrain(red.movement)
@@ -444,21 +489,89 @@ func _physics_process(dt: float) -> void:
 	_audio_pos[0] = red.position
 	_audio_pos[1] = blue.position
 	stats.sample(red.combat, blue.combat)
+	stats.sample_control(dt, combat.grapple)
 	for e: CombatEvent in combat.events:
 		stats.record(e)
 		# Grapple strikes run inside GrappleSystem (no combat.strike to sample): count them here.
-		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and GrappleData.STRIKES.has(e.strike):
+		if (e.type == &"hit" or e.type == &"blocked") and e.attacker >= 0 and (GrappleData.STRIKES.has(e.strike) \
+				or FollowUpData.MOVES.has(e.strike)):
 			stats.corner(e.attacker).thrown += 1
 		_on_combat_event(e)
 	# After the events: a strike that connected this step gets no swoosh.
 	whiffs.step(0, red, blue, audio)
 	whiffs.step(1, blue, red, audio)
+	rounds.step(dt, combat, red, blue)
+	if rounds.event != &"":
+		_on_round_event()
+	elif ai_red and rounds.break_time >= DEMO_BREAK:
+		rounds.skip()
 	if _hitstop_next > 0:
 		if _hitstop_wait == 0:
 			_hitstop = _hitstop_next
 			_hitstop_next = 0
 			_frozen = true
 		_hitstop_wait -= 1
+
+
+## The bell, the cuts to the corners and back, and the decision (FightManager.event).
+func _on_round_event() -> void:
+	match rounds.event:
+		FightManager.BELL:
+			audio.bell(3 if rounds.last_round() else 1)
+			_crowd_hype = maxf(_crowd_hype, 0.8)
+			if rounds.saved >= 0:
+				var f := red if rounds.saved == 0 else blue
+				banner.show_callout("SAVED BY THE BELL", "%s makes it to the end of round %d" % [_short_name(f), rounds.round_no],
+						FightBanner.GOLD)
+			else:
+				banner.show_callout("END OF ROUND %d" % rounds.round_no, "", FightBanner.TEXT)
+		FightManager.BREAK:
+			hud.clear_events()
+			hud.show_break(rounds, red, blue, [_short_name(red), _short_name(blue)] as Array[String])
+			camera.reset()
+		FightManager.ROUND:
+			ai_blue.reset(AIDuel.round_seed(_fight_seed * 2, rounds.round_no))
+			if ai_red:
+				ai_red.reset(AIDuel.round_seed(_fight_seed * 2 + 1, rounds.round_no))
+			hints.reset()
+			whiffs.reset()
+			hud.hide_break()
+			camera.reset()
+			audio.bell(1)
+			banner.show_callout("FINAL ROUND" if rounds.last_round() else "ROUND %d" % rounds.round_no, "", FightBanner.TEXT)
+		&"decision":
+			_crowd_hype = 1.0
+			_finish = "%s  ·  %s" % [rounds.card.verdict_text(), "  ·  ".join(_judge_totals())]
+			_result_at_us = Time.get_ticks_usec() + int(DECISION_DELAY * 1e6)
+
+
+## "29–28" for each judge.
+func _judge_totals() -> PackedStringArray:
+	var out := PackedStringArray()
+	for j in Scorecard.JUDGES:
+		var s := rounds.card.total(j)
+		out.append("%d–%d" % [s.x, s.y])
+	return out
+
+
+## Round and time for the pause screen.
+func _round_line() -> String:
+	return "%s %d  ·  %s" % ["BREAK AFTER ROUND" if rounds.phase == FightManager.BREAK else "ROUND", rounds.round_no,
+			FightManager.clock_text(rounds.clock())]
+
+
+## Everything the results screen shows.
+func _results() -> Dictionary:
+	var d := stats.to_dict(combat.winner, combat.method, _finish, rounds.round_time, red_id, blue_id, rounds.round_no)
+	if combat.method == &"decision":
+		d.verdict = rounds.card.verdict_text()
+		d.judges = []
+		for j in Scorecard.JUDGES:
+			var scores: Array[Vector2i] = []
+			for r in rounds.card.scored_rounds():
+				scores.append(rounds.card.round_score(r, j))
+			d.judges.append(scores)
+	return d
 
 
 ## The AI opponent is about to shoot (Easy announces it).
@@ -527,6 +640,8 @@ func _on_combat_event(e: CombatEvent) -> void:
 	var att := red if e.attacker == 0 else blue
 	var dfd := blue if e.attacker == 0 else red
 	var att_color := FightBanner.RED if e.attacker == 0 else FightBanner.BLUE
+	if e.type == &"hit" or e.type == &"blocked":
+		dfd.marks.on_hit(e, dfd.combat)
 	match e.type:
 		&"hit":
 			combat_stats.hits += 1
@@ -558,8 +673,13 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held":
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held", &"turn":
 			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
+		&"cage":
+			hud.show_combat_event(e, att.corner)
+			camera.shake(0.2)
+			_crowd_hype = maxf(_crowd_hype, 0.4)
+			(pad2 if e.attacker == 0 else pad1).rumble(0.4, 0.3, 0.15)
 		&"denied":
 			hud.show_combat_event(e, att.corner)
 			if e.counter:
@@ -574,11 +694,11 @@ func _on_combat_event(e: CombatEvent) -> void:
 			_rumble_slam(e)
 		&"choke":
 			hud.show_combat_event(e, att.corner)
-			banner.show_callout("CHOKE", "%s sinks in the rear-naked choke" % _short_name(att), att_color)
+			banner.show_callout("SUBMISSION", "%s locks in the %s" % [_short_name(att), GrappleData.sub_name(e.strike).to_lower()], att_color)
 			_crowd_hype = 1.0
 		&"submission":
 			_crowd_hype = 1.0
-			_finish = "Rear-naked choke"
+			_finish = GrappleData.sub_name(e.strike)
 			audio.bell(3)
 			_start_finish_slowmo()
 			camera.play_finish(&"submission", att.position, dfd.position)
@@ -616,6 +736,8 @@ const GRAPPLE_FINISH := {
 static func _finish_name(e: CombatEvent) -> String:
 	if StrikeData.STRIKES.has(e.strike):
 		return String(StrikeData.STRIKES[e.strike].name)
+	if FollowUpData.MOVES.has(e.strike):
+		return String(FollowUpData.MOVES[e.strike].name)
 	return String(GRAPPLE_FINISH.get(e.strike, "Knockout"))
 
 
@@ -637,27 +759,29 @@ func _update_slowmo() -> void:
 	if _results_menu_us >= 0 and Time.get_ticks_usec() >= _results_menu_us:
 		_results_menu_us = -1
 		banner.clear()
-		menu.show_results(stats.to_dict(combat.winner, combat.method, _finish, combat.fight_time, red_id, blue_id))
-	if _slowmo_start_us < 0:
-		return
+		menu.show_results(_results())
 	var now := Time.get_ticks_usec()
-	var t := float(now - _slowmo_start_us) / 1e6
-	if t < SLOWMO_HOLD:
-		Engine.time_scale = SLOWMO_SCALE
-	elif t < SLOWMO_HOLD + SLOWMO_RAMP:
-		Engine.time_scale = lerpf(SLOWMO_SCALE, 1.0, (t - SLOWMO_HOLD) / SLOWMO_RAMP)
-	else:
-		Engine.time_scale = 1.0
+	if _slowmo_start_us >= 0:
+		var t := float(now - _slowmo_start_us) / 1e6
+		if t < SLOWMO_HOLD:
+			Engine.time_scale = SLOWMO_SCALE
+		elif t < SLOWMO_HOLD + SLOWMO_RAMP:
+			Engine.time_scale = lerpf(SLOWMO_SCALE, 1.0, (t - SLOWMO_HOLD) / SLOWMO_RAMP)
+		else:
+			Engine.time_scale = 1.0
+			_slowmo_start_us = -1
 	if _result_at_us >= 0 and now >= _result_at_us:
 		_result_at_us = -1
 		if ai_red:
 			_demo_rematch_us = now + int(DEMO_REMATCH_DELAY * 1e6)
 		elif menu:
 			_results_menu_us = now + int(RESULTS_MENU_DELAY * 1e6)
+		if combat.winner < 0:
+			banner.show_result(&"draw", "", FightBanner.GOLD, _finish, 0.0)
+			return
 		var w := red if combat.winner == 0 else blue
-		banner.show_result(combat.method, String(w.def.name), FightBanner.RED if combat.winner == 0 else FightBanner.BLUE, _finish, combat.fight_time)
-	if t >= SLOWMO_HOLD + SLOWMO_RAMP and _result_at_us < 0:
-		_slowmo_start_us = -1
+		banner.show_result(combat.method, String(w.def.name), FightBanner.RED if combat.winner == 0 else FightBanner.BLUE,
+				_finish, rounds.round_time, rounds.round_no)
 
 
 func _write_intent(f: Fighter, b: PackedFloat32Array, sx: float, sy: float, fast: bool) -> void:
@@ -677,11 +801,26 @@ var _drawn_impact := false
 func _render_frozen(delta: float) -> void:
 	if not _drawn_impact:
 		_drawn_impact = true
+		_tremble_time = 0.0
 		red.render_update(1.0, delta)
 		blue.render_update(1.0, delta)
 		body_collision.resolve(red.visual, blue.visual, delta)
 	if is_instance_valid(_hit_victim):
-		_hit_victim.visual.position = Vector3(sin(_render_time * 110.0) * HITSTOP_TREMBLE, 0.0, 0.0)
+		var striker := blue if _hit_victim == red else red
+		var away := _hit_victim.position - striker.position
+		_hit_victim.visual.global_position = _hit_victim.global_position \
+				+ tremble(_hitstop, _tremble_time, camera.global_transform.basis.x, away)
+		# Real time: in the slow motion of a knockout it stays a tremble instead of a sway.
+		_tremble_time += delta / Engine.time_scale
+
+
+## Offset of the fighter who was hit: along the mat and sideways in the picture (towards the
+## camera nobody sees it), first away from the striker.
+static func tremble(steps_left: int, t: float, screen_right: Vector3, away: Vector3) -> Vector3:
+	var side := Vector3(screen_right.x, 0.0, screen_right.z).normalized()
+	if side.dot(away) < 0.0:
+		side = -side
+	return side * cos(t * HITSTOP_TREMBLE_RATE) * HITSTOP_TREMBLE * (steps_left + 1)
 
 
 func _process(delta: float) -> void:
@@ -708,15 +847,44 @@ func _process(delta: float) -> void:
 	audio.set_crowd_hype(_crowd_hype)
 	arena.update_visual(_render_time)
 	hud.update_combat(red, blue, Time.get_ticks_msec())
+	hud.update_round(rounds)
+	hud.update_break(rounds, red, blue, ai_red == null, delta)
 	var top_corner: StringName = &""
 	if g.state != &"" and g.top >= 0:
 		top_corner = &"red" if g.top == 0 else &"blue"
+	if g.cage >= 0:
+		top_corner = &"blue" if g.cage == 0 else &"red"  # the one who presses
 	# Keep the meter full at the tap (the choke is released when the fight ends).
-	hud.update_grapple(g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
+	hud.update_grapple(&"cage" if g.cage >= 0 else g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0,
+			GrappleData.sub_name(g.sub), g.sub_by == g.top)
 	var hint: StringName = &""
-	if not ai_red and not combat.fight_over:
+	if not ai_red and not combat.fight_over and rounds.live():
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
 	hud.set_hint(hint, _on_pad and pad1.connected())
-	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over,
+	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over and rounds.live(),
 			camera.unproject_position((red.position + blue.position) * 0.5 + Vector3(0.0, 0.3, 0.0)),
 			red.combat, blue.combat, (0 if ai_red else 1) | (2 if p2_manual else 0), delta)
+
+
+## Held push of each fighter in the clinch: on the screen and on the mat (_clinch_push), and how far
+## the stick has to turn (rad) to count as a new direction.
+const PUSH_NEW := 0.5
+var _push_stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+var _push_world: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+
+
+## Where fighter i pushes in the clinch (CombatCommands.push). The camera swings round to the side
+## of the pair as it turns: a player's direction stays the one it was on the mat when he pushed
+## the stick that way, otherwise holding it would lead the pair in a circle.
+func _clinch_push(i: int, f: Fighter, basis: PackedFloat32Array, player: bool) -> Vector2:
+	var world := Vector2(f.intent.x, f.intent.z)
+	if not player:
+		return world
+	if world == Vector2.ZERO or combat.grapple.state != &"clinch":
+		_push_stick[i] = Vector2.ZERO
+		return world
+	var stick := Vector2(world.x * basis[0] + world.y * basis[1], world.x * basis[2] + world.y * basis[3])
+	if _push_stick[i] == Vector2.ZERO or absf(stick.angle_to(_push_stick[i])) > PUSH_NEW:
+		_push_stick[i] = stick
+		_push_world[i] = world.normalized()
+	return _push_world[i] * world.length()

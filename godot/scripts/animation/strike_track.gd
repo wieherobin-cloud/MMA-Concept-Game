@@ -20,6 +20,7 @@ var slopes: Array[PackedVector3Array] = []
 var contact := 0
 var fit := PackedVector4Array()
 var _fit_m := PackedVector4Array()
+var _limb := PackedInt32Array()
 
 
 func add(t: float, key: PackedVector3Array, fit_w := Vector4.ZERO) -> void:
@@ -38,6 +39,7 @@ func finish(limb: PackedInt32Array, speed: float) -> void:
 	var n := times.size()
 	var ch := keys[0].size()
 	slopes.clear()
+	_limb = limb
 	_fit_m.resize(n)
 	for i in n:
 		var m := PackedVector3Array()
@@ -68,8 +70,9 @@ static func _pchip(d0: float, d1: float, h0: float, h1: float) -> float:
 
 
 ## Writes the curve at time `t` into `out` (as many channels as the keys have) and returns the
-## fit weights.
-func sample(t: float, out: PackedVector3Array) -> Vector4:
+## fit weights. `stopped`: the limb does not run on past the contact at its own speed (a sole that
+## he stands against), it goes from rest into the follow-through.
+func sample(t: float, out: PackedVector3Array, stopped := false) -> Vector4:
 	var i := _at(t)
 	var h := times[i + 1] - times[i]
 	var x := clampf((t - times[i]) / h, 0.0, 1.0)
@@ -85,6 +88,9 @@ func sample(t: float, out: PackedVector3Array) -> Vector4:
 	var mb := slopes[i + 1]
 	for c in a.size():
 		out[c] = a[c] * h00 + ma[c] * h10 + b[c] * h01 + mb[c] * h11
+	if stopped and i == contact:
+		for c in _limb:
+			out[c] -= ma[c] * h10
 	return fit[i] * h00 + _fit_m[i] * h10 + fit[i + 1] * h01 + _fit_m[i + 1] * h11
 
 
