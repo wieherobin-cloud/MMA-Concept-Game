@@ -126,7 +126,7 @@ and can be stopped on the way:
 | action | who | direction | base time | chance if it is not blocked |
 | --- | --- | --- | --- | --- |
 | `&"advance"` | top | left / right | `ADVANCE_TIME` 1.0 s | `0.72 + (top skill - bottom skill) * 0.5 + 0.1 if the bottom covers up - 0.1 from guard`; mount → back (taking the back) also `+ (att(submission_attack) - 0.5) * 1.0` |
-| `&"escape"` | bottom | left / right | `ESCAPE_TIME` 1.0 s | `0.62 + (bottom skill - top skill) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.2 + 0.15 × top's att(submission_attack); never below `ESCAPE_MIN` 0.1 |
+| `&"escape"` | bottom | left / right | `ESCAPE_TIME` 1.0 s | `0.62 + (bottom skill - top skill) * 0.5 - POSITION_HOLD[state]` with hold: half_guard 0, side_control 0.05, mount 0.15, back 0.2 + 0.15 × top's att(submission_attack); never below `ESCAPE_MIN` 0.3 |
 | `&"sweep"` | bottom, guard or half guard | down | `SWEEP_TIME` 1.0 s | `0.5 + (bottom skill - top skill) * 0.5 + 0.1 from guard`; not within `SWEEP_COOLDOWN` 2 s after a successful sweep (either fighter) |
 | `&"getup"` | bottom, guard only | up | `GETUP_TIME` 1.1 s | `0.6 + (att(takedown_defense) - opp.att(ground_control)) * 0.5 - (opp.att(submission_attack) - 0.5) * 0.3` (getting up under a submission specialist risks the back) |
 
@@ -187,9 +187,9 @@ recovering.
 **Rear-naked choke** (`&"advance"` or `&"takedown"` by top in `&"back"`):
 1. **Sink in:** action `&"choke_sink"` for `0.6 × (1.3 - 0.5 × att(submission_attack))` s (BJJ 0.49 s, wrestler 0.59 s). Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8 + (att(submission_attack) - 0.5) * 0.4`, −0.2 if the bottom held block during the sink.
 2. **Failure:** nothing happens. Choke cooldown 3 s.
-3. **Success:** the choke is locked (`choke_active`, `choke` = 0.15).
-   - `choke` rises by `0.13 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block, × `StaminaSystem.GRIP` of the top's stamina (0.95 at 25, 0.5 at 0).
-   - Each bottom `&"advance"` press (hand fighting) lowers it by `0.03 × (0.4 + att(submission_defense))` and costs the bottom 2 stamina.
+3. **Success:** the choke is locked (`choke_active`, `choke` = 0.22).
+   - `choke` rises by `0.18 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block, × `StaminaSystem.GRIP` of the top's stamina (0.95 at 25, 0.5 at 0).
+   - Each bottom `&"advance"` press (hand fighting) lowers it by `0.042 × (0.4 + att(submission_defense))` × `StaminaSystem.GRIP` of the bottom's stamina and costs the bottom 2.8 stamina.
    - The top loses 2 stamina per second while choking.
    - `choke ≥ 1` → **tap**: `fight_over`, `method = &"submission"`, winner = top.
    - `choke ≤ 0`, or the top's stamina reaches 0 → the choke is broken. Stay in `&"back"`, choke cooldown 4 s, top −10 stamina.
@@ -339,7 +339,7 @@ FighterCombatState.get_anim_state(out, alpha) — fills the Phase 5 fields. The 
 - **BJJ.** Clinches and trips, or shoots less often. Pulls for the ground. Climbs the ladder to the back and chokes. On the bottom: sweeps from guard often.
 - **Striker.** Sprawls on a seen shoot (chance by level) and breaks the clinch fast. Gets up or escapes at once when on the bottom. Never shoots, except as a follow-up on a downed opponent at Hard.
 - **All styles.**
-  - Position duel (`AIStyles.LEVELS`, Easy / Normal / Hard): blocks a transition it sees with chance 0.12 / 0.45 / 0.8 (scaled per style, ×0.6 when hurt), takes the wrong direction in 0.25 / 0.15 / 0.05 of the cases, presses a follow-up with 0 / 0.25 / 0.5 and works at a pace of 0.65 / 0.9 / 1.0. `ground_iq` decides how often it uses a counter window, goes when the opponent is off balance and picks the side that is not blocked.
+  - Position duel (`AIStyles.LEVELS`, Easy / Normal / Hard): blocks a transition it sees with chance 0.12 / 0.35 / 0.5 (scaled per style, ×0.6 when hurt), takes the wrong direction in 0.25 / 0.15 / 0.05 of the cases, presses a follow-up with 0 / 0.15 / 0.5 and works at a pace of 0.65 / 0.9 / 1.0. `ground_iq` decides how often it uses a counter window, goes when the opponent is off balance and picks the side that is not blocked.
   - Choke defence presses: Easy 3, Normal 5, Hard 7 per second. Holds block while choked.
   - Covers up on the bottom when hurt.
   - Uses `&"advance"` on a downed opponent when the style likes the ground.

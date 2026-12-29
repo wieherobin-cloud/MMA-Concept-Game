@@ -565,7 +565,7 @@ func test_draw_has_no_winner() -> void:
 func test_a_fight_goes_to_the_judges() -> void:
 	# How a fight ends is up to the damage rules: take the first of these that nobody finishes.
 	for seed in range(7000, 7012):
-		var d := AIDuel.new(&"striker", 0, &"striker", 0, seed)
+		var d := AIDuel.new(&"bjj", 0, &"bjj", 0, seed)
 		var w := d.run_rounds()
 		if d.combat.method != &"decision":
 			continue

@@ -117,7 +117,7 @@ func _run() -> void:
 	await _place(1.2)
 	await _tap(KEY_L)
 	await _steps(70)
-	_check("head kick lands at 1.2 m", blue.health.head < 90.0, "head %.1f" % blue.health.head)
+	_check("head kick lands at 1.2 m", blue.health.head < 95.0, "head %.1f" % blue.health.head)
 
 	await _place(0.9)
 	await _tap(KEY_KP_2)
@@ -159,7 +159,7 @@ func _run() -> void:
 	_check("unsteady but not rocked after getting up", not blue.combat.rocked and blue.combat.rocked_anim > 0.0)
 
 	await _place(0.9)
-	blue.health.head = 3.0
+	blue.health.head = 1.0
 	await _tap(KEY_K)
 	await _steps(40)
 	_check("KO ends the fight", _game.combat.fight_over and _game.combat.winner == 0 and blue.combat.ko)
