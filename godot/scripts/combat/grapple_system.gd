@@ -1071,7 +1071,8 @@ func _step_pair(dt: float) -> void:
 		var bc: CombatCommands = _c[1 - t].commands
 		# Hand fighting (pre_step) may already have broken it this step.
 		if choke > 0.0:
-			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) * dt
+			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) \
+					* StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * dt
 			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * dt)
 			ts.regen_delay = StaminaSystem.REGEN_DELAY
 		if choke >= 1.0:

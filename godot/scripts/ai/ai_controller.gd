@@ -448,6 +448,12 @@ func _throw(cmd: CombatCommands, id: StringName, body: bool) -> void:
 const READ_ATTACK := 0.45
 
 
+## Below its reserve it only defends and gets its breath back, also when there is a chance to
+## answer: swinging with an empty tank would keep it empty.
+func _winded(s: FighterCombatState) -> bool:
+	return s.stamina < float(style.stamina_reserve)
+
+
 ## React to the opponent's strikes as it perceives them.
 ## Made a strike miss: answer inside the counter window.
 func _counter_window(s: FighterCombatState, d: float) -> void:
@@ -457,7 +463,7 @@ func _counter_window(s: FighterCombatState, d: float) -> void:
 	if _window_seen:
 		return
 	_window_seen = true
-	if _rng.randf() >= maxf(float(params.counter), float(params.read) * 0.7):
+	if _rng.randf() >= maxf(float(params.counter), float(params.read) * 0.7) or _winded(s):
 		return
 	var k := _rng.randi() % _counter_combos.size()
 	if d > AIStyles.reach((style.counters as Array)[k], false):
@@ -480,7 +486,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 			# The strike is over: stop covering up / stepping out.
 			_block_timer = 0.0
 			_evade_timer = 0.0
-			if s.strike == &"" and state != &"defend" and not DamageSystem.incapacitated(s) \
+			if s.strike == &"" and state != &"defend" and not DamageSystem.incapacitated(s) and not _winded(s) \
 					and _rng.randf() < maxf(float(params.counter), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
 				var k := _rng.randi() % _counter_combos.size()
 				var c: StringName = (style.counters as Array)[k]
@@ -508,7 +514,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	# A strike repeated over and over is read, not only reacted to.
 	var habit := clampi(os.repeat_count - StrikeSystem.REPEAT_FREE, 0, 3) if os.repeat_id == st else 0
 	var read := float(params.read) * habit / 3.0
-	if habit >= 2 and _rng.randf() < read * READ_ATTACK:
+	if habit >= 2 and _rng.randf() < read * READ_ATTACK and not _winded(s):
 		# Read it completely: does not cover up but beats him to it.
 		if state == &"outside":
 			_pick_combo(style.combos)
@@ -524,7 +530,8 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 		_block_timer = maxf(_block_timer, remaining + 0.15)
 		_seen_blocked = true
 		_abort_attack()
-	elif r < block_p + evade_p and not body and def.zone == &"head" and _rng.randf() < maxf(float(params.slip), read):
+	elif r < block_p + evade_p and not body and def.zone == &"head" and not _winded(s) \
+			and _rng.randf() < maxf(float(params.slip), read):
 		# Head movement: off the line just before the strike arrives. What it sees is
 		# `reaction` old, so against a fast punch this is late and only meets the next one.
 		_slip_kind = _slip_for(def)

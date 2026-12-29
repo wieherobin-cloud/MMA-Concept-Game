@@ -7,7 +7,7 @@ extends RefCounted
 ##   under 50  tired: a little less behind strikes, leaps, takedowns and moves on the ground
 ##   under 25  out of breath: strikes are slower and no longer flow into combinations, the feet get
 ##             going more slowly, the breath comes back later and more slowly, the guard sinks
-##   under 10  empty: half the power, hardly a sprint left, short leaps, weak takedowns
+##   under 10  empty: half the power, hardly a sprint left, short leaps, weak takedowns and chokes
 ## Nothing is ever switched off: at 0 stamina every action still works, only slower and weaker.
 ##
 ## Nobody can be emptied by many light strikes: what a strike takes out of the defender's tank
@@ -27,6 +27,8 @@ const POWER: Array[float] = [1.0, 0.85, 0.65, 0.5]
 const STRIKE_TIME: Array[float] = [1.0, 1.0, 1.2, 1.4]
 ## Leaps, takedowns, moves on the ground.
 const BURST: Array[float] = [1.0, 0.9, 0.7, 0.4]
+## Squeeze of a choke.
+const GRIP: Array[float] = [1.0, 0.95, 0.75, 0.5]
 ## Extra speed of the fast movement (0 = walking speed).
 const SPRINT: Array[float] = [1.0, 1.0, 0.6, 0.0]
 ## Acceleration and top speed of the feet.
