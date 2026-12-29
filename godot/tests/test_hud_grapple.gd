@@ -56,6 +56,7 @@ func test_grapple_bindings() -> void:
 
 func test_grapple_label_text() -> void:
 	assert_eq(Hud.grapple_label(&"clinch", &"red"), "CLINCH")
+	assert_eq(Hud.grapple_label(&"cage", &"red"), "CAGE  ·  RED")
 	assert_eq(Hud.grapple_label(&"takedown", &"blue"), "TAKEDOWN")
 	assert_eq(Hud.grapple_label(&"guard", &"red"), "GUARD  ·  RED TOP")
 	assert_eq(Hud.grapple_label(&"mount", &"blue"), "MOUNT  ·  BLUE TOP")
@@ -282,3 +283,24 @@ func test_ground_duel_view() -> void:
 		for d: StringName in [&"left", &"right", &"up", &"down"]:
 			assert_true(Rect2(0, 0, 1920, 1080).grow(-GroundDuelView.ARROW).has_point(v.spot(d)), "%s at %s" % [d, c])
 	h.free()
+
+
+func test_clinch_hints_follow_the_fence_and_the_turn() -> void:
+	var me := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"striker"].attributes)
+	var op := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"striker"].attributes)
+	for s: FighterCombatState in [me, op]:
+		s.g_state = &"clinch"
+	me.g_role = &"control"
+	op.g_role = &"held"
+	assert_eq(GrappleHints.hint(me, op, false), &"clinch")
+	assert_eq(GrappleHints.hint(op, me, false), &"clinch_held")
+	me.g_cage = &"pressing"
+	op.g_cage = &"pinned"
+	assert_eq(GrappleHints.hint(me, op, false), &"cage_press")
+	assert_eq(GrappleHints.hint(op, me, false), &"cage_pinned")
+	op.g_action = &"turn"
+	op.g_dir = &"left"
+	op.g_open = true
+	assert_eq(GrappleHints.hint(me, op, false), &"block_left")
+	for id: StringName in [&"clinch", &"clinch_held", &"cage_press", &"cage_pinned"]:
+		assert_true(Hud.HINTS.has(id), id)
