@@ -240,6 +240,8 @@ static func impact_for(strike: StringName, zone: StringName, damage: float, coun
 
 
 static func _is_kick(strike: StringName) -> bool:
+	if FollowUpData.MOVES.has(strike):
+		return FollowUpData.MOVES[strike].kind == &"kick"
 	return StrikeData.STRIKES.has(strike) and StrikeData.STRIKES[strike].kind == &"kick"
 
 

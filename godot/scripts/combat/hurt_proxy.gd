@@ -140,7 +140,13 @@ const T_FLAT := T_STUN + 3 * HIT_VARS
 ## Face-down KO (fall_kind front + ko: DownPoses V_FACE_KO, e.g. a head KO while doubled over
 ## or stunned): + 0 / 1 fall (fall_side < 0 / >= 0), + 2 / 3 lying (same sides).
 const T_FACE_KO := T_FLAT + 1
-const TRACKS := T_FACE_KO + 4
+## A knockdown from the start of the fall until he lies still, one timeline (s since it began) per way
+## of falling, for striking him (FollowUpSystem): + 0..2 on the back (side bins), 3 / 4 body shot (left /
+## right), 5 on one knee (head shot, forwards), 6 / 7 leg gave way (lead / rear).
+const T_MAT := T_FACE_KO + 4
+const MATS := 8
+const MAT_LEN := 2.2
+const TRACKS := T_MAT + MATS
 
 const HOLD_STATES: Array[StringName] = [&"clinch", &"guard", &"half_guard", &"side_control", &"mount", &"back"]
 const FREE_ACTIONS: Array[StringName] = [&"clinch_reach", &"whiff", &"shoot", &"sprawl", &"stuffed", &"dive"]
@@ -232,6 +238,28 @@ static func _side_bins(side: float) -> Vector3:
 	if sd < 0.0:
 		return Vector3(0, 1, sd + 1.0)
 	return Vector3(1, 2, sd)
+
+
+## Body-frame points (`body`) of a fighter `since` s after he began to fall.
+func on_the_mat(c: Variant, since: float) -> bool:
+	var b := bank()
+	if b.count.is_empty():
+		return false
+	var s: FighterCombatState = c.combat
+	var base := arch_index(c.attributes) * TRACKS + T_MAT
+	if s.fall_kind != &"front":
+		var sb := _side_bins(s.fall_side)
+		_sample(b, base + int(sb.x), since, body)
+		_sample(b, base + int(sb.y), since, _tmp)
+		_mix(_tmp, sb.z)
+		return true
+	var k := 5
+	if s.down_zone() == &"body":
+		k = 3 if s.fall_side >= 0.0 else 4
+	elif s.down_zone() == &"legs":
+		k = 6 + s.limp_leg
+	_sample(b, base + k, since, body)
+	return true
 
 
 ## Main (replacing) track of a non-standing fighter: Vector3(track, time, -1), or track -1

@@ -46,6 +46,13 @@ var idle_enabled := true
 var root_xf := Transform3D.IDENTITY
 var downs := DownPoses.new()
 var grapples := GrapplePoses.new()
+## Striking a downed fighter, and the reactions of the one on the mat (_on_the_mat).
+var follows := FollowPoses.new()
+var _fu_on := false
+var _mat_ko := false
+var _mat_hit := 0.0
+var _mat_seq := 0
+var _mat_cover := 0.0
 ## Dead blend on grapple changes (tests switch it off to check the contract blends alone).
 var grapple_dead_blend := true
 ## Lowest joint height (minus its body-part radius) of the last frame, for tests.
@@ -205,6 +212,7 @@ func setup(r: FighterRig, library: PoseLibrary, height_scale: float, time_seed: 
 		_ball_h[s] = bo.y
 	downs.build(lib)
 	grapples.build(lib, downs)
+	follows.build(lib)
 	hit_reactions.setup(lib)
 	pose.assign(lib.stance)
 	_smp.resize(FighterPose.COUNT)
@@ -430,6 +438,13 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 			if _dn_x < DOWN_XFADE:
 				_dn_from.assign(_g_last)
 				_dn_from_world = _g_last_node * _g_last_root
+		elif anim.ko and not _mat_ko:
+			# Knocked out on the mat (or on the way down): goes limp from the pose he has.
+			_dn_fell = false
+			_dn_x = 0.0
+			_dn_from.assign(_g_last)
+			_dn_from_world = _g_last_node * _g_last_root
+		_mat_ko = anim.ko
 		_g_on = false
 		_g_fix_t = GRAPPLE_FIX_TIME
 		_was_down = true
@@ -468,6 +483,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 				_blend_from(_dn_from, p, w)
 				root_xf = GrapplePoses.blend_xf(_g_node.affine_inverse() * _dn_from_world, root_xf, w)
 				_dn_x += dt
+		_on_the_mat(dt, p, anim)
 		if anim.down_state != &"falling":
 			_reset_steps()
 		_keep_goals_above_floor(p)
@@ -479,6 +495,30 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_keep_in_cage(anim)
 		_drawn(p)
 		return
+
+	# 8b. Bent over a downed opponent.
+	if anim != null and anim.fu_stance != &"" and anim.grapple == &"" and _g_last_ok:
+		follows.evaluate(dt, anim, p, _g_last, _g_last_node, _g_node, not _fu_on, _height)
+		_fu_on = true
+		_g_on = false
+		_g_fix_t = GRAPPLE_FIX_TIME
+		_was_down = false
+		_reset_steps()
+		if anim.fu_strike != &"":
+			strike_limb = anim.fu_side + (2 if anim.fu_strike == &"fu_kick" else 0)
+			strike_drive = smoothstep(0.5, 1.0, anim.fu_time / maxf(anim.fu_windup, 0.01))
+		_keep_goals_above_floor(p)
+		rig.floor_on = true
+		rig.floor_plane = Plane(Vector3.UP, 0.0)
+		rig.apply(p)
+		rig.floor_on = false
+		_lift_root()
+		_drawn(p)
+		return
+	if _fu_on:
+		_fu_on = false
+		if anim == null or anim.grapple == &"":
+			_start_fix(p)
 
 	# 9. Grappling replaces the pose (standing layers added back by weight).
 	var g_on := anim != null and (anim.grapple != &"" or GrapplePoses.is_free_action(anim.grapple_action))
@@ -515,6 +555,44 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		rig.apply(p)
 		floor_clearance = 1.0
 		_drawn(p)
+
+
+## On the mat (FollowUpSystem): hands up in front of the head, the head knocked about by the strikes
+## that land, a kick up from the back.
+func _on_the_mat(dt: float, p: FighterPose, a: CombatAnimState) -> void:
+	var cover := a.block if a.down_state == &"down" and not a.ko else 0.0
+	_mat_cover += (cover - _mat_cover) * (1.0 - exp(-14.0 * dt))
+	if _mat_cover > 0.01:
+		downs.cover(p, _mat_cover)
+	if a.hit_seq != _mat_seq:
+		_mat_seq = a.hit_seq
+	# (The hit that dropped him belongs to the fall.)
+	var since := a.down_time + (DownPoses.FALL_TIME if a.down_state != &"falling" else 0.0)
+	if a.hit_zone != &"" and a.hit_age < 0.45 and a.hit_age < since - 0.02:
+		var e := _smooth(a.hit_age / 0.04) * exp(-maxf(a.hit_age - 0.04, 0.0) / 0.11) * (0.5 + a.hit_strength) \
+				* (0.35 if a.hit_blocked else 1.0)
+		if a.hit_zone == &"head":
+			var sg := signf(a.hit_side) if absf(a.hit_side) > 0.05 else 1.0
+			p.v[FighterPose.NECK_ROT] += Vector3(-0.12, -0.75 * sg, -0.35 * sg) * e
+			p.v[FighterPose.SPINE_ROT] += Vector3(0.05, -0.16 * sg, -0.08 * sg) * e
+		else:
+			p.v[FighterPose.SPINE_ROT] += Vector3(0.38, 0.0, 0.0) * e
+			p.v[FighterPose.NECK_ROT] += Vector3(0.3, 0.0, 0.0) * e
+	if a.fu_strike == &"fu_upkick" and a.opp_valid:
+		var u := a.fu_time / maxf(a.fu_windup, 0.01)
+		var back := clampf((a.fu_time - a.fu_windup) / maxf(a.fu_len - a.fu_windup, 0.01), 0.0, 1.0)
+		var inv := root_xf.affine_inverse()
+		var home: Vector3 = p.v[FighterPose.FOOT_R]
+		var hip := rig.fk_hip(p, 1)
+		var hip_w := root_xf * hip
+		var at := (a.opp_pos + Vector3(0.0, 0.98 * a.opp_height, 0.0)) / _height
+		at += (hip_w - at).normalized() * 0.17
+		var knee := hip_w + (at - hip_w).normalized() * 0.34
+		var h := home.lerp(inv * knee, _smooth(u / 0.5)) if u < 0.5 else (inv * knee).lerp(inv * at, _smooth((u - 0.5) / 0.5))
+		if u >= 1.0:
+			h = (inv * at).lerp(home, _smooth(back))
+		p.v[FighterPose.FOOT_R] = h
+		p.v[FighterPose.HIP_POS] += inv.basis * Vector3(0.0, 0.09, 0.0) * sin(PI * clampf(a.fu_time / maxf(a.fu_len, 0.01), 0.0, 1.0))
 
 
 ## Grapple pose: key pose from GrapplePoses + live standing layers + ground layers + the

@@ -120,6 +120,11 @@ const SCRAMBLE_BASE := 0.5
 const SCRAMBLE_MUL := 1.0
 const DIVE_RANGE := 2.0
 const DIVE_TIME := 0.5
+## Possible this long into the fall (s); the punch of a diving punch lands at this share of the way.
+const DIVE_FALL_AFTER := 0.3
+## (which then takes DIVE_PUNCH_LEN times as long: he settles after it).
+const DIVE_PUNCH_LEN := 1.25
+const DIVE_HIT := 0.72
 ## The one who dives covers the whole way himself: from further away it takes longer (mean speed, m/s).
 const DIVE_SPEED := 4.0
 ## A fighter dived on while he is on his knees lands on his back, his hips this far behind (m).

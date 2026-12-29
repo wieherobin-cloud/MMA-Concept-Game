@@ -165,6 +165,12 @@ DamageSystem.on_clean_hit(..., grounded := false, strike := &"", flush := 0.5)
 #   &"denied" (a transition was blocked; `counter` = timed) and &"held" (it failed by strength).
 ```
 
+`FollowUpSystem` (`combat.follow`) runs between the standing and the grapple rules: strikes at a fighter
+who falls or lies on the mat (docs/nachsetzen.md). While `fu_stance` is set it writes the attacker's
+`movement` (his step to the spot, `_place`); a downed fighter is pinned against the separation. Its
+results (fight_over, winner, method) are copied by CombatSystem like those of GrappleSystem. The dive
+itself belongs to GrappleSystem (`_dive`), its punch lands through `follow.land`.
+
 In every grapple state GrappleSystem writes `movement.x / z / yaw` itself (absolute), so the
 separation and cage constraint have no effect there. On the ground the fighter's root is the
 hips, not the feet.
@@ -641,6 +647,8 @@ from the real animator and skeleton. **Re-bake it after any change to the animat
   - walking deltas;
   - the older hit and body-hurt tracks (`body_hurt_time`);
   - downs and the face-down KO (`T_FACE_KO`);
+  - `T_MAT`: fall and lying per variant (back left / right, side, knee, all fours) over the time since
+    the fall began, for FollowUpSystem (`on_the_mat`);
   - grapple holds per state and role, takedowns, stand-up and the standing actions;
   - `T_FLAT`: the sprawled shooter, the GrapplePoses RX_FLATTEN partner reaction;
   - `T_HITS`: strike-specific HitReactions per strike, zone (or blocked) and variant. The

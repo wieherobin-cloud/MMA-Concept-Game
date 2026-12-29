@@ -13,6 +13,13 @@ const COMBOS: Array = [
 ]
 
 
+## name, fall side, kind, zone
+const FALLS: Array = [
+	["back", 0.0, &"back", &"head"], ["body", 1.0, &"front", &"body"], ["knee", 0.0, &"front", &"head"], ["fours", 0.0, &"front", &"legs"],
+]
+const FOLLOW: Array = [[&"cross", &"lead_hook"], [&"rear_hook", &"uppercut"], [&"elbow"], [&"body_kick"], [&"leg_kick"]]
+
+
 static func start(root: Node, red: StringName, blue: StringName, d: float, idle := true) -> PopProbe.Scene:
 	var s := PopProbe.Scene.new()
 	s.start(root, red, blue, &"probe", idle)
@@ -52,6 +59,21 @@ static func all() -> Dictionary:
 	o["dive_body_r"] = [3.2, 1.2, _knock_down.bind(-1.0, &"front", &"body"), _dive]
 	o["dive_flash"] = [3.2, 1.2, _knock_down.bind(0.0, &"front", &"head"), _dive]
 	o["dive_leg"] = [3.2, 1.2, _knock_down.bind(0.0, &"front", &"legs"), _dive]
+	# Striking him on the way down and on the mat: how he fell x strike keys, pressed one after the other.
+	for how: Array in FALLS:
+		for keys: Array in FOLLOW:
+			o["fu_%s_%s" % [how[0], "_".join(PackedStringArray(keys))]] = [3.0, 0.95,
+					_knock_down.bind(how[1], how[2], how[3]), _follow.bind(keys, 0.95)]
+			o["fall_%s_%s" % [how[0], "_".join(PackedStringArray(keys))]] = [2.2, 0.95,
+					_knock_down.bind(how[1], how[2], how[3]), _follow.bind(keys, 0.05)]
+	o["fu_cover"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_cover]
+	o["fu_upkick"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_upkick]
+	o["fu_ko"] = [3.0, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_ko]
+	for how: Array in FALLS:
+		o["dive_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(1.1)]
+		o["divefall_%s" % how[0]] = [2.6, 0.95, _knock_down.bind(how[1], how[2], how[3]), _follow_dive.bind(0.45)]
+	o["dive_ko"] = [2.6, 0.95, _knock_down.bind(0.0, &"back", &"head"), _follow_dive.bind(1.1, true)]
+	o["fu_ko_knees"] = [3.0, 0.95, _knock_down.bind(0.0, &"front", &"legs"), _follow_ko]
 	for role in 2:
 		for id: StringName in [&"jab", &"uppercut", &"leg_kick"]:
 			o["clinch_%s_%s" % [["control", "held"][role], id]] = [2.6, 0.85, _in_clinch, _clinch_strike.bind(role, id)]
@@ -139,6 +161,7 @@ static func _knock_down(s: PopProbe.Scene, side: float, kind: StringName, zone: 
 	c.fall_kind = kind
 	c.fall_side = side
 	c.last_hit_zone = zone
+	c.last_down_zone = zone
 	c.knockdowns = 1
 
 
@@ -156,3 +179,35 @@ static func _clinch_strike(s: PopProbe.Scene, r: Fighter, b: Fighter, role: int,
 		r.commands.grapple = &"clinch"
 	if s.at(1.4):
 		s.strike(r if role == 0 else b, id)
+
+
+## The next key as soon as the last strike has landed.
+static func _follow(s: PopProbe.Scene, r: Fighter, _b: Fighter, keys: Array, from: float) -> void:
+	var n: int = s._flags.get(&"n", 0)
+	if n < keys.size() and s.t >= from and (n == 0 or (r.combat.fu_landed and r.combat.fu_strike != &"")):
+		s.strike(r, keys[n])
+		s._flags[&"n"] = n + 1
+
+
+static func _follow_cover(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
+	b.commands.block = true
+	_follow(s, r, b, [&"cross", &"lead_hook", &"cross"], 1.1)
+
+
+static func _follow_upkick(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
+	_follow(s, r, b, [&"cross", &"cross"], 1.55)
+	if s.at(1.5):
+		s.strike(b, &"body_kick")
+
+
+static func _follow_ko(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:
+	if s.t > 1.0:
+		b.health.head = minf(b.health.head, 1.0)
+	_follow(s, r, b, [&"rear_hook"], 1.1)
+
+
+static func _follow_dive(s: PopProbe.Scene, r: Fighter, b: Fighter, at: float, ko := false) -> void:
+	if ko and s.t > at:
+		b.health.head = minf(b.health.head, 1.0)
+	if s.at(at):
+		s.strike(r, &"superman")

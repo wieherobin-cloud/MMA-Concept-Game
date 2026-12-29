@@ -53,8 +53,8 @@ extends RefCounted
 ##   gives way (knockdown, forwards); later clean hits on it knock down again, like the body.
 ## Knockdowns
 ##   Fall FALL_TIME s, lie down (head: DOWN_BASE + 0.08 s per daze point above the threshold,
-##   at most DOWN_MAX; body/legs: DOWN_BODY), get up GETUP_TIME s. A fighter on the
-##   ground cannot be hit and cannot act. After a head knockdown they get up unsteady but
+##   at most DOWN_MAX; body/legs: DOWN_BODY), get up GETUP_TIME s. Until he is getting up he can
+##   be struck on the way down and on the mat (FollowUpSystem); he can cover up or kick up. After a head knockdown they get up unsteady but
 ##   no longer rocked (daze GETUP_DAZE x the rocked threshold, recovering after
 ##   GETUP_DAZE_DELAY s).
 ##   For GETUP_GUARD s after getting up nothing knocks him down again (a head hit rocks him
@@ -510,6 +510,7 @@ static func _fall(s: FighterCombatState, kind: StringName) -> void:
 	s.body_hurt = 0.0
 	s.stun = 0.0
 	_enter(s, &"falling")
+	s.last_down_zone = s.last_hit_zone
 	StrikeSystem.interrupt_strike(s)
 	s.queued = &""
 	s.hitstun = 0.0
