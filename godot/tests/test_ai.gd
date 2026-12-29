@@ -40,11 +40,16 @@ func test_same_seed_same_fight() -> void:
 
 
 func test_closes_distance_and_lands_on_a_passive_opponent() -> void:
+	# Several fights: a wrestler may well spend one of them in the clinch or on the ground.
 	for id: StringName in [&"striker", &"wrestler", &"bjj"]:
-		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0)
-		for i in 600:
-			_step_dummy(duel)
-		assert_gt(duel.landed[0], 3, "%s lands strikes within 10 s" % id)
+		var landed := 0
+		for seed in range(3, 9):
+			var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0, seed)
+			for i in 600:
+				_step_dummy(duel)
+			assert_gt(duel.landed[0], 0, "%s, seed %d" % [id, seed])
+			landed += duel.landed[0]
+		assert_gt(landed, 6 * 3, "%s lands strikes within 10 s" % id)
 
 
 func test_keeps_its_outside_distance_when_not_attacking() -> void:

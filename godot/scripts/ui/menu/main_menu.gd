@@ -119,6 +119,7 @@ var _corner_chart: Array[AttributeChart] = []
 var _corner_ctrl_tag: Array[Label] = []
 var _control_option: MenuOption
 var _fight_button: Button
+var _opt_rounds: MenuOption
 var _select_back: Button
 var _opt_quality: MenuOption
 var _quality_note: Label
@@ -134,6 +135,7 @@ var _res_panel_style: StyleBoxFlat
 var _res_method: Label
 var _res_winner: Label
 var _res_detail: Label
+var _res_judges: JudgesRow
 var _res_table: StatsTable
 var _last_stats: Dictionary = {}
 
@@ -141,9 +143,9 @@ var _last_stats: Dictionary = {}
 ## Results stat rows: mirrored bars, red value left, blue value right.
 class StatsTable extends Control:
 	const ROWS: Array = [["thrown", "STRIKES THROWN"], ["landed", "STRIKES LANDED"],
-		["accuracy", "ACCURACY"], ["blocked", "STRIKES BLOCKED"], ["takedowns", "TAKEDOWNS"],
-		["knockdowns", "KNOCKDOWNS"]]
-	const ROW_H := 50.0
+		["accuracy", "ACCURACY"], ["blocked", "STRIKES BLOCKED"], ["knockdowns", "KNOCKDOWNS"],
+		["takedowns", "TAKEDOWNS"], ["control", "CONTROL TIME"], ["submissions", "SUBMISSION TRIES"]]
+	const ROW_H := 40.0
 	var red := {}
 	var blue := {}
 	var font: Font
@@ -163,6 +165,8 @@ class StatsTable extends Control:
 	static func text(d: Dictionary, key: String) -> String:
 		if key == "accuracy":
 			return "%d%%" % roundi(value(d, key)) if float(d.get("thrown", 0)) > 0.0 else "—"
+		if key == "control":
+			return "%d:%02d" % [int(value(d, key)) / 60, int(value(d, key)) % 60]
 		return str(int(value(d, key)))
 
 	func _draw() -> void:
@@ -181,7 +185,7 @@ class StatsTable extends Control:
 			if key == "accuracy":
 				fa = a / 100.0
 				fb = b / 100.0
-			var bar_y := y + 32.0
+			var bar_y := y + 26.0
 			draw_rect(Rect2(cx - half, bar_y, half - 4.0, 6.0), Color(1, 1, 1, 0.06))
 			draw_rect(Rect2(cx + 4.0, bar_y, half - 4.0, 6.0), Color(1, 1, 1, 0.06))
 			var wa := (half - 4.0) * fa * reveal
@@ -190,9 +194,9 @@ class StatsTable extends Control:
 			var lead_b := b > a
 			draw_rect(Rect2(cx - 4.0 - wa, bar_y, wa, 6.0), MenuStyle.RED if lead_a or a == b else MenuStyle.RED.darkened(0.35))
 			draw_rect(Rect2(cx + 4.0, bar_y, wb, 6.0), MenuStyle.BLUE if lead_b or a == b else MenuStyle.BLUE.darkened(0.35))
-			draw_string(font_caps, Vector2(0, y + 26), String(ROWS[i][1]), HORIZONTAL_ALIGNMENT_CENTER, size.x, 14, Color(1, 1, 1, 0.55))
-			draw_string(font, Vector2(0, y + 40), text(red, key), HORIZONTAL_ALIGNMENT_LEFT, 110, 30, Color.WHITE if lead_a else Color(1, 1, 1, 0.75))
-			draw_string(font, Vector2(size.x - 110, y + 40), text(blue, key), HORIZONTAL_ALIGNMENT_RIGHT, 110, 30, Color.WHITE if lead_b else Color(1, 1, 1, 0.75))
+			draw_string(font_caps, Vector2(0, y + 20), String(ROWS[i][1]), HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(1, 1, 1, 0.55))
+			draw_string(font, Vector2(0, y + 33), text(red, key), HORIZONTAL_ALIGNMENT_LEFT, 110, 28, Color.WHITE if lead_a else Color(1, 1, 1, 0.75))
+			draw_string(font, Vector2(size.x - 110, y + 33), text(blue, key), HORIZONTAL_ALIGNMENT_RIGHT, 110, 28, Color.WHITE if lead_b else Color(1, 1, 1, 0.75))
 
 
 func _init(settings_path: String = MenuSettings.PATH) -> void:
@@ -248,10 +252,15 @@ func show_select() -> void:
 ## Pause screen; `info` is an optional line under PAUSED (e.g. "ROUND 1 · 1:42").
 func show_pause(info: String = "") -> void:
 	in_fight = true
-	_pause_info.text = info
-	_pause_info.visible = not info.is_empty()
+	set_pause_info(info)
 	_stack = [&"pause"]
 	_switch(&"pause", _pause_buttons[&"resume"])
+
+
+## The line under PAUSED, "" hides it (Game answers pause_requested with it).
+func set_pause_info(info: String) -> void:
+	_pause_info.text = info
+	_pause_info.visible = not info.is_empty()
 
 
 ## Results after a finish; keys documented in FightStats.
@@ -809,8 +818,13 @@ func _link_select() -> void:
 	_nb(_fight_button, SIDE_RIGHT, _fight_button)
 	_nb(_select_back, SIDE_TOP, red_sel)
 	_nb(_select_back, SIDE_BOTTOM, _select_back)
-	_nb(_select_back, SIDE_LEFT, _select_back)
+	_nb(_select_back, SIDE_LEFT, _opt_rounds)
 	_nb(_select_back, SIDE_RIGHT, _fight_button)
+	# The round length changes with ← / →, so up and down lead away from it.
+	_nb(_opt_rounds, SIDE_TOP, red_sel)
+	_nb(_opt_rounds, SIDE_BOTTOM, _select_back)
+	_nb(_opt_rounds, SIDE_LEFT, _opt_rounds)
+	_nb(_opt_rounds, SIDE_RIGHT, _opt_rounds)
 
 
 # ------------------------------------------------------------------------------ title
@@ -922,12 +936,22 @@ func _build_select() -> void:
 	bottom.anchor_right = 1.0
 	bottom.anchor_top = 1.0
 	bottom.anchor_bottom = 1.0
-	bottom.offset_left = -900
+	bottom.offset_left = -1220
 	bottom.offset_right = -150
 	bottom.offset_top = -100
 	bottom.offset_bottom = -36
 	bottom.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	body.add_child(bottom)
+	var lengths := PackedStringArray()
+	for m in MenuSettings.ROUND_MINUTES:
+		lengths.append("%d min" % m)
+	_opt_rounds = MenuOption.new().setup(style, "ROUND LENGTH", lengths, MenuSettings.ROUND_MINUTES.find(settings.round_minutes))
+	_opt_rounds.custom_minimum_size = Vector2(440, 64)
+	_wire(_opt_rounds, MenuStyle.TEXT_DIM)
+	_opt_rounds.value_changed.connect(func(i: int) -> void:
+		settings.set_round_minutes(MenuSettings.ROUND_MINUTES[i])
+		settings.save_settings())
+	bottom.add_child(_opt_rounds)
 	_select_back = _button("BACK", 200, 64, MenuStyle.TEXT_DIM)
 	_select_back.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_select_back.pressed.connect(_pop)
@@ -982,7 +1006,7 @@ func _build_corner(corner: int) -> PanelContainer:
 		b.add_theme_stylebox_override(&"hover_pressed", sel)
 		_card_styles[corner].append([normal, sel])
 		var swatch := ColorRect.new()
-		swatch.color = (def.appearance as Dictionary).shorts
+		swatch.color = accent  # the shorts have the colour of the corner
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		swatch.anchor_top = 1.0
 		swatch.anchor_bottom = 1.0
@@ -1299,7 +1323,11 @@ func _build_results() -> void:
 	_res_detail = style.label("", style.font_bold, 22, Color(1, 1, 1, 0.72))
 	_res_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_res_detail)
-	v.add_child(MenuStyle.spacer(0, 26))
+	_res_judges = JudgesRow.new()
+	_res_judges.font = style.font_name
+	_res_judges.font_caps = style.font_caps
+	v.add_child(_res_judges)
+	v.add_child(MenuStyle.spacer(0, 18))
 	var names := MenuStyle.hbox(0)
 	names.name = "Names"
 	for corner in 2:
@@ -1320,7 +1348,7 @@ func _build_results() -> void:
 	_res_table.font = style.font_name
 	_res_table.font_caps = style.font_caps
 	v.add_child(_res_table)
-	v.add_child(MenuStyle.spacer(0, 30))
+	v.add_child(MenuStyle.spacer(0, 22))
 	var btns := MenuStyle.hbox(14)
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(btns)
@@ -1341,13 +1369,14 @@ func _fill_results(stats: Dictionary) -> void:
 	var rid: StringName = stats.get("red_id", red_id)
 	var bid: StringName = stats.get("blue_id", blue_id)
 	var rdef: Dictionary = FighterAttributes.ARCHETYPES.get(rid, {})
-	var bdef: Dictionary = FighterAttributes.ARCHETYPES.get(bid, {})
+	var bdef: Dictionary = FighterAttributes.for_corner(bid, &"blue", rid) if FighterAttributes.ARCHETYPES.has(bid) else {}
 	# Full names with nickname, like the FightBanner result line.
 	var rname: String = stats.get("red_name", String(rdef.get("name", "Red")))
 	var bname: String = stats.get("blue_name", String(bdef.get("name", "Blue")))
 	var winner := int(stats.get("winner", -1))
 	var method: StringName = StringName(stats.get("method", &""))
-	_res_method.text = FightBanner.method_title(method) if method != &"" else "DRAW"
+	var judged := method == &"decision"
+	_res_method.text = "DRAW" if method == &"" or (judged and winner < 0) else FightBanner.method_title(method)
 	_res_method.add_theme_font_size_override(&"font_size", 128 if _res_method.text.length() <= 4 else 100)
 	var accent := MenuStyle.RED if winner == 0 else (MenuStyle.BLUE if winner == 1 else MenuStyle.GOLD)
 	_res_panel_style.border_color = accent
@@ -1355,17 +1384,27 @@ func _fill_results(stats: Dictionary) -> void:
 	_res_winner.add_theme_color_override(&"font_color", MenuStyle.TEXT)
 	var t := float(stats.get("time", 0.0))
 	var parts: PackedStringArray = []
-	if method != &"":
-		parts.append(FightBanner.method_text(method))
-	var finish := String(stats.get("finish", ""))
-	if not finish.is_empty():
-		parts.append(finish)
-	parts.append("Round %d" % int(stats.get("round", 1)))
-	parts.append("%d:%02d" % [int(t) / 60, int(t) % 60])
+	_res_judges.show_cards(stats.get("judges", []))
+	if judged:  # the judges' cards below say the rest
+		parts.append(String(stats.get("verdict", "Decision")))
+		parts.append("%d rounds" % int(stats.get("round", 1)))
+	else:
+		if method != &"":
+			parts.append(FightBanner.method_text(method))
+		var finish := String(stats.get("finish", ""))
+		if not finish.is_empty():
+			parts.append(finish)
+		parts.append("Round %d" % int(stats.get("round", 1)))
+		parts.append("%d:%02d" % [int(t) / 60, int(t) % 60])
 	_res_detail.text = "  ·  ".join(parts)
 	var names := _res_table.get_parent().get_node(^"Names")
-	(names.get_child(0) as Label).text = rname.to_upper()
-	(names.get_child(2) as Label).text = bname.to_upper()
+	var font_size := 30
+	for n: String in [rname, bname]:
+		font_size = mini(font_size, Hud.fit_font_size(style.font_name, n.to_upper(), 30, 390.0))
+	for corner in 2:
+		var l := names.get_child(corner * 2) as Label
+		l.text = (rname if corner == 0 else bname).to_upper()
+		l.add_theme_font_size_override(&"font_size", font_size)
 	_res_table.red = stats.get("red", {})
 	_res_table.blue = stats.get("blue", {})
 	_res_table.queue_redraw()

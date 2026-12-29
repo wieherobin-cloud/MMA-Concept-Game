@@ -77,6 +77,8 @@ func _ground(state: StringName, top: int = 0, a_id: StringName = &"striker", b_i
 func test_map_strike() -> void:
 	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"jab"), &"short_punch")
 	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"rear_hook"), &"short_punch")
+	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"elbow"), &"c_elbow")
+	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"elbow"), &"c_elbow")
 	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"body_kick"), &"knee")
 	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"leg_kick"), &"knee")
 	assert_eq(GrappleData.map_strike(&"mount", &"top", &"jab"), &"g_punch")
@@ -149,7 +151,7 @@ func test_clinch_break_and_referee_break() -> void:
 	assert_near(_dist(f), GrappleData.BREAK_DISTANCE, 1e-6)
 	var r := _duel(0.9)
 	r.g.debug_enter(&"clinch", 1, r.a, r.b)
-	_run(r, GrappleData.CLINCH_MAX_TIME + 0.1)
+	_run(r, GrappleData.CLINCH_IDLE_TIME + 0.1)
 	assert_eq(r.g.state, &"")
 	assert_true(_has(r, &"clinch_break", -1), "referee separates them")
 
@@ -301,7 +303,7 @@ func test_escape_one_rung_down() -> void:
 	var gd := _ground(&"guard")
 	gd.b.commands.grapple = &"advance"
 	_step(gd)
-	assert_eq(gd.g.action_of(1), &"", "no escape from guard")
+	assert_eq(gd.g.action_of(1), &"choke_sink", "no escape from guard: the guillotine")
 
 
 func test_sweep_swaps_roles() -> void:
@@ -435,7 +437,14 @@ func test_top_fighter_knocked_out_from_underneath_slumps_off() -> void:
 	f.a.health.head = 0.5
 	f.b.commands.strike = &"jab"
 	_run(f, 0.5)
-	assert_true(f.sys.fight_over, "an up-punch knocks out the empty top head")
+	assert_eq(_first(f, &"hit").strike, &"g_up_punch")
+	assert_false(f.sys.fight_over, "an up-punch is too light for a knockout, even on an empty head")
+	# So the knockout is set here, the way GrappleSystem and CombatSystem do it.
+	assert_eq(DamageSystem.on_clean_hit(f.a.combat, f.a.health, &"head", -1, 12.0, false, 100.0, true), &"ko")
+	f.g._finish_fight(1, &"ko")
+	f.sys.fight_over = true
+	f.sys.winner = f.g.winner
+	f.sys.method = f.g.method
 	assert_eq(f.sys.method, &"ko")
 	assert_eq(f.sys.winner, 1)
 	assert_true(f.a.combat.ko)
@@ -563,7 +572,8 @@ func test_anchor_stays_inside_the_cage() -> void:
 	f.a.commands.grapple = &"clinch"
 	_run(f, 0.5)
 	assert_eq(f.g.state, &"clinch")
-	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.ANCHOR_FENCE_MARGIN - 1e-6)
+	# Standing they may be right at the fence; lying down needs more room.
+	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.CAGE_GAP - 1e-6)
 	var d := _duel(0.8, &"striker", &"striker", 1, 2.9, 2.9)
 	d.g.debug_enter(&"mount", 0, d.a, d.b)
 	_run(d, 1.0)
@@ -701,16 +711,16 @@ func test_body_hurt_fighter_can_hand_fight_and_block_a_choke() -> void:
 	assert_gt(f.b.combat.guard, 0.9, "block held while doubled over")
 
 
-func test_covered_hits_can_still_knock_out_and_do_not_stop_the_stall_clock() -> void:
+func test_covered_hits_neither_knock_out_nor_stop_the_stall_clock() -> void:
 	var f := _ground(&"mount")
 	f.b.commands.block = true
 	_run(f, 0.2)
 	f.b.health.head = 0.5
-	f.a.commands.strike = &"jab"
-	_run(f, 0.5)
+	f.a.commands.strike = &"rear_hook"
+	_run(f, 0.8)
 	assert_true(_has(f, &"blocked"))
-	assert_true(_has(f, &"ko", 0), "empty head: KO even through the cover")
-	assert_true(f.sys.fight_over)
+	assert_eq(f.b.health.head, 0.0)
+	assert_false(f.sys.fight_over, "empty head, but the elbow landed on the cover")
 
 	var s := _ground(&"guard")
 	s.b.commands.block = true
