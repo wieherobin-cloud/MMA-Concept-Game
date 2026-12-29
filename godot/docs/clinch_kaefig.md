@@ -34,16 +34,18 @@ Gegner schon nah am Zaun, gehen Ringer und BJJ-Kämpfer öfter in den Clinch. Ea
 | | Clinch-Dauer (s) vorher → jetzt | Anteil am Käfig | Siege des Ersten vorher → jetzt |
 |---|---|---|---|
 | Easy Striker – Wrestler | 3,6 → 3,2 | 8 % | 100 → 100 % |
-| Easy Striker – BJJ | 2,9 → 2,4 | 0 % | 100 → 100 % |
-| Easy Wrestler – BJJ | 3,1 → 4,0 | 18 % | 75 → 81 % |
-| Normal Striker – Wrestler | 2,7 → 6,5 | 11 % | 28 → 22 % |
-| Normal Striker – BJJ | 1,8 → 3,3 | 19 % | 22 → 25 % |
-| Normal Wrestler – BJJ | 2,6 → 9,9 | 63 % | 56 → 41 % |
-| Hard Striker – Wrestler | kein Clinch → 7,0 | 37 % | 50 → 47 % |
-| Hard Striker – BJJ | 1,7 → 3,2 | 28 % | 72 → 56 % |
-| Hard Wrestler – BJJ | 1,7 → 7,7 | 31 % | 53 → 56 % |
+| Easy Striker – BJJ | 2,7 → 2,4 | 0 % | 100 → 100 % |
+| Easy Wrestler – BJJ | 3,3 → 3,9 | 18 % | 78 → 81 % |
+| Normal Striker – Wrestler | 1,6 → 5,6 | 7 % | 22 → 41 % |
+| Normal Striker – BJJ | 2,2 → 2,8 | 11 % | 38 → 19 % |
+| Normal Wrestler – BJJ | 2,8 → 9,2 | 61 % | 59 → 44 % |
+| Hard Striker – Wrestler | kein Clinch → 5,9 | 33 % | 66 → 44 % |
+| Hard Striker – BJJ | 1,6 → 4,2 | 33 % | 75 → 44 % |
+| Hard Wrestler – BJJ | 1,9 → 7,7 | 29 % | 53 → 50 % |
 
-Bei 32 Kämpfen schwankt eine Siegquote um etwa ±17 Punkte, die Unterschiede sind also nicht gesichert.
+Beide Spalten sind mit der Korrektur der Trefferzonen aus #9 gemessen. Bei 32 Kämpfen schwankt eine Siegquote
+um etwa ±17 Punkte, ein Unterschied zwischen zwei Quoten um etwa ±24. Gesichert wirkt nur, dass der Striker auf
+Hard gegen BJJ schlechter dasteht. Das gehört in die KI-Balance.
 
 ```
 godot --headless --path godot --script res://tests/clinch_report.gd -- fights=16

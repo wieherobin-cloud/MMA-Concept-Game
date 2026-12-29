@@ -54,6 +54,8 @@ var stun_time: float = 0.0
 ## 0..1 wobble intensity while rocked (heavy short-term head trauma). Fades out as the
 ## fighter recovers.
 var rocked: float = 0.0
+## Clock of the wobble (s), -1 = none given: it runs on by itself.
+var rocked_time: float = -1.0
 ## 0..1 doubled over after a hurting body shot.
 var body_hurt: float = 0.0
 ## 0..1 limp from leg damage; `limp_leg` is the worse leg (0 = left/lead, 1 = right/rear).

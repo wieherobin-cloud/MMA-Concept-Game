@@ -30,6 +30,10 @@ extends RefCounted
 ## No allocations in update().
 
 const STRIKE_XFADE := 0.08
+## How much earlier / later (frames per frame) the moment of contact may be put while a strike is on
+## its way.
+const SHARE_HASTE := 0.3
+const SHARE_WAIT := 0.6
 ## Cross-fade added per rad the hips have to turn back (a spinning kick cut short), s.
 const XFADE_TURN := 0.06
 const HIT_ATTACK := 0.05
@@ -136,6 +140,8 @@ var _from_down := false
 var _rocked_s := Vector2.ZERO
 var _body_s := Vector2.ZERO
 var _limp_s := Vector2.ZERO
+## Clock of the rocked wobble.
+var _rock_t := 0.0
 # Hit layer of this frame (delta pose); _hit_last_age detects a new hit (stagger start).
 ## Hit reactions (head / body / legs / blocked, body hurt and stun): scripts/animation/hit_reactions.gd.
 var hit_reactions := HitReactions.new()
@@ -396,6 +402,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	var down := anim != null and anim.down_state != &""
 	_rocked_s = _follow(_rocked_s, 0.0 if (anim == null or down) else clampf(anim.rocked, 0.0, 1.0), dt, down)
 	_body_s = _follow(_body_s, 0.0 if (anim == null or down) else clampf(anim.body_hurt, 0.0, 1.0), dt, down)
+	# The clock of the simulation: the hurt volumes wobble along (HurtProxy.T_ROCKED).
+	_rock_t = anim.rocked_time if anim != null and anim.rocked_time >= 0.0 else _rock_t + dt
 	_limp_s = _follow(_limp_s, 0.0 if anim == null else clampf(anim.limp, 0.0, 1.0), dt, false)
 
 	# 4. Locomotion (limp: asymmetric gait).
@@ -1377,7 +1385,13 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	if anim.strike_share >= 0.0:
 		_share = anim.strike_share
 	elif fresh or time < StrikeContact.contact_time(def, ts, _share):
-		_share = sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
+		var to := sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
+		if not fresh:
+			# The forecast goes in whole steps and may waver by one while the limb is on its way:
+			# he does not skip ahead for that, or the limb would do two frames' way in one.
+			var frame := dt / (float(def.active) * ts)
+			to = clampf(to, _share - SHARE_HASTE * frame, _share + SHARE_WAIT * frame)
+		_share = to
 	var u := StrikeContact.phase_u(def, ts, time, _share)
 	var push: bool = keys.is_kick and float(StrikeContact.SPEC[id].up) <= 0.0
 	var w := keys.track.sample(StrikeContact.time_at(def, 1.0, u), _smp, push and anim.strike_landed > 0)
@@ -1679,14 +1693,16 @@ func _stagger(dt: float, d: FighterPose, cs: CombatAnimState) -> void:
 
 ## Phase 3 standing damage layers (additive, layer with strikes and locomotion).
 func _damage(p: FighterPose, a: CombatAnimState) -> void:
-	var t := _time
+	var t := fmod(_rock_t, HurtProxy.ROCK_LOOP)
 	var guard_w := 1.0 - 0.7 * _strike_env
 	# Rocked: unsteady knees and torso, drooping guard, now and then a stumble step.
 	var r := clampf(_rocked_s.x, 0.0, 1.0)
 	if r > 0.001:
-		var s1 := sin(t * 2.1)
-		var s2 := sin(t * 1.3 + 1.0)
-		var s3 := sin(t * 3.3 + 2.0)
+		# Whole waves per round, so it repeats without a jump.
+		var wave := TAU / HurtProxy.ROCK_LOOP
+		var s1 := sin(t * 3.0 * wave)
+		var s2 := sin(t * 2.0 * wave + 1.0)
+		var s3 := sin(t * 5.0 * wave + 2.0)
 		p.v[FighterPose.ADD_HIP_POS] += Vector3(s1 * 0.045, -0.05 - 0.02 * s3, s2 * 0.03) * r
 		p.v[FighterPose.ADD_HIP_ROT] += Vector3(0.0, s2 * 0.08, s1 * 0.07) * r
 		p.v[FighterPose.ADD_SPINE_ROT] += Vector3(0.06 + s3 * 0.05, s1 * 0.06, -s1 * 0.12) * r

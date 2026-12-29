@@ -69,6 +69,9 @@ Der Striker verlor auf Normal schon vorher oft gegen Ringer und BJJ.
 | Arm Triangle | 13 | 9 | 1 | 8 | 13,1 s |
 | Guillotine | 13 | 5 | 4 | 1 | 12,3 s |
 
+Beide Tabellen sind vor der Korrektur der Trefferzonen (PR 9) gemessen. Danach enden 5, 48 und 39 % durch Aufgabe
+(Easy, Normal, Hard), die Siegquoten bleiben innerhalb der Schwankung.
+
 Auf Normal endet also gut jede dritte Aufgabe mit einem neuen Griff. Americana und Arm Triangle lösen sich
 gegen die KI selten, wenn sie einmal sitzen.
 

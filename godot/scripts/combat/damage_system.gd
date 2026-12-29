@@ -266,7 +266,16 @@ static func step(s: FighterCombatState, dt: float, h: HealthZones) -> bool:
 	if h.head > 0.0:
 		s.head_out = false
 	s.rocked = is_rocked(s, h.head)
+	var wobbled := s.rocked_anim > 0.0
 	s.rocked_anim = rocked_level(s, h.head)
+	s.prev_rocked_time = s.rocked_time
+	if s.rocked_anim > 0.0 and wobbled:
+		s.rocked_time += dt
+	elif s.rocked_anim > 0.0:
+		# Starts with a stumble, not always the same one.
+		s.rocked_time = 0.0
+		s.prev_rocked_time = 0.0
+		s.rocked_from = posmod(s.last_hit_seq, 4) * HurtProxy.ROCK_LOOP / 4.0
 	s.limp_anim = limp_level(h)
 	s.limp_leg = 0 if h.leg_l <= h.leg_r else 1
 	if s.daze_delay > 0.0:
@@ -421,6 +430,7 @@ static func _double_up(s: FighterCombatState) -> void:
 	s.body_hurt_cooldown = BODY_HURT_COOLDOWN
 	s.body_hurt_side = HurtProxy.hurt_side(s)
 	s.body_hurt_var = HurtProxy.hit_var(s)
+	s.body_hurt_by = HurtProxy.hurt_by(s)
 
 
 ## Body-shot stun or liver shot after a clean standing body hit that caused nothing else.

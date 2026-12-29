@@ -11,11 +11,10 @@ extends TestCase
 ##
 ## The limits cover the states in which the simulation tests strikes against volumes (both
 ## fighters standing, no grapple). Residuals that stay: the render-only gait phase (walk legs),
-## the rocked wobble and stumble (FighterAnimator._damage runs them on render time: the hips
-## lurch up to ~17 cm, so "rocked" and strikes thrown while rocked, "rocked_strike", get
-## their own wider limits until that phase comes from simulation time),
 ## render history the simulation does not keep: the carry-over of a reaction interrupted by the
-## next hit, and the heavy-hit stagger clip under a following strike.
+## next hit, and the heavy-hit stagger clip under a following strike. The rocked wobble runs on the
+## simulation's clock (FighterCombatState.rocked_time) and is baked as a loop; the wider limits
+## of "rocked" and "rocked_strike" are from before that.
 ## The reaction variant itself is sim-side (hit_seq) and baked per variant. The walk
 ## numbers vary by ~1-3 cm between runs (the rendered gait is not bit-reproducible).
 ## Shoot / stuffed: keyed by normalised action time (GrapplePoses u = time / length) plus the

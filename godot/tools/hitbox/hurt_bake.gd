@@ -15,6 +15,7 @@ extends SceneTree
 ##   proxy uses at run time (HurtProxy.select_track) at 30 samples per second.
 
 const OUT := "res://scripts/combat/data/hurt_poses.res"
+const ROCK_EVERY := 4  # steps between two samples of the rocked wobble
 const DT := 1.0 / 60.0
 const SUB := 1.0 / 240.0
 const STRIKE_SAMPLES := 8  # per phase
@@ -129,20 +130,17 @@ func _bake_direct(ai: int) -> void:
 	a.body_hurt = 0.0
 	_run(v, a, 1.5)
 
-	# Rocked: mean pose over several wobble / stumble cycles.
+	# Rocked: one round of the wobble, after one to settle.
 	a.rocked = 1.0
-	_run(v, a, 0.8)
-	var acc := PackedVector3Array()
-	acc.resize(HurtProxy.COUNT)
-	var frames := int(9.2 / DT)
-	for f in frames:
+	var rk: Array = []
+	var steps := int(roundf(HurtProxy.ROCK_LOOP / DT))
+	for f in 2 * steps + 1:
+		a.rocked_time = f * DT
 		v.update_visual(DT, 0.0, 0.0, a)
-		var b := _body(v)
-		for i in HurtProxy.COUNT:
-			acc[i] += b[i]
-	for i in HurtProxy.COUNT:
-		acc[i] /= frames
-	_put(base + HurtProxy.T_ROCKED, [acc], 1.0)
+		if f >= steps and (f - steps) % ROCK_EVERY == 0:
+			rk.append(_body(v))
+	_put(base + HurtProxy.T_ROCKED, rk, 1.0 / (DT * ROCK_EVERY))
+	a.rocked_time = -1.0
 	a.rocked = 0.0
 	_run(v, a, 1.5)
 	# Walking: mean pose over the gait at WALK_REF m/s per direction, as a delta from the stance.
@@ -240,26 +238,29 @@ func _bake_direct(ai: int) -> void:
 	var bk := _sim_hit(&"body_kick", false, id, false)
 	if not bk.is_empty():
 		var nb := int(HurtProxy.BODY_HURT_TRACK * REC_RATE) + 1
-		for bv in 3:
+		for bv in 3 * HurtProxy.HURT_BY.size():
 			var hd2 := bk.duplicate()
 			hd2.zone = &"body"
-			hd2.side = -0.6 if bv < 2 else 0.6
+			hd2.strike = HurtProxy.HURT_BY[bv / 3]
+			hd2.side = -0.6 if bv % 3 < 2 else 0.6
 			for hv in HurtProxy.HIT_VARS:
 				_put(base + HurtProxy.T_BH_VAR + bv * HurtProxy.HIT_VARS + hv,
-						_episode_mean(v, a, hd2, nb, REC_RATE, 1 if bv == 0 else 2, hv), REC_RATE)
+						_episode_mean(v, a, hd2, nb, REC_RATE, 1 if bv % 3 == 0 else 2, hv), REC_RATE)
 		# Body-shot stun: stunned minus plain, same body hit.
-		var hd3 := bk.duplicate()
-		hd3.zone = &"body"
 		var ns := int(HurtProxy.STUN_TRACK * HIT_RATE) + 1
-		for hv in HurtProxy.HIT_VARS:
-			var plain := _episode_mean(v, a, hd3, ns, HIT_RATE, 0, hv)
-			for li in HurtProxy.STUN_LENS.size():
-				_stun_len = HurtProxy.STUN_LENS[li]
-				var with_st := _episode_mean(v, a, hd3, ns, HIT_RATE, 3, hv)
-				var dl: Array = []
-				for k in ns:
-					dl.append(_sub(with_st[k], plain[k]))
-				_put(base + HurtProxy.T_STUN + li * HurtProxy.HIT_VARS + hv, dl, HIT_RATE)
+		for by in HurtProxy.HURT_BY.size():
+			var hd3 := bk.duplicate()
+			hd3.zone = &"body"
+			hd3.strike = HurtProxy.HURT_BY[by]
+			for hv in HurtProxy.HIT_VARS:
+				var plain := _episode_mean(v, a, hd3, ns, HIT_RATE, 0, hv)
+				for li in HurtProxy.STUN_LENS.size():
+					_stun_len = HurtProxy.STUN_LENS[li]
+					var with_st := _episode_mean(v, a, hd3, ns, HIT_RATE, 3, hv)
+					var dl: Array = []
+					for k in ns:
+						dl.append(_sub(with_st[k], plain[k]))
+					_put(base + HurtProxy.T_STUN + (by * 3 + li) * HurtProxy.HIT_VARS + hv, dl, HIT_RATE)
 	v.free()
 
 
