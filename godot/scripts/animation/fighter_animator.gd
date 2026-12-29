@@ -556,6 +556,8 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	if low:
 		_keep_goals_above_floor(p)
 		_ease_limbs(dt, p, anim)
+		if g_on:
+			grapples.clinch.fence_arms(p)
 		rig.floor_on = true
 		rig.floor_plane = Plane(root_xf.basis.transposed() * Vector3.UP, -root_xf.origin.y)
 		rig.apply(p)
@@ -639,6 +641,7 @@ func _grapple(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	if lw < 0.5:
 		_reset_steps()  # on the ground: he gets up into the stance
 	_apply_fix(dt, p)
+	grapples.clinch.fence(a, p)
 	_drawn(p)
 
 

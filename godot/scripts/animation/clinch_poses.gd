@@ -68,12 +68,17 @@ const LEAN_FROM := 0.64
 const LEAN_FULL := 0.38
 const LEAN_ALIGN := Vector2(0.5, 0.9)
 ## The lean comes and goes at most this fast (1/s). A pair that does not push stands this much looser.
-const LEAN_RATE := 5.0
+const LEAN_RATE := 3.2
 const LOOSE := Vector2(0.74, 0.86)
 ## A foot on its way to its place at the fence is lifted this high (m).
 const STEP_UP := 0.07
 ## A stopped turn: back into the hold (1/s).
 const BACK_RATE := 2.8
+## The body keeps this far (m) off the fence.
+const FENCE_SKIN := 0.008
+## A glove reaches this far (m) from the point the hand goes to.
+const GLOVE_DEEP := 0.06
+const FOOT_DEEP := 0.055
 ## His back hits the fence: length (s).
 const BUMP_TIME := 0.45
 ## The most folded elbow (rad between upper arm and forearm), and the axis _bend measures from (chest frame).
@@ -102,6 +107,9 @@ class Hold:
 var holds: Array[Dictionary] = [{}, {}, {}]
 var _gp: GrapplePoses
 var _rig: FighterRig
+
+## How firmly his back lies on the fence (0..1): BodyCollision does not push him through it.
+var back := 0.0
 
 # Eased state.
 var _t := -INF
@@ -137,6 +145,9 @@ var _x := Transform3D.IDENTITY
 var _frames: Array[Transform3D] = []
 var _known := PackedByteArray()
 var _opp := PackedVector3Array()
+## The fence in this fighter's frame: direction and distance (ZERO: too far away).
+var _wall := Vector3.ZERO
+var _wall_at := 0.0
 ## The hold as drawn last (without strikes): the start of a takedown.
 var _last := FighterPose.new()
 var _last_ok := false
@@ -238,21 +249,26 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		# Short punch: off the grip, out and round into the side of his head.
 		w = GrapplePoses.GKey.new()
 		p = _gp._begin(w, h.key.pose, Basis.IDENTITY, 1.0)
-		p.v[FighterPose.SPINE_ROT] += Vector3(0.0, -0.16, 0.0)
+		# (With the fence behind him the elbow goes down beside the ribs instead of back.)
+		p.v[FighterPose.SPINE_ROT] += Vector3(0.0, -0.16 if side == PRESS else 0.0, 0.0)
 		p.v[FighterPose.WRIST_R] = Vector3(0.6, 0.0, 0.0)
-		_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, -0.02, 0.16), Vector3(-0.9, -0.4, -0.4))
+		if side == PRESS:
+			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, -0.02, 0.16), Vector3(-0.9, -0.4, -0.4))
+		else:
+			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, 0.02, 0.22), Vector3(-0.8, -0.7, 0.3))
 		i = GrapplePoses.GKey.new()
 		p = _gp._begin(i, h.key.pose, Basis.IDENTITY, 1.0)
 		p.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.10, 0.0)
 		p.v[FighterPose.SPINE_ROT] += Vector3(0.0, 0.18, 0.0)
 		p.v[FighterPose.WRIST_R] = Vector3(1.0, 0.0, 0.0)
-		_gp._arm(p, 1, h.head + Vector3(-0.95, -0.15, -0.3).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2))
+		_gp._arm(p, 1, h.head + (Vector3(-0.95, -0.15, -0.3) if side == PRESS else Vector3(-0.95, 0.0, 0.35)).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2) if side == PRESS else Vector3(-0.9, -0.6, 0.2))
 		h.strikes[&"short_punch"] = [w, i]
 	# Elbow: the arm comes up folded, shoulder back, then the tip slices round into the side of his head.
 	var ew := GrapplePoses.GKey.new()
 	var q := _gp._begin(ew, h.key.pose, Basis.IDENTITY, 1.0)
-	q.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.10, 0.0)
-	q.v[FighterPose.SPINE_ROT] += Vector3(-0.05, -0.28, 0.06)
+	if side != PIN:
+		q.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.10, 0.0)
+		q.v[FighterPose.SPINE_ROT] += Vector3(-0.05, -0.28, 0.06)
 	q.v[FighterPose.CLAV_R] = Vector3(0.1, 0.12, 0.0)
 	q.v[FighterPose.WRIST_R] = Vector3(0.0, 0.3, 0.0)
 	_elbow_arm(q, h.head, side == PIN, 0.0, q.v)
@@ -286,7 +302,7 @@ func _elbow_arm(p: FighterPose, head: Vector3, pinned: bool, e: float, to: Packe
 	side = (side - u * side.dot(u)).normalized()
 	var hit := (u * a + side * sqrt(maxf(l1 * l1 - a * a, 0.0))).normalized()
 	hit = hit * chest
-	var back := (Vector3(-0.85, 0.50, 0.10) if pinned else Vector3(-0.90, 0.05, -0.35)).normalized()
+	var back := (Vector3(-0.80, 0.50, 0.33) if pinned else Vector3(-0.90, 0.05, -0.35)).normalized()
 	var upper := back.slerp(hit, e)
 	var bend := ELBOW_BACK.lerp(ELBOW_HIT, e)
 	if w < 1.0:
@@ -593,6 +609,100 @@ func _moves(out: FighterPose, side: int, w: float) -> void:
 		out.v[FighterPose.HIP_POS] += Vector3(0.0, -0.035, 0.0) * b
 
 
+# --- The fence ------------------------------------------------------------------------
+
+## The fence is a wall: `p` (the finished pose) stays in front of it with trunk, elbows and hands, and the
+## back of the one who is pressed lies on it, whoever the two are and whatever they do.
+func fence(a: CombatAnimState, p: FighterPose) -> void:
+	back = 0.0
+	_wall = Vector3.ZERO
+	if a.grapple != &"clinch" or a.cage_inradius <= 0.0:
+		return
+	var n := Vector3.ZERO
+	var gap := INF
+	for k in 8:
+		var m := Vector3(sin(k * PI / 4.0), 0.0, cos(k * PI / 4.0))
+		var g := a.cage_inradius - a.self_pos.dot(m)
+		if g < gap:
+			gap = g
+			n = m
+	var ks := maxf(_gp.lib.height, 0.01)
+	gap /= ks
+	if gap > 1.8:
+		return
+	back = _smooth(maxf(-_cage, 0.0))
+	n = Basis(Vector3.UP, -a.self_yaw) * n
+	var hip: Vector3 = p.v[FighterPose.HIP_POS] + p.v[FighterPose.ADD_HIP_POS]
+	var turn: Vector3 = p.v[FighterPose.HIP_ROT] + p.v[FighterPose.ADD_HIP_ROT]
+	var chest := _rig.fk_chest(hip, turn, p.v[FighterPose.SPINE_ROT] + p.v[FighterPose.ADD_SPINE_ROT])
+	var pelvis := Transform3D(Basis.from_euler(turn, EULER_ORDER_YXZ), hip)
+	var p0 := _rig.rest_g[_rig.b_pelvis].origin
+	var c0 := _rig.rest_g[_rig.b_spine[2]].origin
+	var far := -INF
+	for i in 2:
+		far = maxf(far, _rig.fk_shoulder_at(chest, p.v[FighterPose.CLAV_L + i], i).dot(n) + BodyCollision.RADIUS[BodyCollision.UPPER_L])
+		far = maxf(far, (pelvis * (BodyCollision.REST_PELVIS[i] - p0)).dot(n) + BodyCollision.RADIUS[BodyCollision.PELVIS])
+		far = maxf(far, (chest * (BodyCollision.REST_CHEST[i] - c0)).dot(n) + BodyCollision.RADIUS[BodyCollision.CHEST])
+	var over := far + FENCE_SKIN - gap
+	over = clampf(over if over > 0.0 else over * back, -0.08, 0.2)
+	p.v[FighterPose.HIP_POS] -= n * over
+	_wall = n
+	_wall_at = gap - FENCE_SKIN
+	for s in 2:
+		var foot: Vector3 = p.v[FighterPose.FOOT_L + s]
+		p.v[FighterPose.FOOT_L + s] = foot - n * maxf(foot.dot(n) + FOOT_DEEP - _wall_at, 0.0)
+	fence_arms(p)
+
+
+## The arms again: the eased turn of the elbows (FighterAnimator._ease_limbs) does not know the fence.
+func fence_arms(p: FighterPose) -> void:
+	if _wall == Vector3.ZERO:
+		return
+	# (Goals of the arms are carried along by what is added to the trunk, FighterRig.apply.)
+	var hip: Vector3 = p.v[FighterPose.HIP_POS]
+	var turn: Vector3 = p.v[FighterPose.HIP_ROT]
+	var bend: Vector3 = p.v[FighterPose.SPINE_ROT]
+	var from := _rig.fk_chest(hip, turn, bend)
+	var chest := _rig.fk_chest(hip + p.v[FighterPose.ADD_HIP_POS], turn + p.v[FighterPose.ADD_HIP_ROT], bend + p.v[FighterPose.ADD_SPINE_ROT])
+	var carry := chest * from.affine_inverse()
+	var home := carry.affine_inverse()
+	for s in 2:
+		var hand: Vector3 = carry * p.v[FighterPose.HAND_L + s]
+		hand -= _wall * maxf(hand.dot(_wall) + GLOVE_DEEP - _wall_at, 0.0)
+		p.v[FighterPose.HAND_L + s] = home * hand
+		p.v[FighterPose.ELBOW_L + s] = home.basis * _elbow_off(_rig.fk_shoulder_at(chest, p.v[FighterPose.CLAV_L + s], s), hand,
+				carry.basis * p.v[FighterPose.ELBOW_L + s], s, _wall, _wall_at - BodyCollision.RADIUS[BodyCollision.UPPER_L])
+
+
+## The elbow direction `pole`, turned round the line shoulder-hand as far as the elbow needs to stay on this
+## side of the plane (normal `n`, distance `lim`).
+func _elbow_off(sh: Vector3, hand: Vector3, pole: Vector3, s: int, n: Vector3, lim: float) -> Vector3:
+	var l1 := _rig.arm_l1[s]
+	var l2 := _rig.arm_l2[s]
+	var way := hand - sh
+	var d := clampf(way.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+	var u := way.normalized()
+	var v := (pole - u * u.dot(pole)).normalized()
+	var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	var r := l1 * sqrt(1.0 - c * c)
+	var np := n - u * u.dot(n)
+	var steep := np.length()
+	if r < 0.02 or steep < 0.05:
+		return pole
+	np /= steep
+	var most := clampf((lim - (sh + u * (c * l1)).dot(n)) / (r * steep), -0.3, 1.0)
+	var now := v.dot(np)
+	if now <= most:
+		return pole
+	# Downwards rather than upwards, so that an elbow that points straight at the fence does not change sides.
+	var t := v + Vector3.DOWN * (0.6 * clampf((now - most) / 0.3, 0.0, 1.0))
+	t -= u * u.dot(t)
+	t -= np * np.dot(t)
+	if t.length_squared() < 1e-6:
+		t = u.cross(np)
+	return np * most + t.normalized() * sqrt(1.0 - most * most)
+
+
 # --- Strikes and actions --------------------------------------------------------------
 
 ## Strike `id` over the hold in `out`: weight `w`, `e` = way from the wind-up to the impact. False when
@@ -642,7 +752,8 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 
 ## A break or trip (`k`, written for the open hold) as a change of the hold the pair is in.
 func act(a: CombatAnimState, k: GrapplePoses.GKey, w: float, out: FighterPose, off_him: bool) -> void:
-	var o: Hold = holds[OPEN][a.grapple_role]
+	# (The trip goes on for a moment when he is down already.)
+	var o: Hold = holds[OPEN][a.grapple_role if holds[OPEN].has(a.grapple_role) else _role]
 	var pin := _smooth(maxf(-_cage, 0.0))
 	for ch in FighterPose.COUNT:
 		if ch in GrapplePoses.ARM_CHANNELS and off_him:
