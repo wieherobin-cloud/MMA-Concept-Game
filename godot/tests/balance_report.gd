@@ -26,16 +26,72 @@ class Player:
 	var simple := false
 	var grapple: GrappleSystem
 
-	func step(_dt: float, me: Variant, opp: Variant, _bounds: OctagonBounds, _intent: MoveIntent, fight_over: bool) -> void:
+	var press := 0.0
+	var seen := 0.0
+	var side: StringName = &""
+	var shot := 0.0
+	var sprawls := false
+
+	func step(dt: float, me: Variant, opp: Variant, _bounds: OctagonBounds, _intent: MoveIntent, fight_over: bool) -> void:
 		if simple:
 			bot.step(me, opp, grapple)
 		else:
 			bot.step(me, opp, Vector2(me.movement.x - opp.movement.x, me.movement.z - opp.movement.z).length(), grapple)
+		if grapple.active() or grapple.is_shooting(1):
+			_grapple(dt, me, opp)
 		if fight_over:
 			me.commands.strike = &""
 			me.commands.grapple = &""
 			me.commands.block = false
 			me.intent.set_to(0.0, 0.0)
+
+	## What the older scripts leave out: caught in a submission everybody hammers the button (the
+	## beginners 3.5 times a second, the others 5), and the attentive ones (smart, react) block
+	## every other transition, 0.3 s after it starts, sprawl, break
+	## the clinch and cover up on their back.
+	func _grapple(dt: float, me: Variant, opp: Variant) -> void:
+		var c: CombatCommands = me.commands
+		c.deny = &""
+		if me.combat.g_choke > 0.0 and grapple.choker() >= 0 and GrappleData.sub_role(me.combat.g_state) != me.combat.g_role:
+			press -= dt
+			c.strike = &""
+			c.grapple = &""
+			c.block = true
+			if press <= 0.0:
+				press += 1.0 / (3.5 if simple else 5.0)
+				c.grapple = &"advance"
+			return
+		press = 0.0
+		# On his back in the guard the button that helps is the one for getting up.
+		if me.combat.g_state == &"guard" and me.combat.g_role == &"bottom" and c.grapple != &"":
+			c.grapple = &"clinch"
+		if not (bot.kind in [&"smart", &"react"]):
+			return
+		# Sprawls on 60 % of the shoots and trips, 0.25 s after they start; breaks a clinch.
+		var act: StringName = opp.combat.g_action
+		if act == &"shoot" or act == &"trip":
+			if shot == 0.0:
+				sprawls = bot.rng.randf() < 0.6
+			shot += dt
+			c.grapple = &"takedown" if sprawls and shot >= 0.25 and shot - dt < 0.25 else &""
+			return
+		shot = 0.0
+		if me.combat.g_state == &"clinch" and c.grapple != &"":
+			c.grapple = &"clinch"
+		# Covers up on his back while he does nothing else.
+		if me.combat.g_role == &"bottom" and me.combat.g_action == &"" and c.grapple == &"":
+			c.block = true
+		if opp.combat.g_dir == &"":
+			seen = 0.0
+			side = &""
+			return
+		if seen == 0.0:
+			side = opp.combat.g_dir if bot.rng.randf() < 0.5 else &""
+		seen += dt
+		if seen >= 0.3 and side != &"" and me.combat.g_action == &"":
+			c.block = true
+			c.deny = side
+			c.grapple = &""
 
 	func reset(_seed: int) -> void:
 		pass

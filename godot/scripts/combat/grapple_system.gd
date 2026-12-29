@@ -691,8 +691,9 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	var is_top := i == top
 	if choke_active:
 		if g == &"advance" and i != choker():
-			# Hand fighting.
+			# Hand fighting: tired hands pull less, for a player and an AI alike.
 			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF * float(GrappleData.SUBS[state].rate)
+					* StaminaSystem.curve(StaminaSystem.GRIP, s.stamina)
 					* (GrappleData.HAND_FIGHT_BASE + att(me.attributes, &"submission_defense")))
 			_spend(s, GrappleData.HAND_FIGHT_COST)
 			_start(i, &"hand_fight", GrappleData.HAND_FIGHT_TIME, _dt)
