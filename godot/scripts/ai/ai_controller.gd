@@ -443,12 +443,12 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	var worn := (1.0 - float(me.health.head) / FighterAttributes.MAX_HEALTH) * float(params.retreat_hurt)
 	_guard_posture = _rng.randf() < float(params.guard_up) * float(style.guard_mul) + WORN_GUARD * worn \
 			+ EXPECT_GUARD * float(params.read) * mind.head_habit()
-	if s.stamina < float(style.stamina_reserve):
+	if s.stamina < _reserve():
 		_breathing = true
-	elif s.stamina >= minf(float(style.stamina_reserve) + BREATH_BACK, 0.9 * s.max_stamina):
+	elif s.stamina >= minf(_reserve() + BREATH_BACK, 0.9 * s.max_stamina):
 		_breathing = false
 	if _breathing:
-		_guard_posture = false
+		_guard_posture = _rng.randf() < float(params.breath_guard)
 	if state == &"attack" or opp_down or grapple_plan != &"":
 		return
 	if state == &"engage" and _state_time > ENGAGE_TIMEOUT:
@@ -471,7 +471,7 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	if state != &"outside":
 		return
 	# Attack now?
-	var reserve: float = style.stamina_reserve
+	var reserve := _reserve()
 	var chance := 0.32 * float(params.aggression) * _style_aggression() * _tempo * (1.0 - WORN_ATTACK * worn)
 	chance *= lerpf(1.0, QUIET_ATTACK, clampf(_quiet / QUIET_AFTER - 1.0, 0.0, 1.0))
 	chance *= lerpf(TIRED_ATTACK, 1.0, clampf((s.stamina - reserve) / (BREATHER - reserve), 0.0, 1.0))
@@ -486,12 +486,12 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 		return
 	if _rng.randf() >= chance:
 		return
-	_pick_combo(finishing)
+	_pick_combo(finishing, s.stamina)
 	_set_state(&"engage")
 
 
 ## Weighted by the style, the moment and what it remembers (AIMind).
-func _pick_combo(finishing: bool) -> void:
+func _pick_combo(finishing: bool, stamina: float) -> void:
 	var list: Array = style.finishers if finishing else style.combos
 	var total := 0.0
 	for i in list.size():
@@ -508,6 +508,8 @@ func _pick_combo(finishing: bool) -> void:
 	_finishing = finishing
 	_combo_index = 0
 	_combo_len = mini((_combo.s as Array).size(), int(params.max_combo))
+	if stamina < float(params.short_from) and not finishing:
+		_combo_len = mini(_combo_len, 2 if stamina > 0.6 * float(params.short_from) else 1)
 
 
 func _combo_strike(i: int) -> StringName:
@@ -569,7 +571,7 @@ const READ_ATTACK := 0.45
 ## Below its reserve it starts nothing new and gets its breath back, also when there is a chance to
 ## answer: swinging with an empty tank would keep it empty. A combination under way is finished.
 func _winded(s: FighterCombatState) -> bool:
-	return s.stamina < float(style.stamina_reserve)
+	return s.stamina < _reserve()
 
 
 ## React to the opponent's strikes as it perceives them.
@@ -640,7 +642,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	if again > 0.5 and _rng.randf() < read * READ_ATTACK and not _winded(s):
 		# Read it completely: does not cover up but beats him to it.
 		if state == &"outside":
-			_pick_combo(false)
+			_pick_combo(false, s.stamina)
 			_set_state(&"engage")
 		return
 	block_p = lerpf(block_p, 0.5, read)
@@ -682,6 +684,11 @@ func _abort_attack() -> void:
 ## Attack frequency of the style; Hard waits more, and not every style can afford that.
 func _style_aggression() -> float:
 	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
+
+
+## Stamina it keeps back standing up.
+func _reserve() -> float:
+	return float(style.stamina_reserve) + float(params.reserve_up)
 
 
 ## Distance it keeps while not attacking.
