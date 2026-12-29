@@ -728,6 +728,7 @@ func _start_finish_slowmo() -> void:
 const GRAPPLE_FINISH := {
 	&"g_punch": "Ground and pound", &"g_elbow": "Elbow on the ground", &"g_body": "Ground and pound",
 	&"g_up_punch": "Punch from the guard", &"": "Slam", &"knee": "Knee in the clinch", &"short_punch": "Short punch in the clinch",
+	&"c_elbow": "Elbow in the clinch",
 }
 
 

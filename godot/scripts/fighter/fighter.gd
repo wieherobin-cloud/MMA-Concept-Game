@@ -92,7 +92,7 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 	a.opp_guard = oc.prev_guard + (oc.guard - oc.prev_guard) * alpha
 	a.opp_evade = EvadeSystem.weight(oc.prev_evade_time + (oc.evade_time - oc.prev_evade_time) * alpha) \
 			if oc.evade != &"" else 0.0
-	if oc.down_state == &"" and oc.g_state == &"" and _opp.visual.rig != null:
+	if oc.down_state == &"" and (oc.g_state == &"" or oc.g_state == &"clinch") and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_body)
 	if (oc.down_state != &"" or oc.g_state == &"takedown") and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_down)
@@ -106,6 +106,8 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 			if oc.g_action != &"" else 0.0
 	a.opp_grapple_action_len = oc.g_action_len
 	a.opp_grapple_action_ok = oc.g_action_ok
+	a.opp_grapple_dir = oc.g_dir
+	a.opp_clinch_push = oc.g_push
 
 
 # --- HUD view (duck-typed by Hud.update_combat) -------------------------------

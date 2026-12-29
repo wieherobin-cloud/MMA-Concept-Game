@@ -19,7 +19,7 @@ const CROWD_ONESHOTS := 3
 const SFX_BUS := &"SFX"
 const CROWD_BUS := &"Crowd"
 const HEAD_HEIGHT := 1.6
-const GRAPPLE_STRIKES := [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"short_punch"]
+const GRAPPLE_STRIKES := [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"short_punch", &"c_elbow"]
 
 ## Off by default: synthesized grunts are the least convincing sound (listen to
 ## build/audio/grunt_*.wav). The striker's exhale is on.

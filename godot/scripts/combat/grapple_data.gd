@@ -78,7 +78,8 @@ const TURN_TIME := 0.95
 const TURN_BASE := 0.55
 const TURN_MUL := 0.6
 const TURN_PRESSED := 0.12
-## The pair swings round this fast (rad/s), after rocking this far (rad) as the turn is set up.
+## The pair swings round this fast on average (rad/s; swing_way), after rocking this far (rad) as the
+## turn is set up.
 const SWING_RATE := 5.0
 const TURN_ROCK := 0.22
 
@@ -254,6 +255,7 @@ const STRIKES := {
 	&"g_up_punch": {id = &"g_up_punch", windup = 0.2, recovery = 0.3, zone = &"head", damage = 3.0},
 	&"knee": {id = &"knee", windup = 0.25, recovery = 0.3, zone = &"body", damage = 7.0},
 	&"short_punch": {id = &"short_punch", windup = 0.15, recovery = 0.25, zone = &"head", damage = 4.5},
+	&"c_elbow": {id = &"c_elbow", windup = 0.26, recovery = 0.34, zone = &"head", damage = 6.0},
 }
 const POSITION_STRIKE_MUL := {
 	&"guard": 0.5, &"half_guard": 0.65, &"side_control": 0.8, &"mount": 1.05, &"back": 0.75, &"clinch": 1.0,
@@ -351,6 +353,13 @@ static func is_transition(action: StringName) -> bool:
 			or action == &"turn"
 
 
+## Part of the swing round (0..1) done after the share `x` of its time: it gets going, is fastest in the
+## middle and brings him against the fence with some speed left.
+static func swing_way(x: float) -> float:
+	var v := clampf(x, 0.0, 1.0)
+	return 0.35 * v + 0.65 * v * v * (3.0 - 2.0 * v)
+
+
 ## Submission of fighter `role` in `state`, {} for none.
 static func sub_of(state: StringName, role: StringName) -> Dictionary:
 	var d: Dictionary = SUBS.get(state, NO_SUB)
@@ -382,6 +391,8 @@ static func map_strike(state: StringName, role: StringName, strike_id: StringNam
 		return &""
 	var kind: StringName = StrikeData.STRIKES[strike_id].kind
 	if state == &"clinch":
+		if strike_id == &"elbow":
+			return &"c_elbow"
 		return &"knee" if kind == &"kick" else &"short_punch"
 	if not is_ground_state(state):
 		return &""

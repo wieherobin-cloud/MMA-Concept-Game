@@ -82,6 +82,16 @@ static func all() -> Dictionary:
 	for role in 2:
 		for id: StringName in [&"jab", &"uppercut", &"leg_kick"]:
 			o["clinch_%s_%s" % [["control", "held"][role], id]] = [2.6, 0.85, _in_clinch, _clinch_strike.bind(role, id)]
+	# The clinch at the fence: red presses blue against it; who has the better grip x what happens then
+	# (_cage_play), and the fight for the grip in the open.
+	for role in 2:
+		var who: String = ["control", "held"][role]
+		for play: String in CAGE_PLAYS:
+			o["cage_%s_%s" % [who, play]] = [4.6, 0.85, _at_fence, _cage_play.bind(role, play)]
+		o["clinch_%s_elbow" % who] = [2.6, 0.85, _in_clinch, _clinch_strike.bind(role, &"elbow")]
+	for dir: StringName in [&"left", &"right"]:
+		o["grip_%s" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, false)]
+		o["grip_%s_blocked" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, true)]
 	return o
 
 
@@ -184,6 +194,69 @@ static func _clinch_strike(s: PopProbe.Scene, r: Fighter, b: Fighter, role: int,
 		r.commands.grapple = &"clinch"
 	if s.at(1.4):
 		s.strike(r if role == 0 else b, id)
+
+
+## What happens at the fence from CAGE_AT s on: nothing, the one on the fence turns out (`_blocked`: the
+## other one holds against it, `_press`: he presses on afterwards), a strike of the one who presses
+## (`p_`) or of the one on the fence (`f_`), a takedown, a break, or the one who presses lets go.
+const CAGE_PLAYS: Array[String] = ["hold", "left", "right", "left_press", "right_press", "left_blocked", "right_blocked",
+		"p_jab", "p_elbow", "p_leg_kick", "f_jab", "f_elbow", "f_leg_kick", "trip", "break", "off", "grip"]
+const CAGE_AT := 2.2
+
+
+static func _at_fence(s: PopProbe.Scene) -> void:
+	s.combat.grapple.force_roll = 0.0
+	s.red.movement.reset(3.0, 0.0, PI / 2.0)
+	s.blue.movement.reset(3.85, 0.0, -PI / 2.0)
+
+
+## Red presses; `role` 0: he also has the better grip, 1: blue has it.
+static func _cage_play(s: PopProbe.Scene, r: Fighter, b: Fighter, role: int, play: String) -> void:
+	if s.at(0.3):
+		(r if role == 0 else b).commands.grapple = &"clinch"
+	r.commands.push = Vector2.ZERO
+	b.commands.push = Vector2.ZERO
+	b.commands.deny = &""
+	r.commands.deny = &""
+	if s.t < CAGE_AT or play != "off":
+		r.commands.push = Vector2(1.0, 0.0)
+	var dir := StringName(play.get_slice("_", 0))
+	if dir == &"left" or dir == &"right":
+		if s.at(CAGE_AT):
+			b.commands.grapple = &"advance"
+			b.commands.grapple_dir = dir
+		if s.t > CAGE_AT + 0.1:
+			r.commands.push = Vector2.ZERO
+		if play.ends_with("blocked") and s.t > CAGE_AT + 0.3 and s.t < CAGE_AT + 0.7:
+			r.commands.deny = dir
+		if play.ends_with("press") and s.t > CAGE_AT + 1.5:
+			b.commands.push = Vector2(1.0, 0.0)
+		return
+	if play == "off":
+		if s.t >= CAGE_AT + 0.4:
+			b.commands.push = Vector2(-1.0, 0.0)
+	elif s.at(CAGE_AT):
+		match play:
+			"trip":
+				r.commands.grapple = &"takedown"
+			"break":
+				r.commands.grapple = &"clinch"
+			"grip":
+				r.commands.grapple = &"advance"
+				r.commands.grapple_dir = &"left"
+			_:
+				if play != "hold":
+					s.strike(r if play.begins_with("p_") else b, StringName(play.substr(2)))
+
+
+## Blue, held in the open clinch, fights for the better grip.
+static func _grip_play(s: PopProbe.Scene, r: Fighter, b: Fighter, dir: StringName, blocked: bool) -> void:
+	if s.at(0.3):
+		r.commands.grapple = &"clinch"
+	if s.at(1.4):
+		b.commands.grapple = &"advance"
+		b.commands.grapple_dir = dir
+	r.commands.deny = dir if blocked and s.t > 1.7 and s.t < 2.1 else &""
 
 
 ## The next key as soon as the last strike has landed.

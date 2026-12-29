@@ -56,7 +56,7 @@ const STRIKE_NAMES := {
 	&"bodyKick": "BODY KICK", &"headKick": "HEAD KICK",
 	# Phase 5 ground / clinch strikes
 	&"g_punch": "G&P", &"g_elbow": "ELBOW", &"g_body": "BODY", &"g_up_punch": "UP PUNCH",
-	&"knee": "KNEE", &"short_punch": "SHORT",
+	&"knee": "KNEE", &"short_punch": "SHORT", &"c_elbow": "ELBOW",
 	# Striking the one who falls or lies there
 	&"fu_straight": "FOLLOW-UP", &"fu_hook": "FOLLOW-UP HOOK", &"fu_upper": "FOLLOW-UP UPPERCUT",
 	&"fu_hammer": "HAMMERFIST", &"fu_elbow": "DROPPING ELBOW", &"fu_kick": "KICK", &"fu_upkick": "UPKICK",

@@ -219,11 +219,37 @@ func _case(name: String) -> void:
 func _scene(name: String) -> void:
 	_s = PopScenes.open(_vp, name, StringName(_arg.get("red", "striker")), StringName(_arg.get("blue", "wrestler")))
 	_bc = BodyCollision.new()
+	if name.begins_with("cage_") and _vp.get_node_or_null("Fence") == null:
+		_fence()
 	var at: Array[int] = []
 	for x in String(_arg.get("at", "30,60,90,120")).split(","):
 		at.append(int(x) + 1)
 	print("%s: frames %s" % [await _film(name, at, Callable()), _arg.get("at", "30,60,90,120")])
 	_s.finish()
+
+
+## The fence on the +X side, where the scenes at the cage play: its wires in the plane of the cage.
+func _fence() -> void:
+	var fence := Node3D.new()
+	fence.name = "Fence"
+	_vp.add_child(fence)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.10, 0.10, 0.12)
+	for k in 27:
+		_wire(fence, m, Vector3(Arena.CAGE_INRADIUS, Arena.FENCE_HEIGHT * 0.5, (k - 13) * 0.14), Vector3(0.008, Arena.FENCE_HEIGHT, 0.008))
+	for k in 13:
+		_wire(fence, m, Vector3(Arena.CAGE_INRADIUS, k * 0.14, 0.0), Vector3(0.008, 0.008, 3.7))
+	_wire(fence, m, Vector3(Arena.CAGE_INRADIUS, Arena.FENCE_HEIGHT, 0.0), Vector3(0.07, 0.07, 3.7))
+
+
+func _wire(parent: Node3D, m: Material, at: Vector3, size: Vector3) -> void:
+	var w := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	w.mesh = b
+	w.material_override = m
+	w.position = at
+	parent.add_child(w)
 
 
 ## Runs the fight and takes a picture after each number of steps in `steps` from every view.
