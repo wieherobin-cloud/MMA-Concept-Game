@@ -63,11 +63,11 @@ func render_update(alpha: float, delta: float) -> void:
 		visual.rig.body_points(_drawn)
 	else:
 		_drawn.clear()
+	_posed = true
 	_anim_state.self_pos = Vector3(x, 0.0, z)
 	_anim_state.self_yaw = yaw
 	_anim_state.cage_inradius = GrappleData.CAGE_INRADIUS
 	visual.update_visual(delta, m.local_forward_speed(), m.local_right_speed(), _anim_state)
-	_posed = true
 
 
 ## Opponent in this fighter's local frame (CombatAnimState.opp_*), for visual contact only.
