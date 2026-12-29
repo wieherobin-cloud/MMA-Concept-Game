@@ -1,14 +1,12 @@
 class_name AIMind
 extends RefCounted
-## What the AI makes of the fight so far (docs/ki_ideen.md). Three parts, all of them simple numbers:
+## What the AI makes of the fight so far (docs/ki_ideen.md). Two parts, both of them simple numbers:
 ## - Situation: every combination of its style gets a factor for the moment, for example long ones
 ##   against an opponent on the fence or low kicks on a leg that is already hurt. How much it goes by
 ##   that is the level's `wits`.
 ## - Memory: what it lands it throws again sooner, what is blocked or misses later, and not the same
 ##   thing over and over. It also counts what the opponent does: a habit is read better (level's
 ##   `read`), a varied opponent is not. Everything fades, over a break too.
-## - Nerves: a hurt, tired, cornered fighter comes under pressure. The more of it, the more often it
-##   picks without thinking, misjudges the distance and is late with its defence (level's `nerves`).
 ## AIController owns one, tells it what it sees (late, like everything about the opponent) and asks it.
 ## No randomness in here, no allocations per step.
 
@@ -36,15 +34,10 @@ const FENCE := 1.6
 const CORNER := 1.3
 ## Health score apart (0..1) from which it feels ahead or behind.
 const LEAD := 0.12
-## Pressure rises and falls this fast (per second).
-const NERVES_UP := 1.5
-const NERVES_DOWN := 0.25
 
 ## Parts switched off, only for measuring (tests/variety_report.gd).
 static var off := {}
 
-## 0..1.
-var pressure := 0.0
 ## Opinion of its own strikes, -1..1: head level / body level.
 var _worth := { &"head": {}, &"body": {} }
 ## Uses of each combination, fading: combos / finishers.
@@ -89,9 +82,8 @@ func reset() -> void:
 	new_round()
 
 
-## The next round: remembers, but starts calm.
+## The next round: remembers.
 func new_round() -> void:
-	pressure = 0.0
 	_shooting = false
 	_own = &""
 
@@ -113,9 +105,8 @@ func fade(dt: float) -> void:
 	_shoots *= seen
 
 
-## Every step: how its own strike ended, and how much pressure it is under.
-func step(dt: float, me: Variant, fence: float) -> void:
-	var s: FighterCombatState = me.combat
+## Every step: how its own strike ended.
+func step(s: FighterCombatState) -> void:
 	if _own != &"" and (s.strike != _own or s.elapsed < _own_elapsed):
 		var of: Dictionary = _worth[_own_level]
 		of[_own] = lerpf(of[_own], 1.0 if _own_landed else -1.0, LANDED if _own_landed else FAILED)
@@ -125,13 +116,6 @@ func step(dt: float, me: Variant, fence: float) -> void:
 		_own_level = &"body" if s.level == &"body" else &"head"
 		_own_elapsed = s.elapsed
 		_own_landed = s.has_hit and not s.hit_guard
-	_cornered = fence < CORNER
-	var target := 0.45 if s.rocked or s.stun > 0.0 or s.body_hurt > 0.0 else 0.0
-	target += 0.35 * (1.0 - float(me.health.head) / FighterAttributes.MAX_HEALTH)
-	target += 0.3 * clampf(1.0 - s.stamina / TIRED, 0.0, 1.0)
-	target += 0.25 if _cornered else 0.0
-	target += 0.08 * s.unanswered
-	pressure = move_toward(pressure, minf(target, 1.0), dt * (NERVES_UP if target > pressure else NERVES_DOWN))
 
 
 ## The opponent just started this strike (as perceived).
@@ -169,19 +153,16 @@ func shoot_habit() -> float:
 	return 0.0 if off.has(&"memory") else clampf((_shoots - 1.0) / 3.0, 0.0, 1.0)
 
 
-## 0..1: how far it has lost its head.
-func rattled(nerves: float) -> float:
-	return 0.0 if off.has(&"nerves") else pressure * nerves
-
-
-## Before a decision: takes in the moment. `guarding` = the opponent has his hands up (as perceived).
-func look(me: Variant, opp: Variant, opp_fence: float, guarding: bool) -> void:
+## Before a decision: takes in the moment; the fences are the distances to it (m).
+## `guarding` = the opponent has his hands up (as perceived).
+func look(me: Variant, opp: Variant, fence: float, opp_fence: float, guarding: bool) -> void:
 	var h: HealthZones = opp.health
 	var own: HealthZones = me.health
 	_opp_tired = clampf(1.5 - opp.combat.stamina / TIRED, 0.0, 1.0)
 	_opp_leg = 1.0 - minf(h.leg_l, h.leg_r) / FighterAttributes.MAX_HEALTH
 	_opp_body = 1.0 - h.body / FighterAttributes.MAX_HEALTH
 	_opp_guard = guarding
+	_cornered = fence < CORNER
 	_opp_fence = opp_fence < FENCE
 	_weary = clampf(1.5 - me.combat.stamina / WEARY, 0.0, 1.0)
 	_lead = (own.head + own.body - h.head - h.body) / (2.0 * FighterAttributes.MAX_HEALTH)

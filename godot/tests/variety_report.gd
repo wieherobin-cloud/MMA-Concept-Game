@@ -4,7 +4,7 @@ extends SceneTree
 ## ai=N: whole AI fights per pairing, corner and difficulty (default 8, 0 = none)
 ## bots=N: script players with one habit each against every AI (default 0)
 ## level=0|1|2 one difficulty only, seed=N first seed (default 100), out=PATH / part=K/N / read=A,B,...
-## like in balance_report.gd. off=situation,memory,nerves switches these parts of AIMind off.
+## like in balance_report.gd. off=situation,memory (or both) switches these parts of AIMind off.
 ##
 ## An attack = strikes with less than GAP s between them. The tables show
 ##   attacks    different attacks as if all were equally common (2 ^ entropy), per fighter and fight,
@@ -98,7 +98,7 @@ func _fight(kind: String, a: StringName, b: StringName, lv: int, seed: int) -> D
 	var last := [-9.0, -9.0]
 	var was_shooting := false
 	var rocked := [-9.0, -9.0]
-	r.hurt = {}  # what a rocked fighter does first within 2 s
+	r.hurt = {}  # what a hurt fighter does first within 2 s
 	while not d.combat.fight_over:
 		d.step()
 		d.rounds.skip()
@@ -112,7 +112,7 @@ func _fight(kind: String, a: StringName, b: StringName, lv: int, seed: int) -> D
 				attacks[i][-1][0].append(String(s.strike) + ("_b" if s.level == &"body" else ""))
 				if i == 0:
 					r.thrown[third] += 1
-			if rocked[i] < -1.0 and rocked[i] != -2.0 and s.rocked and s.g_state == &"" and not DamageSystem.is_down(s):
+			if rocked[i] < -1.0 and rocked[i] != -2.0 and (s.rocked or s.stun > 0.0 or s.body_hurt > 0.0) and s.g_state == &"" and not DamageSystem.is_down(s):
 				rocked[i] = d.time
 			elif rocked[i] >= 0.0:
 				var what := ""
@@ -127,7 +127,7 @@ func _fight(kind: String, a: StringName, b: StringName, lv: int, seed: int) -> D
 				if what != "":
 					r.hurt[what] = r.hurt.get(what, 0) + 1
 					rocked[i] = -2.0
-			elif not s.rocked:
+			elif not (s.rocked or s.stun > 0.0 or s.body_hurt > 0.0):
 				rocked[i] = -9.0
 			if s.strike != &"":
 				last[i] = d.time
@@ -191,7 +191,7 @@ func _tables(rows: Array[Dictionary]) -> void:
 					hurt[k] = hurt.get(k, 0.0) + r.hurt[k]
 					sum += r.hurt[k]
 		if sum > 0.0:
-			var line := "  rocked (%d), first within 2 s:" % sum
+			var line := "  hurt (%d), first within 2 s:" % sum
 			for k: String in ["strike", "grab", "cover", "caught"]:
 				line += "  %s %.0f%%" % [k, 100.0 * hurt.get(k, 0.0) / sum]
 			print(line)
