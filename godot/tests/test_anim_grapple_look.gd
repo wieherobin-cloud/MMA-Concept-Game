@@ -237,7 +237,8 @@ static func bc_parts(name: StringName) -> PackedInt32Array:
 			return PackedInt32Array([BC.FORE_R])
 		&"glove":
 			return PackedInt32Array([BC.GLOVE_L, BC.GLOVE_R])
-	return PackedInt32Array()
+	var i := BC.NAMES.find(name)
+	return PackedInt32Array([i]) if i >= 0 else PackedInt32Array()
 
 
 ## Surface gap (m, negative = inside) between capsule `i` of `hand` and the part `name` of

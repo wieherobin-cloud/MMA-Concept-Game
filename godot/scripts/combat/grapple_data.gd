@@ -291,7 +291,7 @@ const SUBS := {
 const MORE_SUBS := {
 	&"armbar": { id = &"armbar", state = &"mount", role = &"top", side = RIGHT, name = "Armbar", sink = -0.2, rate = 1.6, time = 2.2, recover = 1.1 },
 	&"triangle": { id = &"triangle", state = &"guard", role = &"bottom", side = RIGHT, name = "Triangle", sink = -0.15, rate = 1.15, time = 2.0, recover = 0.9 },
-	&"ankle_lock": { id = &"ankle_lock", state = &"guard", role = &"top", side = &"", name = "Ankle lock", sink = -0.2, rate = 1.45, time = 1.9, recover = 1.0 },
+	&"ankle_lock": { id = &"ankle_lock", state = &"guard", role = &"top", side = &"", name = "Ankle lock", sink = -0.2, rate = 1.45, time = 2.05, recover = 1.0 },
 }
 
 # The standing guillotine: the answer to a shot (advance while the shooter comes in, or once he is
@@ -342,6 +342,8 @@ const CHOKE_BREAK_COST := 10.0
 # --- Fight end / layout ---------------------------------------------------------
 ## After a finish in a grapple state, the winner stands up after this long.
 const POST_FIGHT_STANDUP_DELAY := 1.5
+## Longer after a submission that has left the position: he has to untangle his legs first.
+const POST_FIGHT_UNTANGLE := 0.7
 ## ...and takes his time (STANDUP_TIME is for two fighters getting up into the next exchange).
 const POST_FIGHT_STANDUP_TIME := 1.3
 ## Distance (m) the winner stands from the loser after a finish on the ground.
@@ -396,6 +398,16 @@ static func sub_by_id(id: StringName) -> Dictionary:
 		if SUBS[st].id == id:
 			return SUBS[st]
 	return NO_SUB
+
+
+## Position a submission belongs to, &"" if unknown.
+static func sub_state(id: StringName) -> StringName:
+	if MORE_SUBS.has(id):
+		return MORE_SUBS[id].state
+	for st: StringName in SUBS:
+		if SUBS[st].id == id:
+			return st
+	return &""
 
 
 ## Role that applies the first submission of `state`, &"" where there is none.

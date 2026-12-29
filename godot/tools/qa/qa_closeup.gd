@@ -188,6 +188,17 @@ func _case(name: String) -> void:
 	elif id == &"clinch":
 		_s.combat.grapple.force_roll = 0.0
 		_s.red.commands.grapple = &"clinch"
+	elif id == &"neck":
+		# Standing guillotine: as he shoots, with ":sprawl" once he is stuffed.
+		_s.combat.grapple.force_roll = 0.0
+		_s.blue.commands.grapple = &"takedown"
+		_step(int(_arg.get("wait", "8")))
+		if parts.has("sprawl"):
+			_s.combat.grapple.force_roll = 0.99
+			_s.red.commands.grapple = &"takedown"
+			_step(int(_arg.get("then", "32")))
+			_s.combat.grapple.force_roll = 0.0
+		_s.red.commands.grapple = &"advance"
 	elif String(id).begins_with("sub_"):
 		var g := _s.combat.grapple
 		g.force_roll = 0.0
@@ -195,6 +206,13 @@ func _case(name: String) -> void:
 		_step(45)
 		var by := _s.red if g.choker() == 0 else _s.blue
 		by.commands.grapple = &"takedown" if g.choker() == 0 else &"advance"
+		for more: StringName in GrappleData.MORE_SUBS:
+			if parts.has(String(more)):
+				var m: Dictionary = GrappleData.MORE_SUBS[more]
+				by.commands.grapple = &""
+				by = _s.red if m.role == &"top" else _s.blue
+				by.commands.grapple = &"takedown" if m.role == &"top" else &"advance"
+				by.commands.grapple_dir = m.side
 		if parts.has("tap"):
 			for n in 1200:
 				if _s.combat.fight_over:

@@ -1007,7 +1007,7 @@ func post_step(dt: float, a: Variant, b: Variant) -> void:
 	_step_pair(dt)
 	if fight_over and _frozen < 0 and (GrappleData.is_ground_state(state) or state == &"takedown"):
 		_post_fight += dt
-		if _post_fight >= GrappleData.POST_FIGHT_STANDUP_DELAY - 1e-9:
+		if _post_fight >= _rise_delay() - 1e-9:
 			_winner_stands_up()
 	_write_layout(dt)
 	_sync(0, sa, dt)
@@ -1126,6 +1126,11 @@ func _resolve_action(i: int) -> void:
 		_:
 			# dive, whiff, sprawl, stuffed, hand_fight: just end.
 			_finish(i, true)
+
+
+## How long the winner of a finished fight stays down.
+func _rise_delay() -> float:
+	return GrappleData.POST_FIGHT_STANDUP_DELAY + (GrappleData.POST_FIGHT_UNTANGLE if tapped >= 0 and GrappleData.MORE_SUBS.has(sub) else 0.0)
 
 
 ## Submission `id` of fighter i is on.
@@ -1359,7 +1364,7 @@ func _finish_fight(w: int, m: StringName) -> void:
 	(_c[1 - w].combat as FighterCombatState).lost = true  # render only
 	# On the ground the winner first stands up: the celebration (CELEBRATE_DELAY into this
 	# timer) starts shortly after he is on his feet.
-	ws.celebrate_timer = -(GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.STANDUP_TIME) \
+	ws.celebrate_timer = -(_rise_delay() + GrappleData.STANDUP_TIME) \
 			if on_ground() else 0.0
 	_post_fight = 0.0
 	choke_active = false
