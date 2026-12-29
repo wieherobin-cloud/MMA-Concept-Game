@@ -267,7 +267,8 @@ const COVER_THRESHOLD := 0.5
 ## One submission per position, so the state alone says which one is on and who applies it.
 ## - role: who applies it; name: as shown at the end of the fight
 ## - sink: added to the chance to lock it (sink_chance)
-## - rate: progress x this (the choke from the back is the reference)
+## - rate: progress and what a press of the defence takes back x this (the choke from the back is the
+##   reference): quicker to an end, whichever way it goes
 ## - time: length of the reach x this
 ## - recover: off balance (s) when it does not lock or is broken: the price of the gamble
 const SUBS := {

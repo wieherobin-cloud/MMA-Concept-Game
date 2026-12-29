@@ -57,6 +57,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr√
 - **Besser:** Armbar, Triangle, Kimura, Guillotine und Beinhebel, auch von unten und als Konter auf
   einen Takedown. Ein Duell, in dem beide aktiv lenken, mit Stufen: Griff, Druck, fast durch.
   4 bis 8 s reichen. (In der Roadmap als Schritt 3.)
+- **Teilweise umgesetzt:** Americana, Arm Triangle und Guillotine, sichtbares Abklopfen, siehe
+  [`aufgabegriffe.md`](aufgabegriffe.md). Noch offen: Dauer, Armbar, Triangle, Beinhebel.
 
 ### 5. Ausdauer bestraft zu wenig
 - **[gespielt]** Auf Easy gewann stures Cross-Haken-H√§mmern in 29 s, davon etwa 18 s mit null

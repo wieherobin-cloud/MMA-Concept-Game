@@ -674,7 +674,7 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	if choke_active:
 		if g == &"advance" and i != choker():
 			# Hand fighting.
-			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF
+			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF * float(GrappleData.SUBS[state].rate)
 					* (GrappleData.HAND_FIGHT_BASE + att(me.attributes, &"submission_defense")))
 			_spend(s, GrappleData.HAND_FIGHT_COST)
 			_start(i, &"hand_fight", GrappleData.HAND_FIGHT_TIME, _dt)
