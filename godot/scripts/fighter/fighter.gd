@@ -16,6 +16,8 @@ var attributes: Dictionary
 var height_scale: float = 1.0
 
 var visual: FighterVisual
+## Redness, bruises and sweat (render only): Game feeds the hits, the skin shows them.
+var marks := FightMarks.new()
 var _anim_state := CombatAnimState.new()
 var _opp: Fighter = null
 ## In the clinch: his body as it was drawn last (HurtProxy points), and whether the rig holds a newer pose
@@ -43,6 +45,7 @@ func reset_combat() -> void:
 	commands.strike = &""
 	combat.reset()
 	modifiers.reset()
+	marks.reset()
 
 
 func fixed_update(dt: float, opponent: Fighter) -> void:
@@ -68,6 +71,8 @@ func render_update(alpha: float, delta: float) -> void:
 	_anim_state.self_yaw = yaw
 	_anim_state.cage_inradius = GrappleData.CAGE_INRADIUS
 	visual.update_visual(delta, m.local_forward_speed(), m.local_right_speed(), _anim_state)
+	marks.update(delta, combat.stamina / combat.max_stamina)
+	visual.show_marks(marks)
 
 
 ## Opponent in this fighter's local frame (CombatAnimState.opp_*), for visual contact only.

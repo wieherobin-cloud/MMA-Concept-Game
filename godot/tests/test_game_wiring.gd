@@ -206,12 +206,16 @@ static func _grapple_finishes(g: Game) -> void:
 	g.reset_fight()
 	var a0 := g.audio.play_count
 	g._on_combat_event(_ev(&"hit", 0, &"g_punch"))
+	var worn := Array(g.blue.marks.wear).max() as float
+	_check("grapple_ko", "a_hit_marks_the_defender_only", worn > 0.0 and Array(g.red.marks.wear).max() == 0.0, "%.2f" % worn)
 	g._on_combat_event(_ev(&"ko", 0, &"g_punch"))
+	_check("grapple_ko", "the_ko_event_of_a_hit_marks_nothing_more", Array(g.blue.marks.wear).max() == worn)
 	_check("grapple_ko", "ground_and_pound_ko_finish", g._finish == "Ground and pound", g._finish)
 	_check("grapple_ko", "slow_motion_and_camera_finish", g._slowmo_start_us >= 0 and g.camera._finish_kind == &"ko",
 			"cam %s" % g.camera._finish_kind)
 	_check("grapple_ko", "audio_played_for_grapple_events", g.audio.play_count > a0)
 	g.reset_fight()
+	_check("grapple_ko", "a_new_fight_starts_without_marks", Array(g.blue.marks.wear).max() == 0.0)
 	g._on_combat_event(_ev(&"ko", 1, &"knee"))
 	_check("grapple_ko", "clinch_knee_ko_finish", g._finish == "Knee in the clinch", g._finish)
 	g.reset_fight()
