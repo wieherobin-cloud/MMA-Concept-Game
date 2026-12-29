@@ -5,6 +5,14 @@ eingecheckt). An den Schlaganimationen wurde an dem Tag noch gearbeitet: Vor jed
 Punkt noch besteht. Zeilennummern gelten für diese Kopie. Am Spiel wurde nichts geändert.
 Ergänzt `playtest_undisputed3.md` (35 Punkte aus Spielersicht).
 
+> **Nachtrag 29.12.2026, behoben:** Nr. 1 (Arm klappt um), Nr. 3 (Sprung beim Nachsetzen), Nr. 4 (Knie beim Drehtritt),
+> der Faust-Sprung beim kurzen Schlag im Clinch und die Tiefe des Frontkicks. `tests/test_anim_pops.gd` misst die vier
+> Sprünge bei jedem Testlauf, `tools/qa/qa_pops.gd` gibt die ganze Tabelle aus.
+> **Offen dazu:** Der Ellbogenschlag bewegt sich beim Treffer in einem Bild bis zu 36 cm und dreht den Arm bis 72°.
+> `test_volumes_follow_the_rendered_body` bleibt rot: Bei Schlägen direkt nach einem anderen Schlag oder Treffer laufen
+> Bild und berechnete Trefferzonen kurz auseinander (Körper bis 12 cm, Beine bis 27 cm).
+> Wer auf Knien oder allen Vieren ist, wird beim Nachsetzen absichtlich umgeworfen (Kopf bis 11 cm pro Bild).
+
 ## 0. Methode und Grenzen
 
 - Echte Simulation mit 60 Schritten pro Sekunde, ein Bild pro Schritt, drei nahe Kameras (Seite, vorn, hinten),

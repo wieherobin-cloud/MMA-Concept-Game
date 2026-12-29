@@ -85,7 +85,8 @@ const T_LIE := T_HIT + 19
 const T_GETUP := T_HIT + 28
 ## Grapple hold poses: + state index (HOLD_STATES) * 2 + role (0 top / control, 1 bottom / held).
 const T_HOLD := T_HIT + 37
-## Takedown: + variant (0 shoot, 1 trip, 2 dive) * 2 + role; time = grapple time (s).
+## Takedown: + variant (0 shoot, 1 trip, 2 dive) * 2 + role; time = grapple time (s; dive:
+## progress x DIVE_TIME).
 const T_TAKEDOWN := T_HIT + 49
 const T_STANDUP := T_HIT + 55
 ## Standing grapple actions (FREE_ACTIONS), time = action time (s).
@@ -217,9 +218,11 @@ static func select_track(s: FighterCombatState, opp_s: FighterCombatState) -> Ve
 		var role := 0 if (s.g_role == &"top" or s.g_role == &"control") else 1
 		if s.g_state == &"takedown":
 			var v := 0
-			if s.g_action == &"dive" or (opp_s != null and opp_s.g_action == &"dive"):
-				v = 2
-			elif s.g_prev_state == &"clinch":
+			var diver := s if s.g_action == &"dive" else opp_s
+			if diver != null and diver.g_action == &"dive":
+				# (A longer dive plays slower.)
+				return Vector2(T_TAKEDOWN + 4 + role, action_u(s.g_time, diver.g_action_len) * GrappleData.DIVE_TIME)
+			if s.g_prev_state == &"clinch":
 				v = 1
 			return Vector2(T_TAKEDOWN + v * 2 + role, s.g_time)
 		if s.g_state == &"standup":
