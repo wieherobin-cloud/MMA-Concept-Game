@@ -10,7 +10,6 @@ class Duel:
 	var b: TestCombatant
 	var sys := CombatSystem.new()
 	var bounds := OctagonBounds.new(4.6)
-	var still := MoveIntent.new()
 	var events: Array[CombatEvent] = []
 	## Longest way of a fighter in one step and the closest they came (m).
 	var jump := 0.0
@@ -39,15 +38,7 @@ func _clinch(x: float = 0.0, z: float = 0.0, a_id: StringName = &"striker", b_id
 
 
 func _step(f: Duel) -> void:
-	f.sys.pre_step(DT, f.a, f.b)
-	for c: TestCombatant in [f.a, f.b]:
-		var o := f.b if c == f.a else f.a
-		c.movement.step(DT, f.still, o.movement.x, o.movement.z, c.modifiers)
-	for i in 2:
-		FighterMovement.separate_fighters(f.a.movement, f.b.movement)
-		f.bounds.constrain(f.a.movement)
-		f.bounds.constrain(f.b.movement)
-	f.sys.post_step(DT, f.a, f.b)
+	f.sys.step(DT, f.a, f.b, f.bounds)
 	for c: TestCombatant in [f.a, f.b]:
 		var m := c.movement
 		f.jump = maxf(f.jump, Vector2(m.x - m.prev_x, m.z - m.prev_z).length())
@@ -203,7 +194,7 @@ func test_held_fighter_takes_the_better_grip() -> void:
 func test_fence_changes_strikes_trips_and_breaks() -> void:
 	var dmg := {}
 	for who in 2:
-		for at_cage in [false, true]:
+		for at_cage: bool in [false, true]:
 			var f := _pinned() if at_cage else _clinch()
 			var att := f.a if who == 0 else f.b
 			f.a.combat.stamina = 100.0
@@ -219,7 +210,7 @@ func test_fence_changes_strikes_trips_and_breaks() -> void:
 	var chance := {}
 	for id: StringName in [&"takedown", &"clinch"]:
 		for who in 2:
-			for at_cage in [false, true]:
+			for at_cage: bool in [false, true]:
 				var f := _pinned() if at_cage else _clinch()
 				f.a.combat.stamina = 100.0
 				f.b.combat.stamina = 100.0

@@ -200,7 +200,7 @@ func _grapple_run() -> void:
 
 func _finish_shots(base: String) -> void:
 	var t0 := Time.get_ticks_msec()
-	for at in [0.4, 1.3, 2.3]:
+	for at: float in [0.4, 1.3, 2.3]:
 		var left: float = at - (Time.get_ticks_msec() - t0) / 1000.0
 		if left > 0.0:
 			await _wait(left)

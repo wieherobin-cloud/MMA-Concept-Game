@@ -183,7 +183,7 @@ func _curl_fingers() -> void:
 		# Fingers curl towards the palm: in the T-pose the palms face down, so the curl is a
 		# rotation about model Z (sign mirrors per side).
 		var axis := Vector3(0, 0, -1.0 if s == 0 else 1.0)
-		for f in names:
+		for f: String in names:
 			var angles := [1.35, 1.5, 1.1]
 			for k in 3:
 				var b := skeleton.find_bone("%s_%02d%s" % [f, k + 1, sfx[s]])
