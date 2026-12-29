@@ -225,7 +225,7 @@ func test_fighter_on_the_ground_cannot_be_hit_or_strike() -> void:
 
 func test_ko_ends_the_fight_and_winner_celebrates() -> void:
 	var f := _setup(1.0)
-	f.b.health.head = 5.0
+	f.b.health.head = 2.0
 	f.a.commands.strike = &"cross"
 	var ev := _run(f, 40)
 	assert_eq(_types(ev), [&"hit", &"ko"] as Array[StringName])

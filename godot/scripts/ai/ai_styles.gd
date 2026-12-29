@@ -140,7 +140,7 @@ const STYLES := {
 		counters = [&"cross", &"lead_hook"],
 	},
 	&"wrestler": {
-		shoot_rate = 0.2, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
+		shoot_rate = 0.3, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,

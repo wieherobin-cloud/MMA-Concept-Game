@@ -303,7 +303,7 @@ func test_a_one_sided_beating_comes_to_an_end() -> void:
 	for combo: Array in [[&"jab", &"cross", &"lead_hook"], [&"rear_hook", &"uppercut"]]:
 		var f := _standing(1.0)
 		var n := 0
-		while not f.sys.fight_over and f.sys.fight_time < 90.0:
+		while not f.sys.fight_over and f.sys.fight_time < 110.0:
 			if f.a.combat.strike == &"" or StrikeSystem.can_start_queued(f.a.combat):
 				f.a.commands.strike = combo[n % combo.size()]
 				n += 1

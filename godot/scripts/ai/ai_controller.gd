@@ -67,6 +67,10 @@ const TEMPO_MIN := 3.0
 const TEMPO_MAX := 8.0
 const TEMPO_SLOW := 0.3
 const TEMPO_FAST := 1.3
+## An opponent who has not struck for QUIET_AFTER s is attacked more, up to x QUIET_ATTACK after
+## twice that time: whoever only waits is not left in peace.
+const QUIET_AFTER := 3.0
+const QUIET_ATTACK := 2.5
 ## From this stamina down to its reserve it attacks less and less, to TIRED_ATTACK of the time.
 const BREATHER := 70.0
 const TIRED_ATTACK := 0.25
@@ -138,6 +142,8 @@ var _defend_cooldown := 0.0
 ## Rhythm: attack chance multiplier and seconds until it changes.
 var _tempo := 1.0
 var _tempo_left := 0.0
+## Seconds since it last saw the opponent strike.
+var _quiet := 0.0
 ## The combination under way goes for the finish of a hurt opponent.
 var _finishing := false
 ## Getting its breath back.
@@ -239,6 +245,7 @@ func reset(seed: int) -> void:
 	_defend_cooldown = 0.0
 	_tempo = 1.0
 	_tempo_left = 0.0
+	_quiet = 0.0
 	_finishing = false
 	_breathing = false
 	grapple_plan = &""
@@ -321,6 +328,7 @@ func step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, intent: M
 	var opp_hurt := _phurt[p] != 0
 	_opp_fence = bounds.distance_to_fence(om.x, om.z)
 
+	_quiet = 0.0 if _pstrike[p] != &"" else _quiet + dt
 	_tempo_left -= dt
 	if _tempo_left <= 0.0:
 		_tempo_left = _rng.randf_range(TEMPO_MIN, TEMPO_MAX)
@@ -427,6 +435,7 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	# Attack now?
 	var reserve: float = style.stamina_reserve
 	var chance := 0.32 * float(params.aggression) * _style_aggression() * _tempo * (1.0 - WORN_ATTACK * worn)
+	chance *= lerpf(1.0, QUIET_ATTACK, clampf(_quiet / QUIET_AFTER - 1.0, 0.0, 1.0))
 	chance *= lerpf(TIRED_ATTACK, 1.0, clampf((s.stamina - reserve) / (BREATHER - reserve), 0.0, 1.0))
 	var finishing := opp_hurt and _rng.randf() < float(params.finish)
 	if finishing:
