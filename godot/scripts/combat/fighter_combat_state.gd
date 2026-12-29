@@ -135,6 +135,7 @@ var body_hurt_cooldown: float = 0.0
 ## Hurt side (0 liver, 1 right, 2 left) and reaction variant of that shot (HurtProxy), -1 = none yet.
 var body_hurt_side: int = -1
 var body_hurt_var: int = 0
+var body_hurt_by: int = 0
 ## Seconds left of a body-shot stun (DamageSystem.on_clean_hit): cannot strike or block, slowed.
 var stun: float = 0.0
 ## Length of the current / last stun (s), for the animation.
@@ -191,6 +192,11 @@ var lost: bool = false
 ## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
 var rocked: bool = false
 var rocked_anim: float = 0.0
+## Seconds since the wobble (rocked_anim) began, and where in its round (HurtProxy.ROCK_LOOP) it
+## did: the drawn body and the hurt volumes sway together.
+var rocked_time: float = 0.0
+var prev_rocked_time: float = 0.0
+var rocked_from: float = 0.0
 var limp_anim: float = 0.0
 var limp_leg: int = 0
 ## Phase 5: clean hits in a row on the ground while helpless (DamageSystem), and the seconds
@@ -306,6 +312,7 @@ func reset() -> void:
 	body_hurt_cooldown = 0.0
 	body_hurt_side = -1
 	body_hurt_var = 0
+	body_hurt_by = 0
 	knockdowns = 0
 	getup_guard = 0.0
 	head_out = false
@@ -331,6 +338,9 @@ func reset() -> void:
 	lost = false
 	rocked = false
 	rocked_anim = 0.0
+	rocked_time = 0.0
+	prev_rocked_time = 0.0
+	rocked_from = 0.0
 	limp_anim = 0.0
 	limp_leg = 0
 	ground_hurt = 0
@@ -426,6 +436,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.stun = clampf(stun / 0.12, 0.0, 1.0)
 	out.stun_time = stun_len - stun if stun > 0.0 else 0.0
 	out.rocked = rocked_anim
+	out.rocked_time = rocked_from + lerpf(prev_rocked_time, rocked_time, alpha) if rocked_anim > 0.0 else -1.0
 	out.body_hurt = clampf(body_hurt / 0.3, 0.0, 1.0)
 	out.limp = limp_anim
 	out.limp_leg = limp_leg
