@@ -38,6 +38,11 @@ const SPRAWL_WAIT := 6
 var _wait := 0
 
 
+## The submission of this position is his.
+static func _applies(s: FighterCombatState) -> bool:
+	return s.g_role != &"" and GrappleData.sub_role(s.g_state) == s.g_role
+
+
 ## Hint id for fighter `s` against `os` (&"" = none); the texts are Hud.HINTS.
 static func hint(s: FighterCombatState, os: FighterCombatState, telling: bool) -> StringName:
 	if s.ko or os.ko:
@@ -59,14 +64,16 @@ static func hint(s: FighterCombatState, os: FighterCombatState, telling: bool) -
 		# The position duel: his move can still be blocked, or he is off balance after a block.
 		if os.g_open and s.g_dir == &"" and s.g_recover <= 0.0:
 			return BLOCK[os.g_dir]
+		if _applies(os) and os.g_action == &"choke_sink" and s.g_recover <= 0.0:
+			return &"sub_block"  # he reaches for it: holding block makes it harder
 		if s.g_counter > 0.0 and s.g_dir == &"" and not (s.g_role == &"top" and s.g_state == &"back"):
 			return &"counter_guard" if s.g_role != &"top" and s.g_state == &"guard" else &"counter"
+	if s.g_choke > 0.0:
+		return &"" if _applies(s) else &"choke"
 	if s.g_role == &"top":
 		if s.g_state == &"back":
-			return &"top_choke" if s.g_choke <= 0.0 else &""
-		return &"top"
-	if s.g_choke > 0.0:
-		return &"choke"
+			return &"top_choke"
+		return &"top_sub" if _applies(s) else &"top"
 	if s.g_state == &"guard":
 		return &"guard"
 	return &"half_guard" if s.g_state == &"half_guard" else &"escape"

@@ -42,11 +42,14 @@ var prev_state_time: float = 0.0
 var anchor_x: float = 0.0
 var anchor_z: float = 0.0
 var anchor_yaw: float = 0.0
-## RNC progress 0..1 and whether the choke is locked.
+## Progress 0..1 of the submission of this position (GrappleData.SUBS) and whether it is locked.
 var choke: float = 0.0
 var prev_choke: float = 0.0
 var choke_active: bool = false
-## Seconds until the top may try to sink a choke again.
+## The submission that was locked last (GrappleData.SUBS id) and who applied it (-1 none).
+var sub: StringName = &""
+var sub_by: int = -1
+## Seconds until the next submission attempt.
 var choke_cooldown: float = 0.0
 ## Seconds on the ground without a landed strike or position change.
 var stall_time: float = 0.0
@@ -168,6 +171,8 @@ func reset(seed: int) -> void:
 	choke = 0.0
 	prev_choke = 0.0
 	choke_active = false
+	sub = &""
+	sub_by = -1
 	choke_cooldown = 0.0
 	stall_time = 0.0
 	_leave_clinch()
@@ -273,7 +278,7 @@ func guard_override(i: int, block_held: bool) -> int:
 		return -1
 	if state == &"clinch":
 		return 0 if id != &"" or _deny[i] != &"" else -1
-	if not GrappleData.is_ground_state(state) or i == top:
+	if not GrappleData.is_ground_state(state) or i == top or id == &"choke_sink" or id == &"choking":
 		return 0
 	if GrappleData.is_transition(id) or id == &"g_up_punch":
 		return 0
@@ -428,6 +433,14 @@ static func sink_chance(me: Dictionary, opp: Dictionary, bottom_blocked: bool) -
 	return c - GrappleData.SINK_BLOCK_PENALTY if bottom_blocked else c
 
 
+## Index of the fighter who applies the submission of the current position, -1 for none.
+func choker() -> int:
+	var r := GrappleData.sub_role(state)
+	if r == &"" or top < 0:
+		return -1
+	return top if r == &"top" else 1 - top
+
+
 ## Ground-and-pound multiplier against fighter `bottom` in guard / half guard (<= 1).
 static func guard_strike_factor(bottom: Dictionary) -> float:
 	return minf(1.0, GrappleData.GUARD_DEF_BASE - GrappleData.GUARD_DEF_MUL * att(bottom, &"submission_defense"))
@@ -474,11 +487,12 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 		_recover[i] = maxf(0.0, _recover[i] - dt)
 		_counter[i] = maxf(0.0, _counter[i] - dt)
 		_buf_left[i] = maxf(0.0, _buf_left[i] - dt)
-	# The bottom blocking at any time during the sink makes it harder.
-	if state == &"back" and _act[top] == &"choke_sink":
-		var bc: CombatCommands = _c[1 - top].commands
+	# The other one blocking at any time during the sink makes it harder.
+	var ck := choker()
+	if ck >= 0 and _act[ck] == &"choke_sink":
+		var bc: CombatCommands = _c[1 - ck].commands
 		if bc.block:
-			_act_flag[top] = true
+			_act_flag[ck] = true
 	# Read both commands first; decide from the state at the start of the step.
 	var ca: CombatCommands = a.commands
 	var cb: CombatCommands = b.commands
@@ -549,7 +563,7 @@ func _commands(i: int, g: StringName, dir: StringName) -> void:
 	if fight_over or s.ko:
 		return
 	# Doubled over: no actions, except fighting the hands of a locked choke.
-	if s.body_hurt > 0.0 and not (choke_active and i != top):
+	if s.body_hurt > 0.0 and not (choke_active and i != choker()):
 		_buf[i] = &""
 		return
 	var follow_up := false
@@ -657,8 +671,8 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	var s: FighterCombatState = me.combat
 	var os: FighterCombatState = opp.combat
 	var is_top := i == top
-	if not is_top and choke_active:
-		if g == &"advance":
+	if choke_active:
+		if g == &"advance" and i != choker():
 			# Hand fighting.
 			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF
 					* (GrappleData.HAND_FIGHT_BASE + att(me.attributes, &"submission_defense")))
@@ -669,19 +683,12 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 		_keep_press(i, g, dir)
 		return
 	if is_top:
-		if choke_active:
-			return
 		if g == &"clinch":
 			_start_position(i, &"standup", GrappleData.DISENGAGE_TIME)
+		elif g == &"takedown" or (g == &"advance" and state == &"back"):
+			_start_submission(i)
 		elif g == &"advance":
-			if state == &"back":
-				if choke_cooldown > 0.0:
-					return
-				_start_position(i, &"choke_sink", sink_time(me.attributes))
-				var bc: CombatCommands = opp.commands
-				_act_flag[i] = bc.block
-			else:
-				_start_transition(i, &"advance", dir, follow_up)
+			_start_transition(i, &"advance", dir, follow_up)
 		elif g == &"" and strike != &"":
 			var id := GrappleData.map_strike(state, &"top", strike)
 			if id != &"" and body_level and StrikeData.STRIKES[strike].kind == &"punch":
@@ -698,11 +705,22 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	elif g == &"advance":
 		if GrappleData.ESCAPE_TO.has(state):
 			_start_transition(i, &"escape", dir, follow_up)
+		elif not follow_up:  # (hammering the escape into the guard does not reach for the neck)
+			_start_submission(i)
 	elif strike != &"":
 		_start_strike(i, GrappleData.map_strike(state, &"bottom", strike))
 
 
-## Stand up from the top, or the choke attempt (no direction, not part of the position duel).
+## Reaches for the submission of this position, if fighter i has one.
+func _start_submission(i: int) -> void:
+	if choke_cooldown > 0.0 or i != choker():
+		return
+	_start_position(i, &"choke_sink", sink_time(_c[i].attributes))
+	var oc: CombatCommands = _c[1 - i].commands
+	_act_flag[i] = oc.block
+
+
+## Stand up from the top, or a submission attempt (no direction, not part of the position duel).
 func _start_position(i: int, id: StringName, length: float) -> void:
 	_start(i, id, length, _dt)
 	_spend(_c[i].combat, GrappleData.ACTION_COST)
@@ -975,17 +993,21 @@ func _resolve_action(i: int) -> void:
 			var ok8 := not fight_over and _roll(sink_chance(me.attributes, opp.attributes, _act_flag[i]))
 			_finish(i, ok8)
 			if ok8:
-				# A position action the bottom started during the sink is lost.
+				# A position action the other one started during the sink is lost.
 				var bi := 1 - i
 				if _act[bi] != &"" and not _act_done[bi]:
 					_clear_action(bi)
 				choke_active = true
 				choke = GrappleData.CHOKE_START
+				sub = GrappleData.SUBS[state].id
+				sub_by = i
 				stall_time = 0.0
-				_emit(&"choke", i, &"")
+				_emit(&"choke", i, sub)
 				_start(i, &"choking", 0.0, 0.0)
 			else:
 				choke_cooldown = GrappleData.SINK_FAIL_COOLDOWN
+				_recover[i] = GrappleData.SUBS[state].recover
+				_emit(&"held", 1 - i, &"submission")
 		_:
 			# dive, whiff, sprawl, stuffed, hand_fight: just end.
 			_finish(i, true)
@@ -1134,20 +1156,20 @@ func _step_pair(dt: float) -> void:
 	if fight_over:
 		return
 	if choke_active:
-		var t := top
+		var t := choker()
 		var ts: FighterCombatState = _c[t].combat
 		var bs2: FighterCombatState = _c[1 - t].combat
 		var bc: CombatCommands = _c[1 - t].commands
 		# Hand fighting (pre_step) may already have broken it this step.
 		if choke > 0.0:
 			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) \
-					* StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * dt
+					* float(GrappleData.SUBS[state].rate) * StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * dt
 			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * dt)
 			ts.regen_delay = StaminaSystem.REGEN_DELAY
 		if choke >= 1.0:
 			choke = 1.0
 			tapped = 1 - t
-			_emit(&"submission", t, &"rnc")
+			_emit(&"submission", t, sub)
 			_finish_fight(t, &"submission")
 		elif choke <= 0.0 or ts.stamina <= 0.0:
 			choke = 0.0
@@ -1156,9 +1178,10 @@ func _step_pair(dt: float) -> void:
 			_spend(ts, GrappleData.CHOKE_BREAK_COST)
 			if _act[t] == &"choking":
 				_clear_action(t)
-			_emit(&"choke_escape", 1 - t, &"")
+			_recover[t] = maxf(_recover[t], GrappleData.SUBS[state].recover)
+			_emit(&"choke_escape", 1 - t, sub)
 		return
-	if _act[top] == &"choke_sink":
+	if _act[0] == &"choke_sink" or _act[1] == &"choke_sink":
 		return
 	stall_time += dt
 	if stall_time >= GrappleData.STALL_TIME - 1e-9:
@@ -1225,6 +1248,10 @@ func _winner_stands_up() -> void:
 		var lat := 0.35 if state == &"back" else 0.6
 		ox = left_x * lat + sin(anchor_yaw) * fwd
 		oz = left_z * lat + cos(anchor_yaw) * fwd
+	elif w != top and tapped == l and state == &"guard":
+		# From under him: scoots back out from between his knees.
+		ox = -sin(anchor_yaw)
+		oz = -cos(anchor_yaw)
 	var p := _clamp_in_cage(lx + ox * GrappleData.POST_FIGHT_DISTANCE,
 			lz + oz * GrappleData.POST_FIGHT_DISTANCE, FighterMovement.BODY_RADIUS)
 	_sx[w] = p.x
@@ -1631,10 +1658,9 @@ func _set_state(new_state: StringName, new_top: int) -> void:
 			_reset_duel(i)
 		if not _act_done[i]:
 			_clear_action(i)
-	if new_state != &"back":
-		choke_active = false
-		choke = 0.0
-		prev_choke = 0.0
+	choke_active = false
+	choke = 0.0
+	prev_choke = 0.0
 	if not GrappleData.is_ground_state(new_state):
 		for i in 2:
 			var s: FighterCombatState = _c[i].combat

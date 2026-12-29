@@ -127,7 +127,8 @@ const DIVE_KNOCK_BACK := 0.5
 
 # --- Ground positions -----------------------------------------------------------
 const GROUND_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount", &"back"]
-## Next rung for the top fighter (advance). In &"back" the advance starts the choke instead.
+## Next rung for the top fighter (advance). In &"back" the advance starts the choke instead
+## (the takedown button starts the submission in every position that has one, see SUBS).
 const ADVANCE_TO := {
 	&"guard": &"half_guard", &"half_guard": &"side_control", &"side_control": &"mount", &"mount": &"back",
 }
@@ -262,7 +263,21 @@ const CLINCH_BLOCK_MUL := 0.3
 ## Guard / cover weight from which a grapple strike counts as covered or blocked.
 const COVER_THRESHOLD := 0.5
 
-# --- Rear-naked choke -----------------------------------------------------------
+# --- Submissions (docs/aufgabegriffe.md) ------------------------------------------
+## One submission per position, so the state alone says which one is on and who applies it.
+## - role: who applies it; name: as shown at the end of the fight
+## - sink: added to the chance to lock it (sink_chance)
+## - rate: progress x this (the choke from the back is the reference)
+## - recover: off balance (s) when it does not lock or is broken: the price of the gamble
+const SUBS := {
+	&"back": { id = &"rnc", role = &"top", name = "Rear-naked choke", sink = 0.0, rate = 1.0, recover = 0.0 },
+	&"side_control": { id = &"americana", role = &"top", name = "Americana", sink = -0.15, rate = 1.3, recover = 0.6 },
+	&"mount": { id = &"arm_triangle", role = &"top", name = "Arm triangle", sink = -0.1, rate = 1.15, recover = 0.6 },
+	&"guard": { id = &"guillotine", role = &"bottom", name = "Guillotine", sink = -0.15, rate = 1.25, recover = 0.6 },
+}
+
+# The numbers below started as the rear-naked choke's and hold for all of them.
+const NO_SUB := {}
 const CHOKE_SINK_TIME := 0.6
 ## Sink: 0.5 + (att(submission_attack) - opp.att(submission_defense)) x 0.8, -0.2 if blocked.
 const SINK_BASE := 0.5
@@ -325,6 +340,24 @@ const _PUNCH_MAP := {
 static func is_transition(action: StringName) -> bool:
 	return action == &"advance" or action == &"escape" or action == &"sweep" or action == &"getup" \
 			or action == &"turn"
+
+
+## Submission of fighter `role` in `state`, {} for none.
+static func sub_of(state: StringName, role: StringName) -> Dictionary:
+	var d: Dictionary = SUBS.get(state, NO_SUB)
+	return d if not d.is_empty() and d.role == role else NO_SUB
+
+
+## Role that applies the submission of `state`, &"" where there is none.
+static func sub_role(state: StringName) -> StringName:
+	return SUBS[state].role if SUBS.has(state) else &""
+
+
+static func sub_name(id: StringName) -> String:
+	for st: StringName in SUBS:
+		if SUBS[st].id == id:
+			return SUBS[st].name
+	return "Submission"
 
 
 static func is_ground_state(state: StringName) -> bool:

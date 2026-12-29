@@ -581,11 +581,11 @@ func _on_combat_event(e: CombatEvent) -> void:
 			_rumble_slam(e)
 		&"choke":
 			hud.show_combat_event(e, att.corner)
-			banner.show_callout("CHOKE", "%s sinks in the rear-naked choke" % _short_name(att), att_color)
+			banner.show_callout("SUBMISSION", "%s locks in the %s" % [_short_name(att), GrappleData.sub_name(e.strike).to_lower()], att_color)
 			_crowd_hype = 1.0
 		&"submission":
 			_crowd_hype = 1.0
-			_finish = "Rear-naked choke"
+			_finish = GrappleData.sub_name(e.strike)
 			audio.bell(3)
 			_start_finish_slowmo()
 			camera.play_finish(&"submission", att.position, dfd.position)
@@ -721,7 +721,8 @@ func _process(delta: float) -> void:
 	if g.cage >= 0:
 		top_corner = &"blue" if g.cage == 0 else &"red"  # the one who presses
 	# Keep the meter full at the tap (the choke is released when the fight ends).
-	hud.update_grapple(&"cage" if g.cage >= 0 else g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
+	hud.update_grapple(&"cage" if g.cage >= 0 else g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0,
+			GrappleData.sub_name(g.sub), g.sub_by == g.top)
 	var hint: StringName = &""
 	if not ai_red and not combat.fight_over:
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())

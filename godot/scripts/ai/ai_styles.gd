@@ -102,9 +102,10 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ##   (gnp; elbow / body = share of elbows / body shots), standup = disengage, idle;
 ##   deny = multiplier on the level's chance to block the bottom's transitions;
 ##   choke_min = stamina needed to start the choke (it drains the top 2/s); finish_back =
-##   multiplier on mount -> back and on the choke when the opponent is hurt or tired
+##   multiplier on mount -> back and on the choke when the opponent is hurt or tired;
+##   subs = weight of the submission from side control / mount
 ## - bottom: escape (one rung down), getup (from guard), sweep (guard, half guard),
-##   up_punch (guard), idle; deny as on top; speed = multiplier on how often it decides on the bottom;
+##   up_punch (guard), sub (guillotine from the guard), idle; deny as on top; speed = multiplier on how often it decides on the bottom;
 ##   reserve = share of the ground stamina reserve it keeps on the bottom; cover = multiplier
 ##   on the level's guard_up for keeping the hands up between actions
 const STYLES := {
@@ -114,8 +115,8 @@ const STYLES := {
 		dive = 0.0, dive_hard = 0.6, sprawl_mul = 1.25,
 		clinch = { brk = 6.0, trip = 0.0, strike = 1.0, knee = 0.6, idle = 0.5, cage = 0.0, turn = 3.0, grip = 0.0, deny = 0.7 },
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
-			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0 },
-		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0 },
+			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {} },
+		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0 },
 		outside = 1.8, pressure = false, circle = 0.7, aggression = 1.0,
 		guard_mul = 0.85, block_mul = 1.0, evade_mul = 1.4, stamina_reserve = 18.0,
 		combos = [
@@ -144,8 +145,9 @@ const STYLES := {
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 2.0, half_guard = 2.0, side_control = 2.0, mount = 0.4, back = 1.0,
-			gnp = 1.6, elbow = 0.45, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.1, choke_min = 35.0, finish_back = 12.0 },
-		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
+			gnp = 1.6, elbow = 0.45, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.1, choke_min = 35.0, finish_back = 12.0,
+			subs = { &"side_control": 0.35, &"mount": 0.3 } },
+		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, sub = 0.2, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
 		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.7,
 		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 18.0,
 		combos = [
@@ -170,8 +172,9 @@ const STYLES := {
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
 		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
-			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5 },
-		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 2.6, up_punch = 0.8, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0 },
+			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5,
+			subs = { &"side_control": 0.9, &"mount": 1.0 } },
+		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 2.6, up_punch = 0.8, sub = 1.0, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0 },
 		outside = 1.5, pressure = false, circle = 0.45, aggression = 0.75,
 		guard_mul = 1.1, block_mul = 1.15, evade_mul = 1.0, stamina_reserve = 22.0,
 		combos = [

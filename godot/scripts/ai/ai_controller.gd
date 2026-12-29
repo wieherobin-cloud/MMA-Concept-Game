@@ -152,6 +152,8 @@ var _prev_hit_age := 0.0
 var _press_timer := 0.0
 var _choke_cd := 0.0
 var _prev_choke := 0.0
+var _sub_judged := false
+var _sub_guard := false
 var _was_grappling := false
 ## The opponent started a grapple strike this step (as perceived).
 var _g_strike_seen := false
@@ -220,6 +222,8 @@ func reset(seed: int) -> void:
 	_press_timer = 0.0
 	_choke_cd = 0.0
 	_prev_choke = 0.0
+	_sub_judged = false
+	_sub_guard = false
 	_was_grappling = false
 	_g_pushes = false
 	_opp_fence = INF
@@ -831,7 +835,7 @@ func _grapple_step(dt: float, me: Variant, opp: Variant, bounds: OctagonBounds, 
 			cmd.push = Vector2(intent.x, intent.z)
 	elif GrappleData.is_ground_state(gs):
 		if s.g_role == &"top":
-			_top_step(cmd, s, os, gs, p)
+			_top_step(dt, cmd, s, os, gs, p)
 		else:
 			_bottom_step(dt, cmd, s, gs, p)
 	_prev_choke = s.g_choke
@@ -1044,16 +1048,53 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 	cmd.block = _g_cover or _g_block_timer > 0.0
 
 
-func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName, p: int) -> void:
-	# Choke cooldowns as the GrappleSystem keeps them (it does not expose them per fighter).
+## Submission cooldowns as the GrappleSystem keeps them (it does not expose them per fighter).
+func _watch_submission(s: FighterCombatState) -> void:
 	if s.g_action == &"choke_sink" and not _g_busy(s) and not s.g_action_ok:
 		_choke_cd = maxf(_choke_cd, GrappleData.SINK_FAIL_COOLDOWN)
-	if _prev_choke > 0.0 and s.g_choke <= 0.0 and gs == &"back":
+	if _prev_choke > 0.0 and s.g_choke <= 0.0:
 		_choke_cd = maxf(_choke_cd, GrappleData.CHOKE_BREAK_COOLDOWN)
+
+
+## Sees the opponent reach for a submission: by the level's chance (once per attempt) it guards
+## against it. (On the back `back_guard` does that.)
+func _guards_submission(p: int, gs: StringName) -> bool:
+	if _pgact[p] != &"choke_sink" or gs == &"back":
+		_sub_judged = false
+		_sub_guard = false
+	elif not _sub_judged:
+		_sub_judged = true
+		_sub_guard = _rng.randf() < float(params.ground_block)
+	return _sub_guard
+
+
+## Caught in a submission: holds block and fights the hands at the level's rate (slower when tired).
+func _fight_submission(dt: float, cmd: CombatCommands, s: FighterCombatState) -> void:
+	cmd.block = true
+	_press_timer -= dt
+	if _press_timer <= 0.0:
+		cmd.grapple = &"advance"
+		var frac := clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
+		var rate := float(params.choke_presses) \
+				* (AIStyles.CHOKE_FATIGUE_MIN + (1.0 - AIStyles.CHOKE_FATIGUE_MIN) * frac)
+		if s.stamina < GrappleData.HAND_FIGHT_COST:
+			rate *= EMPTY_PRESS_MUL
+		_press_timer = maxf(_press_timer + _rng.randf_range(0.8, 1.2) / rate, 0.0)
+
+
+func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName, p: int) -> void:
+	_watch_submission(s)
+	if s.g_choke > 0.0 and GrappleData.sub_role(gs) == &"bottom":
+		_fight_submission(dt, cmd, s)
+		return
 	if _g_busy(s):
 		_follow_up(cmd, s, gs)
 		return
-	if s.g_choke > 0.0 or _block_transition(cmd, s, p, style.top.deny):
+	if s.g_choke > 0.0:
+		return
+	cmd.block = _guards_submission(p, gs)
+	_press_timer = float(params.reaction) * 0.5
+	if _block_transition(cmd, s, p, style.top.deny):
 		return
 	if _lets_up():
 		cmd.grapple = &"clinch"  # stands up again
@@ -1100,6 +1141,13 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 		gnp *= 1.0 + 0.5 * iq
 	if os.stamina < 0.3 * os.max_stamina:
 		adv *= 1.0 + iq
+	# The submission of this position, as often as the style likes it.
+	var sb := 0.0
+	if t.subs.has(gs) and _choke_cd <= 0.0 and s.stamina >= maxf(choke_min, reserve + GrappleData.ACTION_COST):
+		sb = float(t.subs[gs]) * float(params.finish) * _fresh(s, reserve) * (2.0 if weak else 1.0)
+		if sb > 0.0 and _rng.randf() * (sb + adv + gnp + float(t.standup) + float(t.idle)) < sb:
+			cmd.grapple = &"takedown"
+			return
 	var k := _pick3(adv, gnp, t.standup, t.idle)
 	if (counter or punish) and adv + gnp > 0.0:
 		# He is off balance: move on (free after a timed block) or hit him.
@@ -1124,21 +1172,16 @@ func _top_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatStat
 
 
 func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: StringName, p: int) -> void:
-	# Choked: hold block and fight the hands at the level's rate (slower when tired).
-	if gs == &"back" and s.g_choke > 0.0:
-		cmd.block = true
-		_press_timer -= dt
-		if _press_timer <= 0.0:
-			cmd.grapple = &"advance"
-			var frac := clampf(s.stamina / maxf(1.0, s.max_stamina), 0.0, 1.0)
-			var rate := float(params.choke_presses) \
-					* (AIStyles.CHOKE_FATIGUE_MIN + (1.0 - AIStyles.CHOKE_FATIGUE_MIN) * frac)
-			if s.stamina < GrappleData.HAND_FIGHT_COST:
-				rate *= EMPTY_PRESS_MUL
-			_press_timer = maxf(_press_timer + _rng.randf_range(0.8, 1.2) / rate, 0.0)
+	_watch_submission(s)
+	if s.g_choke > 0.0:
+		if GrappleData.sub_role(gs) == &"top":
+			_fight_submission(dt, cmd, s)
 		return
 	_press_timer = float(params.reaction) * 0.5
 	_watch_grapple_strike(p)
+	if _guards_submission(p, gs):
+		cmd.block = true
+		return
 	if _g_busy(s):
 		_follow_up(cmd, s, gs)
 		return
@@ -1173,7 +1216,8 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 			var up: float = float(b.up_punch) * fresh if gs == &"guard" and s.stamina >= GrappleData.STRIKE_COST + 4.0 else 0.0
 			# One pick among escape / get up / sweep / up-punch / idle.
 			var idle := float(b.idle) * (1.5 - iq) * (0.2 if scramble else 1.0)
-			var total := esc + getup + sweep + up + idle
+			var neck: float = float(b.sub) * float(params.finish) * fresh if can_act and gs == &"guard" and _choke_cd <= 0.0 else 0.0
+			var total := esc + getup + sweep + up + neck + idle
 			var r := _rng.randf() * total
 			if r < esc:
 				_transition(cmd, &"advance", p)
@@ -1190,5 +1234,9 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 			if r < up:
 				cmd.strike = &"jab"
 				cmd.body_level = false
+				return
+			r -= up
+			if r < neck:
+				cmd.grapple = &"advance"  # guillotine
 				return
 	cmd.block = _g_cover or _g_block_timer > 0.0

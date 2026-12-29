@@ -301,7 +301,7 @@ func test_escape_one_rung_down() -> void:
 	var gd := _ground(&"guard")
 	gd.b.commands.grapple = &"advance"
 	_step(gd)
-	assert_eq(gd.g.action_of(1), &"", "no escape from guard")
+	assert_eq(gd.g.action_of(1), &"choke_sink", "no escape from guard: the guillotine")
 
 
 func test_sweep_swaps_roles() -> void:
