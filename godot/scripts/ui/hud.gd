@@ -479,12 +479,14 @@ func current_hint() -> StringName:
 	return _hint
 
 
-## The position duel on the ground: arrows, shields and the counter window (GroundDuelView).
+## The position duel on the ground (`on`) and in the clinch: arrows, shields and the counter window (GroundDuelView).
 ## Call every frame; `centre` = middle of the fighters on the screen, `players` = bit 0 red,
 ## bit 1 blue is played by a person.
 func update_ground_duel(on: bool, centre: Vector2, red: FighterCombatState, blue: FighterCombatState,
 		players: int, delta: float) -> void:
-	_duel.update(on, centre, red, blue, players, delta)
+	# The turn in the clinch works the same way.
+	var clinch := red.g_state == &"clinch" and not red.ko and not blue.ko
+	_duel.update(on or clinch, centre, red, blue, players, delta)
 
 
 ## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).

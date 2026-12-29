@@ -726,7 +726,7 @@ func _process(delta: float) -> void:
 	if not ai_red and not combat.fight_over:
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
 	hud.set_hint(hint, _on_pad and pad1.connected())
-	hud.update_ground_duel((g.state == &"clinch" or GrappleData.is_ground_state(g.state)) and not combat.fight_over,
+	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over,
 			camera.unproject_position((red.position + blue.position) * 0.5 + Vector3(0.0, 0.3, 0.0)),
 			red.combat, blue.combat, (0 if ai_red else 1) | (2 if p2_manual else 0), delta)
 
