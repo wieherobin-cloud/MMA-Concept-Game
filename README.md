@@ -27,6 +27,9 @@ On Windows the binary is `Godot_v4.8-stable_win64_console.exe`; run from inside 
 `--path .` instead of `--path godot`. `--smoke`, `--benchmark` and `--demo` skip the menus, like
 `--nomenu`.
 
+GitHub runs the unit tests, the `--smoke` run and the browser version's tests by itself for every
+pull request and every change of `main` ([`tests.yml`](.github/workflows/tests.yml)).
+
 The game starts on the title screen over an AI-vs-AI demo fight (see Phase 6 below). In a fight,
 F1 (or the touchpad) shows or hides the help, and F2 (or Share) switches AI vs AI on or off. The
 in-fight settings bar still chooses your fighter, the opponent and the AI difficulty. "Arrows /
