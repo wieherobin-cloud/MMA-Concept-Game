@@ -175,7 +175,7 @@ const STYLES := {
 		counters = [&"rear_hook", &"uppercut"],
 	},
 	&"bjj": {
-		shoot_rate = 0.05, grapple_hard = 1.4, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
+		shoot_rate = 0.05, grapple_hard = 2.0, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
 		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, elbow = 0.2, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
