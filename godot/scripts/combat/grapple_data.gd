@@ -214,7 +214,7 @@ const POSITION_HOLD := {
 const BACK_HOLD_SUB_MUL := 0.15
 ## Escapes never drop below this, so a weaker fighter under a strong top still
 ## gets out now and then instead of being held until the finish.
-const ESCAPE_MIN := 0.1
+const ESCAPE_MIN := 0.3
 ## sweep: 0.5 + (bottom skill - top skill) x 0.5 + 0.1 from guard.
 const SWEEP_BASE := 0.5
 const SWEEP_MUL := 0.5

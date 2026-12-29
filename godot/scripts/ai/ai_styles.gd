@@ -19,6 +19,8 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - range_error: +- metres of error in judging distance (per decision)
 ## - aggression: multiplier on how often it attacks
 ## - max_combo: longest combination it throws
+## - stand_off: furthest distance (m) it keeps while not attacking, whatever the style (Easy stays
+##   where a beginner can hit it)
 ## - guard_up: chance to keep the guard up while in range and not attacking
 ## - finish: chance to go for the finish when the opponent is rocked or hurt
 ## - retreat_hurt: chance to back off and cover up when it is hurt itself
@@ -47,20 +49,20 @@ const LEVEL_NAMES: Array[String] = ["Easy", "Normal", "Hard"]
 ## - let_up: seconds after which it lets go of a clinch or a top position (0 = never)
 const LEVELS: Array[Dictionary] = [
 	{ reaction = 0.45, think = 0.5, block = 0.12, evade = 0.06, slip = 0.2, read = 0.15, counter = 0.0, range_error = 0.22,
-		aggression = 0.24, max_combo = 2, guard_up = 0.2, finish = 0.15, retreat_hurt = 0.3,
+		aggression = 0.2, max_combo = 2, stand_off = 1.35, guard_up = 0.2, finish = 0.15, retreat_hurt = 0.3,
 		sprawl = 0.3, choke_presses = 3.0, ground_think = 1.2, grapple = 0.35, cover_hurt = 0.35,
 		ground_block = 0.15, back_guard = 0.2, ground_iq = 0.0, ground_reserve = 1.8,
 		ground_floor = 0.0, deny = 0.12, deny_wrong = 0.25, chain = 0.0, pace = 0.65, grapple_delay = 12.0, tell = 0.9, let_up = 7.0 },
-	{ reaction = 0.26, think = 0.28, block = 0.4, evade = 0.2, slip = 0.5, read = 0.75, counter = 0.25, range_error = 0.12,
-		aggression = 0.65, max_combo = 3, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6,
-		sprawl = 0.7, choke_presses = 5.2, ground_think = 0.5, grapple = 0.8, cover_hurt = 0.7,
+	{ reaction = 0.26, think = 0.28, block = 0.35, evade = 0.2, slip = 0.5, read = 0.5, counter = 0.1, range_error = 0.12,
+		aggression = 0.5, max_combo = 3, stand_off = 9.0, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6,
+		sprawl = 0.7, choke_presses = 5.2, ground_think = 0.6, grapple = 0.65, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
-		ground_floor = 25.0, deny = 0.45, deny_wrong = 0.15, chain = 0.15, pace = 0.9, grapple_delay = 5.0, tell = 0.0, let_up = 0.0 },
-	{ reaction = 0.16, think = 0.16, block = 0.6, evade = 0.34, slip = 0.6, read = 1.0, counter = 0.5, range_error = 0.04,
-		aggression = 0.8, max_combo = 4, guard_up = 0.75, finish = 1.0, retreat_hurt = 0.9,
-		sprawl = 0.95, choke_presses = 5.4, ground_think = 0.22, grapple = 1.0, cover_hurt = 0.95,
+		ground_floor = 25.0, deny = 0.35, deny_wrong = 0.15, chain = 0.15, pace = 0.9, grapple_delay = 5.0, tell = 0.0, let_up = 0.0 },
+	{ reaction = 0.14, think = 0.16, block = 0.55, evade = 0.34, slip = 0.6, read = 1.0, counter = 0.9, range_error = 0.04,
+		aggression = 0.3, max_combo = 4, stand_off = 9.0, guard_up = 0.4, finish = 1.0, retreat_hurt = 0.9,
+		sprawl = 0.95, choke_presses = 6.0, ground_think = 0.22, grapple = 0.45, cover_hurt = 0.95,
 		ground_block = 0.6, back_guard = 0.9, ground_iq = 1.0, ground_reserve = 0.3,
-		ground_floor = 20.0, deny = 0.8, deny_wrong = 0.05, chain = 0.5, pace = 1.0, grapple_delay = 0.0, tell = 0.0, let_up = 0.0 },
+		ground_floor = 40.0, deny = 0.5, deny_wrong = 0.05, chain = 0.5, pace = 1.0, grapple_delay = 0.0, tell = 0.0, let_up = 0.0 },
 ]
 
 ## Furthest centre-to-centre distance (m) at which a strike still lands on a standing
@@ -75,7 +77,8 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ## Per archetype:
 ## - outside: distance kept while not attacking (m); pressure: walks the opponent down
 ##   instead of stepping out after combinations
-## - circle: how much it moves sideways (0..1); aggression: attack frequency multiplier
+## - circle: how much it moves sideways (0..1); aggression / aggression_hard: attack
+##   frequency multiplier (Easy and Normal / Hard)
 ## - guard_mul, block_mul, evade_mul: multipliers on the difficulty's defence chances
 ## - stamina_reserve: stamina kept back (no new combination below it)
 ## - combos: { w = weight, s = strikes, b = body level per strike }
@@ -113,7 +116,7 @@ const STYLES := {
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
 			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {} },
 		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0 },
-		outside = 1.8, pressure = false, circle = 0.7, aggression = 1.0,
+		outside = 1.8, pressure = false, circle = 0.7, aggression = 1.15, aggression_hard = 1.9,
 		guard_mul = 1.0, block_mul = 1.0, evade_mul = 1.4, stamina_reserve = 18.0,
 		combos = [
 			{ w = 3.0, s = [&"jab"], b = [false] },
@@ -137,14 +140,14 @@ const STYLES := {
 		counters = [&"cross", &"lead_hook"],
 	},
 	&"wrestler": {
-		shoot_rate = 0.2, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.15, clinch_rate = 0.25,
+		shoot_rate = 0.2, shoot_follow = 0.15, shoot_after_hit = 0.15, clinch_after_hit = 0.08, clinch_rate = 0.12,
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
-		top = { guard = 2.0, half_guard = 2.0, side_control = 2.0, mount = 0.4, back = 1.0,
-			gnp = 1.3, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.1, choke_min = 35.0, finish_back = 12.0,
+		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,
+			gnp = 1.0, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 0.85, choke_min = 35.0, finish_back = 12.0,
 			subs = { &"side_control": 0.35, &"mount": 0.3 } },
 		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, sub = 0.2, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
-		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.6,
+		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.6, aggression_hard = 0.45,
 		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 18.0,
 		combos = [
 			{ w = 1.5, s = [&"jab"], b = [false] },
@@ -166,14 +169,14 @@ const STYLES := {
 		counters = [&"rear_hook", &"uppercut"],
 	},
 	&"bjj": {
-		shoot_rate = 0.05, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.3, clinch_rate = 0.5,
+		shoot_rate = 0.05, shoot_follow = 0.05, shoot_after_hit = 0.05, clinch_after_hit = 0.2, clinch_rate = 0.3,
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
 		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
 			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5,
 			subs = { &"side_control": 0.9, &"mount": 1.0 } },
 		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 3.2, up_punch = 0.8, sub = 1.0, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0 },
-		outside = 1.5, pressure = false, circle = 0.45, aggression = 0.85,
+		outside = 1.5, pressure = false, circle = 0.45, aggression = 0.85, aggression_hard = 0.85,
 		guard_mul = 1.1, block_mul = 1.15, evade_mul = 1.0, stamina_reserve = 22.0,
 		combos = [
 			{ w = 1.5, s = [&"jab"], b = [false] },

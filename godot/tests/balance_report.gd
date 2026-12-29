@@ -48,7 +48,7 @@ class Player:
 	## What the older scripts leave out: caught in a submission everybody hammers the button (the
 	## beginners 3.5 times a second, the others 5), and the attentive ones (smart, react) block
 	## every other transition, 0.3 s after it starts, sprawl, break
-	## the clinch and cover up on their back.
+	## the clinch, and on their back they cover up and rest instead of wearing themselves out.
 	func _grapple(dt: float, me: Variant, opp: Variant) -> void:
 		var c: CombatCommands = me.commands
 		c.deny = &""
@@ -78,8 +78,11 @@ class Player:
 		shot = 0.0
 		if me.combat.g_state == &"clinch" and c.grapple != &"":
 			c.grapple = &"clinch"
+		# Does not wear himself out with one attempt after the other.
+		if me.combat.g_state != &"" and me.combat.stamina < 25.0:
+			c.grapple = &""
 		# Covers up on his back while he does nothing else.
-		if me.combat.g_role == &"bottom" and me.combat.g_action == &"" and c.grapple == &"":
+		if me.combat.g_role == &"bottom" and me.combat.g_action == &"" and c.grapple == &"" and me.combat.stamina > 25.0:
 			c.block = true
 		if opp.combat.g_dir == &"":
 			seen = 0.0

@@ -68,12 +68,20 @@ const TEMPO_MAX := 8.0
 const TEMPO_SLOW := 0.3
 const TEMPO_FAST := 1.3
 ## From this stamina down to its reserve it attacks less and less, to TIRED_ATTACK of the time.
-const BREATHER := 60.0
+const BREATHER := 70.0
 const TIRED_ATTACK := 0.25
 ## With an empty head bar: added to the chance to keep the guard up / taken off the attack chance
 ## (x the level's retreat_hurt).
 const WORN_GUARD := 0.5
 const WORN_ATTACK := 0.4
+## Out of breath (below its reserve) it keeps this much more distance (m) with its hands down, which
+## brings the breath back quickest, until it has BREATH_BACK stamina more than the reserve. Whoever
+## walks it down meanwhile (closer than CORNERED m) still gets an answer now and then.
+const BREATH_DISTANCE := 0.8
+const BREATH_BACK := 20.0
+const CORNERED := 1.35
+const CORNERED_ATTACK := 0.5
+const CORNERED_STAMINA := 10.0
 ## Going for the finish it runs in from this far (m) beyond the first strike's reach.
 const FINISH_GAP := 0.1
 ## Stamina kept back on the ground (x the style's stamina_reserve).
@@ -132,6 +140,8 @@ var _tempo := 1.0
 var _tempo_left := 0.0
 ## The combination under way goes for the finish of a hurt opponent.
 var _finishing := false
+## Getting its breath back.
+var _breathing := false
 
 # Phase 5 grappling.
 ## Opponent's grapple action and its time, perceived late (same ring buffer as strikes).
@@ -230,6 +240,7 @@ func reset(seed: int) -> void:
 	_tempo = 1.0
 	_tempo_left = 0.0
 	_finishing = false
+	_breathing = false
 	grapple_plan = &""
 	_plan_time = 0.0
 	_g_think = 0.0
@@ -386,6 +397,12 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 	# The more its head has taken, the more it hides behind its guard and picks its moments.
 	var worn := (1.0 - float(me.health.head) / FighterAttributes.MAX_HEALTH) * float(params.retreat_hurt)
 	_guard_posture = _rng.randf() < float(params.guard_up) * float(style.guard_mul) + WORN_GUARD * worn
+	if s.stamina < float(style.stamina_reserve):
+		_breathing = true
+	elif s.stamina >= minf(float(style.stamina_reserve) + BREATH_BACK, 0.9 * s.max_stamina):
+		_breathing = false
+	if _breathing:
+		_guard_posture = false
 	if state == &"attack" or opp_down or grapple_plan != &"":
 		return
 	if state == &"engage" and _state_time > ENGAGE_TIMEOUT:
@@ -409,13 +426,15 @@ func _think(me: Variant, s: FighterCombatState, d: float, opp_down: bool, opp_hu
 		return
 	# Attack now?
 	var reserve: float = style.stamina_reserve
-	var chance := 0.32 * float(params.aggression) * float(style.aggression) * _tempo * (1.0 - WORN_ATTACK * worn)
+	var chance := 0.32 * float(params.aggression) * _style_aggression() * _tempo * (1.0 - WORN_ATTACK * worn)
 	chance *= lerpf(TIRED_ATTACK, 1.0, clampf((s.stamina - reserve) / (BREATHER - reserve), 0.0, 1.0))
 	var finishing := opp_hurt and _rng.randf() < float(params.finish)
 	if finishing:
 		chance = 0.95
-	if s.stamina < reserve and not finishing:
-		return
+	elif _breathing:
+		if d > CORNERED or s.stamina < CORNERED_STAMINA:
+			return
+		chance = CORNERED_ATTACK * float(params.aggression)
 	if _roll_grapple_plan(s, d, opp_hurt):
 		return
 	if _rng.randf() >= chance:
@@ -606,9 +625,19 @@ func _abort_attack() -> void:
 		_combo_len = 0
 
 
+## Attack frequency of the style; Hard waits more, and not every style can afford that.
+func _style_aggression() -> float:
+	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
+
+
+## Distance it keeps while not attacking.
+func _outside() -> float:
+	return minf(float(style.outside), float(params.stand_off))
+
+
 func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: OctagonBounds, d: float,
 		ux: float, uz: float, opp_down: bool) -> void:
-	var desired: float = style.outside
+	var desired := _outside()
 	var lateral := float(style.circle) * 0.6
 	var fast := false
 	if grapple_plan == &"dive":
@@ -636,11 +665,14 @@ func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: Octagon
 		desired = AIStyles.reach(_combo_strike(i), _combo_body(i)) - 0.12 if _combo_len > 0 else 1.0
 		lateral = 0.0
 	elif state == &"exit":
-		desired = float(style.outside) + 0.3
+		desired = _outside() + 0.3
 		lateral = float(style.circle) * 0.8
 	elif state == &"defend":
-		desired = float(style.outside) + 0.4
+		desired = _outside() + 0.4
 		lateral = 0.7
+	if _breathing and state == &"outside" and grapple_plan == &"" and not opp_down:
+		desired += BREATH_DISTANCE
+		lateral = maxf(lateral, 0.5)
 	var radial := clampf((d - desired) * 2.5, -1.0, 1.0)
 	if _evade_timer > 0.0:
 		radial = -1.0
