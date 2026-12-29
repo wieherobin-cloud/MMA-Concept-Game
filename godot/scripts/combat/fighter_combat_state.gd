@@ -160,6 +160,24 @@ var prev_down_timer: float = 0.0
 var down_duration: float = 0.0
 var fall_kind: StringName = &"back"
 var fall_side: float = 0.0
+## Zone of the hit that put him down (it decides how he lies; last_hit_zone moves on with later hits).
+var last_down_zone: StringName = &""
+# --- Striking a downed fighter (FollowUpSystem) -------------------------------------------
+## &"" none, &"over" bent over him, &"astride", &"off" getting off him.
+var fu_stance: StringName = &""
+## Running follow-up (FollowUpData.MOVES) or &"", its time, impact, length, arm / leg (0 left, 1
+## right), target zone, whether the impact is past, and a count that changes with every new move.
+var fu_strike: StringName = &""
+var fu_time: float = 0.0
+var prev_fu_time: float = 0.0
+var fu_windup: float = 0.0
+var fu_len: float = 0.0
+var fu_side: int = 0
+var fu_zone: StringName = &"head"
+var fu_landed: bool = false
+var fu_seq: int = 0
+## Where he will stand: x, yaw, z.
+var fu_spot: Vector3 = Vector3.ZERO
 var ko: bool = false
 ## A leg that has already given way once.
 var leg_out_l: bool = false
@@ -297,6 +315,12 @@ func reset() -> void:
 	down_duration = 0.0
 	fall_kind = &"back"
 	fall_side = 0.0
+	last_down_zone = &""
+	fu_stance = &""
+	fu_strike = &""
+	fu_time = 0.0
+	prev_fu_time = 0.0
+	fu_landed = false
 	ko = false
 	leg_out_l = false
 	leg_out_r = false
@@ -341,6 +365,11 @@ func block_weight() -> float:
 func busy() -> bool:
 	return strike != &"" or hitstun > 0.0 or blockstun > 0.0 or body_hurt > 0.0 or stun > 0.0 \
 			or down_state != &""
+
+
+## Zone of the hit that put him down.
+func down_zone() -> StringName:
+	return last_down_zone if last_down_zone != &"" else last_hit_zone
 
 
 ## Detail of the hit just recorded in last_hit_* (CombatSystem; standing strikes only).
@@ -400,6 +429,16 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.down_state = down_state
 	out.down_time = prev_down_timer + (down_timer - prev_down_timer) * alpha if down_state != &"" else 0.0
 	out.ko = ko
+	out.down_zone = down_zone()
+	out.fu_stance = fu_stance
+	out.fu_strike = fu_strike
+	out.fu_time = prev_fu_time + (fu_time - prev_fu_time) * alpha
+	out.fu_windup = fu_windup
+	out.fu_len = fu_len
+	out.fu_side = fu_side
+	out.fu_zone = fu_zone
+	out.fu_seq = fu_seq
+	out.fu_spot = fu_spot
 	out.fall_kind = fall_kind
 	out.fall_side = fall_side
 	out.grapple = g_state

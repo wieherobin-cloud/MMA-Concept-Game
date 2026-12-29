@@ -475,6 +475,38 @@ func _case(red_id: StringName, blue_id: StringName, seconds: float, setup: Calla
 	sc.finish()
 
 
+## Knockdowns of blue from the start of the fall until he lies still (HurtProxy.T_MAT).
+func _bake_mat(red_id: StringName, blue_id: StringName) -> void:
+	for k in HurtProxy.MATS:
+		var sc := HurtScenarios.new()
+		sc.start(root, red_id, blue_id, &"bake", false)
+		ref.setup(sc.blue.visual)
+		var s := sc.blue.combat
+		s.fall_kind = &"back" if k < 3 else &"front"
+		s.last_hit_zone = &"head" if k < 3 or k == 5 else (&"body" if k < 5 else &"legs")
+		s.last_down_zone = s.last_hit_zone
+		s.fall_side = float(k - 1) if k < 3 else (1.0 if k == 3 else (-1.0 if k == 4 else 0.0))
+		if k == 6:
+			sc.blue.health.leg_l = 0.0
+		elif k == 7:
+			sc.blue.health.leg_r = 0.0
+		s.knockdowns = 1
+		s.down_state = &"falling"
+		s.down_duration = 5.0
+		var poses: Array = []
+		var n := int(HurtProxy.MAT_LEN * REC_RATE) + 1
+		for i in n * 2:
+			if i % 2 == 0:
+				ref.measure(sc.blue.visual, Transform3D.IDENTITY, _pts)
+				var p := PackedVector3Array()
+				for q in HurtProxy.COUNT:
+					p.append(_pts[q] / sc.blue.height_scale)
+				poses.append(p)
+			sc.step()
+		_put(HurtProxy.arch_index(sc.blue.attributes) * HurtProxy.TRACKS + HurtProxy.T_MAT + k, poses, REC_RATE)
+		sc.finish()
+
+
 func _bake_recorded(red_id: StringName, blue_id: StringName) -> void:
 	# Falls, lying and get-ups (blue): back / front x side, KO falls (kind 1 back, 3 face down).
 	for kind in 4:
@@ -493,6 +525,7 @@ func _bake_recorded(red_id: StringName, blue_id: StringName) -> void:
 				s.ko = kind == 1 or kind == 3
 				s.knockdowns = 1,
 				func(_sc: HurtScenarios, _t: float) -> void: pass)
+	_bake_mat(red_id, blue_id)
 	# Grapple holds, both fighters on top / in control.
 	for st: StringName in HurtProxy.HOLD_STATES:
 		for top in 2:

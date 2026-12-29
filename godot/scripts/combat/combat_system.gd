@@ -23,8 +23,8 @@ extends RefCounted
 ## Blockstun: no new strikes, guard held, movement x 0.5. Both are shorter after a tired strike.
 ## Knockback: defender velocity += attacker forward x knockback x strength.
 ##
-## Phase 3 (DamageSystem): hurt states, knockdowns, KO / TKO. A fighter on the ground cannot
-## act or be hit. When the fight ends (fight_over), nobody can strike any more; the winner can
+## Phase 3 (DamageSystem): hurt states, knockdowns, KO / TKO. A fighter on the ground is struck
+## by FollowUpSystem (`follow`), not by the standing strikes. When the fight ends (fight_over), nobody can strike any more; the winner can
 ## still walk and celebrates.
 ##
 ## Phase 5 (GrappleSystem, `grapple`): clinch, takedowns, ground positions, ground strikes and
@@ -78,6 +78,8 @@ var _flip := false
 
 ## Phase 5 grappling (shares the event list and pool).
 var grapple := GrappleSystem.new()
+## Striking a fighter who falls or lies on the mat (shares them too).
+var follow := FollowUpSystem.new()
 
 ## Fight result. winner is 0 (a) or 1 (b); method &"ko", &"tko" or &"submission".
 var fight_over := false
@@ -92,6 +94,8 @@ func _init() -> void:
 		_pool.append(CombatEvent.new())
 	_vol_still.ignore_evade = true
 	grapple.bind_events(events, _pool)
+	follow.bind_events(events, _pool)
+	grapple.follow = follow
 
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:
@@ -102,6 +106,7 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	_route_evade(a.commands, 1)
 	_route_evade(b.commands, 0)
 	grapple.pre_step(dt, a, b)
+	follow.pre_step(dt, a, b, grapple.active())
 	_pre_fighter(dt, a, 0)
 	_pre_fighter(dt, b, 1)
 	_lunge(a, b)
@@ -131,6 +136,12 @@ func post_step(dt: float, a: Variant, b: Variant) -> void:
 		StrikeSystem.interrupt_strike(sa)
 	if _interrupt[1]:
 		StrikeSystem.interrupt_strike(sb)
+	follow.fight_over = fight_over
+	follow.post_step(dt, a, b)
+	if follow.fight_over and not fight_over:
+		fight_over = true
+		winner = follow.winner
+		method = follow.method
 	_sync_grapple_result()
 	grapple.post_step(dt, a, b)
 	if grapple.fight_over and not fight_over:
@@ -148,6 +159,7 @@ func reset(a: Variant, b: Variant, seed: int = 0) -> void:
 	method = &""
 	fight_time = 0.0
 	grapple.reset(seed)
+	follow.reset()
 	_reset_fighter(a)
 	_reset_fighter(b)
 
@@ -156,6 +168,8 @@ func _sync_grapple_result() -> void:
 	grapple.fight_over = fight_over
 	grapple.winner = winner
 	grapple.method = method
+	follow.fight_over = fight_over
+	follow.cage_inradius = grapple.cage_inradius
 
 
 # ------------------------------------------------------------------------------
@@ -217,13 +231,13 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	var mv: FighterMovement = c.movement
 	var h: HealthZones = c.health
 	DamageSystem.step(s, dt, h)
-	var out := DamageSystem.incapacitated(s) or fight_over or grapple.locks_strikes(index)
+	var out := DamageSystem.incapacitated(s) or fight_over or grapple.locks_strikes(index) or follow.locks(index)
 	if out:
 		# No strikes: drop the key press and the buffer.
 		cmd.strike = &""
 		s.queued = &""
 	s.forward_speed = mv.local_forward_speed()
-	EvadeSystem.step(s, dt, cmd, fight_over or grapple.locks_strikes(index))
+	EvadeSystem.step(s, dt, cmd, fight_over or grapple.locks_strikes(index) or follow.locks(index))
 	StrikeSystem.step_strike_machine(s, dt, cmd)
 	if DamageSystem.is_down(s):
 		mv.vx = 0.0
@@ -238,6 +252,10 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	if g_guard >= 0:
 		# Covering up / hand fighting on the ground also works while doubled over.
 		guard_held = g_guard == 1 and not s.ko and s.down_state == &""
+	if follow.locks(index):
+		guard_held = false
+	elif FollowUpSystem.can_cover(s):
+		guard_held = cmd.block  # on the mat: hands in front of the head
 	s.guard = minf(DefenseSystem.step_guard(s.guard, guard_held, dt), minf(grapple.guard_cap(index),
 			StaminaSystem.curve(DefenseSystem.GUARD_CAP, s.stamina)))
 
@@ -271,6 +289,7 @@ func _pre_fighter(dt: float, c: Variant, index: int) -> void:
 	m.sprint = StaminaSystem.curve(StaminaSystem.SPRINT, s.stamina)
 	m.can_rotate = rotate
 	grapple.apply_modifiers(index, m)
+	follow.apply_modifiers(index, m)
 
 
 func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
@@ -279,7 +298,7 @@ func _resolve(attacker_index: int, att: Variant, dfd: Variant) -> void:
 		return
 	var ds: FighterCombatState = dfd.combat
 	if _down_at_start[0] or _down_at_start[1] or DamageSystem.is_down(ds):
-		return  # nobody can be hit on the ground (ground strikes come with Phase 5)
+		return  # (FollowUpSystem has the strikes at a fighter on the mat)
 	var def := s.def
 	var ts := s.time_scale
 	var startup: float = def.startup

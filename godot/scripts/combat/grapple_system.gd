@@ -69,6 +69,8 @@ var cage_inradius: float = GrappleData.CAGE_INRADIUS
 var force_roll: float = -1.0
 ## Clamped chance of the most recent roll (tests, debugging).
 var last_chance: float = 0.0
+## Striking a downed fighter (set by CombatSystem).
+var follow: FollowUpSystem = null
 
 ## Fight result. CombatSystem mirrors its own result into these before each call and copies
 ## a finish decided here (submission, ground-and-pound) back.
@@ -1605,7 +1607,7 @@ func _lying_at(j: int, m: FighterMovement) -> Vector3:
 	var c: Variant = _c[j]
 	var o: FighterMovement = c.movement
 	var s: FighterCombatState = c.combat
-	if s.fall_kind == &"front" and s.last_hit_zone != &"body":
+	if s.fall_kind == &"front" and s.down_zone() != &"body":
 		# On his knees, facing the attack: he is bowled over backwards.
 		return Vector3(o.x - sin(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.z - cos(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.yaw)
 	if not _proxy.evaluate(c):
