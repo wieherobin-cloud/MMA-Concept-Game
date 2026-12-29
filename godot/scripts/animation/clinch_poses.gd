@@ -85,10 +85,10 @@ const BUMP_TIME := 0.45
 const MAX_REACH := 0.94
 ## The most folded elbow (rad between upper arm and forearm), and the axis _bend measures from (chest frame).
 const FOLD_MIN := 0.72
-## The forearm of the elbow strike (_bend): drawn back, across his face at the contact, and the same with
-## the fence behind (less folded, or it would lie in his head).
+## The forearm of the elbow strike (_bend): drawn back, across his face at the contact, and with the fence
+## behind, where it stays outside his head while the elbow comes down.
 const ELBOW_BACK := Vector2(0.84, -0.1)
-const ELBOW_HIT := Vector2(0.80, 0.9)
+const ELBOW_HIT := Vector2(0.75, 0.8)
 const ELBOW_DOWN := Vector2(0.8, -1.4)
 ## The shoulder keeps at least this far (m) from the head it strikes with the elbow.
 const ELBOW_ROOM := 0.29
@@ -332,7 +332,15 @@ func _elbow_room(p: FighterPose, head: Vector3, pinned: bool) -> Vector3:
 	for it in 6:
 		var d := _rig.fk_shoulder(p, 1).distance_to(head)
 		if d > far:
-			p.v[FighterPose.SPINE_ROT] += Vector3(0.7, 1.4, 0.0) * minf(d - far, 0.05)
+			# Whichever way brings the shoulder nearer: how much a little lean and a little turn give.
+			var at: Vector3 = p.v[FighterPose.SPINE_ROT]
+			var gain := Vector3.ZERO
+			for axis in 2:
+				p.v[FighterPose.SPINE_ROT] = at
+				p.v[FighterPose.SPINE_ROT][axis] += 0.02
+				gain[axis] = (d - _rig.fk_shoulder(p, 1).distance_to(head)) / 0.02
+			var step := gain * ((d - far) / maxf(gain.length_squared(), 0.01))
+			p.v[FighterPose.SPINE_ROT] = from + (at + step.limit_length(0.12) - from).limit_length(0.45)
 		elif d < ELBOW_ROOM and not pinned:
 			p.v[FighterPose.SPINE_ROT] += Vector3(-1.2, -0.5, 0.0) * minf(ELBOW_ROOM - d, 0.05)
 		else:
