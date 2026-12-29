@@ -227,6 +227,7 @@ func _bake_direct(ai: int) -> void:
 				var tr := base + HurtProxy.hits_track(si, zi, 0)
 				if _direct.has(tr):
 					continue
+				hd.strength = HurtProxy.HITS_AT[si * 4 + zi] if HurtProxy.HITS_AT[si * 4 + zi] > 0.0 else hd.strength
 				if hd.blocked:
 					a.block = 1.0
 					_run(v, a, 1.0)

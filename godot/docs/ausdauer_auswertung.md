@@ -2,7 +2,8 @@
 
 29.12.2026. Anlass ist Punkt 5 aus [`playtest_undisputed3.md`](playtest_undisputed3.md): Stures Hämmern gewann
 auf Easy in 29 s, davon etwa 18 s fast ohne Ausdauer. Gemessen wird auf dem Stand mit der neuen
-[KO-Regel](ko_auswertung.md); auch dort gewann Hämmern auf Easy noch 98 % der Kämpfe.
+[KO-Regel](ko_auswertung.md); auch dort gewann Hämmern auf Easy noch 98 % der Kämpfe. Die Spalten „nachher“
+enthalten auch die Korrektur der Trefferzonen (`hurt_proxy.gd`), die vor allem leichte Treffer betraf.
 
 Die Regel steht in [`stamina_system.gd`](../scripts/combat/stamina_system.gd), die Tests in
 [`test_stamina.gd`](../tests/test_stamina.gd).
@@ -51,27 +52,27 @@ Schläge in Dreiergruppen und holt dann Luft bis 60 Ausdauer. Der Rest zu 100 % 
 
 | | Siege vorher | Siege nachher | Niederlagen vorher | Niederlagen nachher |
 |---|---|---|---|---|
-| Easy, Hämmern | 98 % | **44 %** | 2 % | 29 % |
+| Easy, Hämmern | 98 % | **42 %** | 2 % | 29 % |
 | Easy, Einteilen | 98 % | **100 %** | 2 % | 0 % |
-| Normal, Hämmern | 46 % | **2 %** | 33 % | 96 % |
-| Normal, Einteilen | 42 % | **31 %** | 54 % | 67 % |
-| Hard, Hämmern | 19 % | **4 %** | 81 % | 88 % |
-| Hard, Einteilen | 40 % | **38 %** | 46 % | 52 % |
+| Normal, Hämmern | 46 % | **4 %** | 33 % | 94 % |
+| Normal, Einteilen | 42 % | **35 %** | 54 % | 62 % |
+| Hard, Hämmern | 19 % | **8 %** | 81 % | 85 % |
+| Hard, Einteilen | 40 % | **35 %** | 46 % | 54 % |
 
 | Anteil der Zeit, in der die KI unter 10 Ausdauer hat | vorher | nachher |
 |---|---|---|
 | Normal gegen Hämmern | 71 % | 6 % |
-| Normal gegen nur Jabs | 33 % | 13 % |
-| Hard gegen Hämmern | 60 % | 18 % |
-| Hard gegen nur Körper-Jabs | 46 % | 15 % |
+| Normal gegen nur Jabs | 33 % | 11 % |
+| Hard gegen Hämmern | 60 % | 17 % |
+| Hard gegen nur Körper-Jabs | 46 % | 13 % |
 
-Hämmern unter 10 Ausdauer: 0,9 statt 1,9 Schläge pro Sekunde, 3,5 statt 4,4 Schaden je Treffer.
-Wahllos alle Tasten zu drücken gewinnt auf Easy 27 % (vorher 79 %), auf Normal 0 % (19 %).
+Hämmern unter 10 Ausdauer: 0,9 statt 1,9 Schläge pro Sekunde, 3,4 statt 4,4 Schaden je Treffer.
+Wahllos alle Tasten zu drücken gewinnt auf Easy 31 % (vorher 79 %), auf Normal 0 % (19 %).
 
-**Einteilen gewinnt auf Normal etwas seltener als vorher** (31 statt 42 %), weil die KI selbst nicht mehr leer
-ist. Verloren geht es fast nur gegen Wrestler und BJJ. Gegen den Striker gewinnt es 88 %.
-Wer zusätzlich deckt und kontert (`ai_tactics`, `smart`, 24 Kämpfe), gewinnt auf Normal 87 % (vorher 75 %)
-und auf Hard 70 % (33 %).
+**Einteilen gewinnt auf Normal etwas seltener als vorher** (35 statt 42 %), weil die KI selbst nicht mehr leer
+ist. Verloren geht es fast nur gegen Wrestler und BJJ. Gegen den Striker gewinnt es immer.
+Wer zusätzlich deckt und kontert (`ai_tactics`, `smart`, 24 Kämpfe), gewinnt auf Normal 83 % (vorher 75 %)
+und auf Hard 75 % (33 %).
 
 ## Vorher und nachher: KI gegen KI
 
@@ -79,14 +80,14 @@ und auf Hard 70 % (33 %).
 
 | | vorher | nachher |
 |---|---|---|
-| KO | 80 | 70 |
-| TKO | 14 | 16 |
-| Aufgabe | 82 | 73 |
-| Kein vorzeitiges Ende | 148 | 165 |
-| Kampfdauer Easy / Normal / Hard | 177 / 105 / 109 s | 177 / 114 / 126 s |
+| KO | 80 | 73 |
+| TKO | 14 | 14 |
+| Aufgabe | 82 | 78 |
+| Kein vorzeitiges Ende | 148 | 159 |
+| Kampfdauer Easy / Normal / Hard | 177 / 105 / 109 s | 178 / 111 / 123 s |
 
 Die Stufen bleiben in der Reihenfolge (je 120 Kämpfe, vorher 60): Normal schlägt Easy in 91 % (vorher 92 %),
-Hard schlägt Normal in 64 % (58 %), Hard schlägt Easy in 99 % (95 %).
+Hard schlägt Normal in 68 % (58 %), Hard schlägt Easy in 97 % (95 %).
 
 ## Offen
 
