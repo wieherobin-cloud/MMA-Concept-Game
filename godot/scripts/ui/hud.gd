@@ -148,9 +148,9 @@ const HELP_PAD: Array[String] = [
 ## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
 const HINTS := {
 	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
-	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike"],
+	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [H] elbow   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike   [R1] + {sq} elbow"],
 	&"clinch_held": ["move: push to the cage   [G] better grip   [F] trip   [E] break free", "[L-STICK] push to the cage   [R-STICK] ← → better grip   ↓ trip   ↑ break free"],
-	&"cage_press": ["keep pushing!   [J] punch   [M] knee   [F] trip", "keep pushing!   {sq} punch   {o} knee   [R-STICK] ↓ trip"],
+	&"cage_press": ["keep pushing!   [J] punch   [H] elbow   [M] knee   [F] trip", "keep pushing!   {sq} punch   [R1] + {sq} elbow   {o} knee   [R-STICK] ↓ trip"],
 	&"cage_pinned": ["OFF THE CAGE!   [G] + [A] [D] turn him   [E] break free", "OFF THE CAGE!   [R-STICK] ← → turn him   ↑ break free"],
 	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← → guillotine   hold [R2] cover"],
 	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],

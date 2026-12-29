@@ -96,7 +96,7 @@ func test_which_strikes_are_hard_enough() -> void:
 			* StrikeSystem.momentum_damage_factor(StrikeSystem.MOMENTUM_MAX)
 	assert_lt(jab, DamageSystem.KO_MIN_DAMAGE, "jab")
 	var spot: float = GrappleData.POSITION_STRIKE_MUL.values().max()
-	for id: StringName in [&"g_punch", &"g_up_punch", &"short_punch"]:
+	for id: StringName in [&"g_punch", &"g_up_punch", &"short_punch", &"c_elbow"]:
 		assert_lt(GrappleData.STRIKES[id].damage * strong * open * spot, DamageSystem.KO_MIN_DAMAGE, id)
 	assert_lt(GrappleData.STRIKES[&"g_elbow"].damage * strong * open * spot * GrappleData.COVER_HEAD_MUL,
 			DamageSystem.GROUND_TKO_DAMAGE, "covered elbow")

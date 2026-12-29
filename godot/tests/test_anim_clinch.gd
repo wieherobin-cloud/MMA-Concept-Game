@@ -3,13 +3,27 @@ extends TestCase
 ## body collision pass (PopScenes cage_*, grip_*, clinch_*):
 ##  - the one who is pressed leans on the fence, and no part of either body goes through it,
 ##  - the hands stay on the partner's body while both move,
-##  - out of the fence one turns and the other one is dragged along, the pair does not turn as one block,
-##  - in the fight for the grip the hands reach the other grip before the roles change,
+##  - off the fence one turns and the other one is dragged along, the pair does not turn as one block,
+##  - in the fight for the grip the hands reach the other grip, and a blocked one goes back,
 ##  - the elbow meets the head,
 ##  - nothing jumps from one frame to the next.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
 const ROLES: Array[String] = ["control", "held"]
+## Frames: the pair stands at the fence from SETTLED on, what happens there starts at EVENT.
+const SETTLED := 90
+const EVENT := 132
+## Free space (m) between his back and the fence while he leans on it (0.008 to 0.018 measured; it was
+## up to 0.15 off it or 0.08 through it without ClinchPoses.fence).
+const MAX_BACK := 0.03
+## Deepest any part may be drawn inside the fence (m; 0.006 measured, 0.14 without).
+const MAX_THROUGH := 0.015
+## Free space between a holding glove and the partner (m; 0.066 measured).
+const MAX_GRIP := 0.08
+## Largest turn of an arm bone (degrees; 43 measured), step and change of the step (m; 0.17 and 0.13) in one frame.
+const MAX_TURN := 55.0
+const MAX_STEP := 0.19
+const MAX_JOLT := 0.15
 
 var _bc := BodyCollision.new()
 
@@ -36,32 +50,146 @@ func _reach(b: BodyCollision.Body, s: int, o: BodyCollision.Body) -> float:
 	return best
 
 
-func test_report() -> void:
-	var only := OS.get_environment("ONLY_PAIR")
-	for pi in PAIRS.size():
-		if only != "" and int(only) != pi:
-			continue
-		var pair: Array = PAIRS[pi]
-		for role in ROLES:
-			for play in PopScenes.CAGE_PLAYS:
-				if OS.get_environment("PLAYS") != "" and not play in OS.get_environment("PLAYS").split(","):
-					continue
-				var name := "cage_%s_%s" % [role, play]
-				var m := {back = [INF, -INF], shift = [0.0, 0.0], thru = [INF, 0, 0, 0], hands = [0.0, 0, 0]}
-				_play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
-					if sc.red.combat.g_state != &"clinch":
-						return
-					for w: BodyCollision.Body in [r, b]:
-						for part in BodyCollision.N:
-							var g := _gap(w, part)
-							if g < m.thru[0]:
-								m.thru = [g, k, part, 0 if w == r else 1]
-					if k > 80 and k < 132:
-						var g := minf(_gap(b, BodyCollision.CHEST), _gap(b, BodyCollision.PELVIS))
-						m.back = [minf(m.back[0], g), maxf(m.back[1], g)]
-						for i in 2:
-							for s in 2:
-								var d := _reach([r, b][i], s, [b, r][i])
-								if d > m.hands[0]:
-									m.hands = [d, k, i * 2 + s])
-				print("%-26s %-9s back %.3f..%.3f  through %.3f #%d %s %d  hands %.3f #%d %d" % [name, pair[0], m.back[0], m.back[1], m.thru[0], m.thru[1], BodyCollision.NAMES[m.thru[2]], m.thru[3], m.hands[0], m.hands[1], m.hands[2]])
+func _assert_smooth(p: PopProbe, name: String, pair: Array) -> void:
+	var t := p.worst_turn()
+	assert_lt(t.deg, MAX_TURN, "%s %s: %s turns %.0f degrees in frame %d" % [name, pair, t.bone, t.deg, t.frame])
+	var s := p.worst_step(PopProbe.POINTS)
+	assert_lt(s.m, MAX_STEP, "%s %s: %s goes %.1f cm in frame %d" % [name, pair, s.point, s.m * 100.0, s.frame])
+	var j := p.worst_jolt(PopProbe.POINTS)
+	assert_lt(j.m, MAX_JOLT, "%s %s: %s jolts by %.1f cm in frame %d" % [name, pair, j.point, j.m * 100.0, j.frame])
+
+
+## Every scene at the fence: back on it, nothing through it, hands on the partner, no jumps.
+func _check_fence(pair: Array) -> void:
+	for role in ROLES:
+		for play in PopScenes.CAGE_PLAYS:
+			var name := "cage_%s_%s" % [role, play]
+			var m := {back = 0.0, thru = INF, what = "", hands = 0.0, hand = ""}
+			var p := _play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
+				if sc.red.combat.g_state != &"clinch":
+					return
+				for i in 2:
+					var w := r if i == 0 else b
+					for part in BodyCollision.N:
+						var g := _gap(w, part)
+						if g < m.thru:
+							m.thru = g
+							m.what = "%s of %s in frame %d" % [BodyCollision.NAMES[part], ["red", "blue"][i], k]
+				if k < SETTLED or k >= EVENT:
+					return
+				m.back = maxf(m.back, minf(_gap(b, BodyCollision.CHEST), _gap(b, BodyCollision.PELVIS)))
+				for i in 4:
+					var d := _reach(r if i < 2 else b, i & 1, b if i < 2 else r)
+					if d > m.hands:
+						m.hands = d
+						m.hand = "%s hand of %s in frame %d" % [["left", "right"][i & 1], "red" if i < 2 else "blue", k])
+			assert_lt(m.back, MAX_BACK, "%s %s: his back is %.3f m off the fence" % [name, pair, m.back])
+			assert_gt(m.thru, -MAX_THROUGH, "%s %s: %s is %.3f m inside the fence" % [name, pair, m.what, -m.thru])
+			assert_lt(m.hands, MAX_GRIP, "%s %s: %s is %.3f m off the partner" % [name, pair, m.hand, m.hands])
+			_assert_smooth(p, name, pair)
+
+
+func test_fence_striker_presses_wrestler() -> void:
+	_check_fence(PAIRS[0])
+
+
+func test_fence_wrestler_presses_bjj() -> void:
+	_check_fence(PAIRS[1])
+
+
+func test_fence_bjj_presses_striker() -> void:
+	_check_fence(PAIRS[2])
+
+
+## Yaw of the chest against the root (rad, + to the left).
+static func _twist(f: Fighter) -> float:
+	var z := f.visual.rig.chest_xf.basis.z
+	return atan2(z.x, z.z)
+
+
+func test_the_turner_leads_and_the_other_one_is_dragged() -> void:
+	for pair: Array in PAIRS:
+		for dir in 2:
+			var name: String = ["cage_control_left_press", "cage_control_right_press"][dir]
+			var sg := 1.0 if dir == 0 else -1.0
+			var m := {lead = 0.0, drag = 0.0, n = 0, still = 0.0, still_o = 0.0, back = INF, swing = 0}
+			var _p := _play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, _b: BodyCollision.Body) -> void:
+				if k == EVENT - 2:
+					m.still = _twist(sc.blue)
+					m.still_o = _twist(sc.red)
+				var way := absf(sc.blue.combat.g_swing)
+				if way > 0.0:
+					m.swing += 1
+				if way > 0.3 and way < 0.7:
+					m.lead += (_twist(sc.blue) - m.still) * sg
+					m.drag += (_twist(sc.red) - m.still_o) * sg
+					m.n += 1
+				if k > EVENT + 100:
+					m.back = minf(m.back, minf(_gap(r, BodyCollision.CHEST), _gap(r, BodyCollision.PELVIS))))
+			assert_gt(m.n, 5, name)
+			assert_gt(m.lead / m.n, 0.2, "%s %s: the turner's chest leads the turn" % [name, pair])
+			assert_gt(m.lead / m.n - m.drag / m.n, 0.1, "%s %s: the other one follows him" % [name, pair])
+			assert_lt(m.back, MAX_BACK, "%s %s: now the other one has his back on the fence" % [name, pair])
+			# Eased, but as long as before: half a turn at the rate of the rules.
+			assert_near(m.swing / 60.0, PI / GrappleData.SWING_RATE, 0.05, name)
+
+
+## Part of the partner (ClinchPoses) nearest to glove `s` of red, of the three a hand holds in the open.
+static func _holds_neck(o: BodyCollision.Body, g: Vector3) -> bool:
+	var neck := (o.a[BodyCollision.NECK] + o.b[BodyCollision.NECK]) * 0.5
+	var trunk := (o.a[BodyCollision.ABDOMEN] + o.b[BodyCollision.CHEST]) * 0.5
+	return g.distance_to(neck) < g.distance_to(trunk)
+
+
+func test_the_fight_for_the_grip_swaps_the_hands() -> void:
+	for pair: Array in PAIRS:
+		for name: String in ["grip_left", "grip_right", "grip_left_blocked", "grip_right_blocked"]:
+			var m := {before = 0, after = 0, at = -1, hand = [0, 0]}
+			var p := _play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
+				if k == 80 or k == 200:
+					var n := 0
+					for s in 2:
+						n += int(_holds_neck(r, b.b[BodyCollision.GLOVE_L + s]))
+					m["before" if k == 80 else "after"] = n
+				if m.at < 0 and sc.blue.combat.g_role == &"control":
+					# He gets the better grip in the frame in which his hands are there.
+					m.at = k
+					for s in 2:
+						m.hand[s] = int(_holds_neck(r, b.b[BodyCollision.GLOVE_L + s])))
+			assert_eq(m.before, 0, "%s %s: held, his hands are on the body" % [name, pair])
+			if name.ends_with("blocked"):
+				assert_eq(m.at, -1, name)
+				assert_eq(m.after, 0, "%s %s: stopped, they go back" % [name, pair])
+			else:
+				assert_gt(m.at, 0, name)
+				assert_eq(m.hand, [1, 1], "%s %s: both hands are on the neck when he has the grip" % [name, pair])
+				assert_eq(m.after, 2, "%s %s: and stay there" % [name, pair])
+			_assert_smooth(p, name, pair)
+
+
+func test_the_elbow_meets_the_head() -> void:
+	for pair: Array in PAIRS:
+		for name: String in ["clinch_control_elbow", "clinch_held_elbow", "cage_control_p_elbow", "cage_control_f_elbow",
+				"cage_held_p_elbow", "cage_held_f_elbow"]:
+			var m := {best = INF, tip = INF, hit = -1}
+			var p := _play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
+				var red: bool = sc.red.combat.g_action == &"c_elbow"
+				if not red and sc.blue.combat.g_action != &"c_elbow":
+					return
+				var me := r if red else b
+				var he := b if red else r
+				var f := sc.red if red else sc.blue
+				if absf(f.combat.g_action_time - GrappleData.STRIKES[&"c_elbow"].windup) < 1.6 / 60.0:
+					m.hit = k
+					for part: int in [BodyCollision.UPPER_R, BodyCollision.FORE_R]:
+						m.best = minf(m.best, _bc._seg_seg(me.a[part], me.b[part], he.a[BodyCollision.HEAD], he.b[BodyCollision.HEAD])
+								- me.r[part] - he.r[BodyCollision.HEAD])
+					var e: Vector3 = me.b[BodyCollision.UPPER_R]
+					m.tip = minf(m.tip, _bc._seg_seg(e, e + Vector3(0.0, 0.001, 0.0), he.a[BodyCollision.HEAD], he.b[BodyCollision.HEAD])
+							- me.r[BodyCollision.UPPER_R] - he.r[BodyCollision.HEAD]))
+			assert_gt(m.hit, 0, name)
+			assert_lt(m.best, 0.02, "%s %s: the arm is %.3f m off the head at the contact" % [name, pair, m.best])
+			assert_gt(m.best, -0.04, "%s %s: the arm is %.3f m inside the head" % [name, pair, -m.best])
+			assert_lt(m.tip, 0.07, "%s %s: the point of the elbow is %.3f m off the head" % [name, pair, m.tip])
+			if name.begins_with("clinch"):
+				_assert_smooth(p, name, pair)

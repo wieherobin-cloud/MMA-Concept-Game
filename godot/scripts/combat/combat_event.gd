@@ -19,7 +19,7 @@ extends RefCounted
 ## defender who escaped),
 ## &"submission" (id, fight over). Grapple strikes give &"hit" / &"blocked" with
 ## `strike` = the grapple strike id (&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee",
-## &"short_punch"), followed by &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".
+## &"short_punch", &"c_elbow"), followed by &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".
 var type: StringName = &"hit"
 ## Index of the fighter who acted in the pair passed to CombatSystem (0 = a, 1 = b), -1 for
 ## the referee.

@@ -53,7 +53,7 @@ const GRIPS := {
 	PIN: {
 		&"control": [
 			[NECK, Vector3(-0.02, 0.0, -0.115), Vector3(0.8, 0.2, 0.4), Vector3(-0.5, -0.3, 0.0)],
-			[CHEST, Vector3(0.21, -0.09, -0.11), Vector3(-0.9, -0.5, 0.0), Vector3.ZERO]],
+			[CHEST, Vector3(0.225, -0.06, -0.06), Vector3(-0.9, -0.5, 0.0), Vector3.ZERO]],
 		&"held": [
 			[CHEST, Vector3(-0.12, 0.05, -0.17), Vector3(1.0, 0.1, 0.0), Vector3(-0.3, 0.0, 0.0)],
 			[CHEST, Vector3(0.12, 0.05, -0.17), Vector3(-1.0, 0.1, 0.0), Vector3(0.3, 0.0, 0.0)]],
@@ -81,11 +81,15 @@ const GLOVE_DEEP := 0.06
 const FOOT_DEEP := 0.055
 ## His back hits the fence: length (s).
 const BUMP_TIME := 0.45
+## A holding arm is stretched to at most this share of its length.
+const MAX_REACH := 0.94
 ## The most folded elbow (rad between upper arm and forearm), and the axis _bend measures from (chest frame).
 const FOLD_MIN := 0.72
-## The forearm of the elbow strike (_bend): drawn back, and across his face at the contact.
+## The forearm of the elbow strike (_bend): drawn back, across his face at the contact, and the same with
+## the fence behind (less folded, or it would lie in his head).
 const ELBOW_BACK := Vector2(0.84, -0.1)
 const ELBOW_HIT := Vector2(0.80, 0.9)
+const ELBOW_DOWN := Vector2(0.8, -1.4)
 ## The shoulder keeps at least this far (m) from the head it strikes with the elbow.
 const ELBOW_ROOM := 0.29
 const BEND_AXIS := Vector3(0.5145, 0.8575, 0.0)
@@ -304,7 +308,7 @@ func _elbow_arm(p: FighterPose, head: Vector3, pinned: bool, e: float, to: Packe
 	hit = hit * chest
 	var back := (Vector3(-0.80, 0.50, 0.33) if pinned else Vector3(-0.90, 0.05, -0.35)).normalized()
 	var upper := back.slerp(hit, e)
-	var bend := ELBOW_BACK.lerp(ELBOW_HIT, e)
+	var bend := ELBOW_BACK.lerp(ELBOW_DOWN if pinned else ELBOW_HIT, e)
 	if w < 1.0:
 		var way0 := to[FighterPose.HAND_R] - sh
 		var fore0 := _rig.fk_fore(way0, to[FighterPose.ELBOW_R], 1)
@@ -478,6 +482,11 @@ func hold(a: CombatAnimState, role: StringName, block: float, out: FighterPose) 
 	for s in 2:
 		_arm(a, out, s, role, side, w)
 	_moves(out, side, w)
+	for s in 2:
+		# Never quite straight: a straight arm swings its elbow wide for every centimetre.
+		var sh := _rig.fk_shoulder(out, s)
+		var way: Vector3 = out.v[FighterPose.HAND_L + s] - sh
+		out.v[FighterPose.HAND_L + s] = sh + way.limit_length((_rig.arm_l1[s] + _rig.arm_l2[s]) * MAX_REACH)
 	if block > 0.001:
 		# The guard goes where the chest is.
 		var st := _gp.lib.stance
@@ -690,14 +699,19 @@ func _elbow_off(sh: Vector3, hand: Vector3, pole: Vector3, s: int, n: Vector3, l
 	if r < 0.02 or steep < 0.05:
 		return pole
 	np /= steep
-	var most := clampf((lim - (sh + u * (c * l1)).dot(n)) / (r * steep), -0.3, 1.0)
+	var most := (lim - (sh + u * (c * l1)).dot(n)) / (r * steep)
 	var now := v.dot(np)
-	if now <= most:
+	if now < most - 0.5:
 		return pole
-	# Downwards rather than upwards, so that an elbow that points straight at the fence does not change sides.
-	var t := v + Vector3.DOWN * (0.6 * clampf((now - most) / 0.3, 0.0, 1.0))
-	t -= u * u.dot(t)
-	t -= np * np.dot(t)
+	# Near the fence rather downwards than upwards, so that an elbow that would point straight at it does not
+	# change sides.
+	v += Vector3.DOWN * minf((now - most + 0.5) * 1.2, 0.6)
+	v = (v - u * u.dot(v)).normalized()
+	now = v.dot(np)
+	if now <= most:
+		return v
+	most = maxf(most, -0.3)
+	var t := v - np * now
 	if t.length_squared() < 1e-6:
 		t = u.cross(np)
 	return np * most + t.normalized() * sqrt(1.0 - most * most)

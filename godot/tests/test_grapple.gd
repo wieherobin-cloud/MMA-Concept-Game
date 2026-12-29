@@ -77,6 +77,8 @@ func _ground(state: StringName, top: int = 0, a_id: StringName = &"striker", b_i
 func test_map_strike() -> void:
 	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"jab"), &"short_punch")
 	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"rear_hook"), &"short_punch")
+	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"elbow"), &"c_elbow")
+	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"elbow"), &"c_elbow")
 	assert_eq(GrappleData.map_strike(&"clinch", &"held", &"body_kick"), &"knee")
 	assert_eq(GrappleData.map_strike(&"clinch", &"control", &"leg_kick"), &"knee")
 	assert_eq(GrappleData.map_strike(&"mount", &"top", &"jab"), &"g_punch")
