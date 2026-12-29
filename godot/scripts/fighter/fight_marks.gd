@@ -16,16 +16,18 @@ const FULL_HEAD := 45.0
 const FULL_BODY := 45.0
 const FULL_LEG := 38.0
 ## Forearms take the blocked hits (their damage is small).
-const FULL_ARM := 40.0
+const FULL_ARM := 70.0
 
-## Redness of a fresh hit: at no damage, and at FRESH_DAMAGE or more; half of it is gone after
+## Redness of a fresh hit: at no damage (blocked: on the arm), and full at FRESH_DAMAGE or more; half of it is gone after
 ## FRESH_HALF seconds.
 const FRESH_MIN := 0.50
+const FRESH_ARM := 0.30
 const FRESH_DAMAGE := 12.0
 const FRESH_HALF := 14.0
-## Lasting redness at half wear and more, and the wear at which a bruise begins.
-const RED_LASTING := 0.85
-const BRUISE_FROM := 0.30
+## Lasting redness, the wear at which it is all there, and the wear at which a bruise begins.
+const RED_LASTING := 0.90
+const RED_FULL := 0.28
+const BRUISE_FROM := 0.22
 
 ## Sweat of a rested fighter, per second at full and at no stamina, and the most of it.
 const SWEAT_START := 0.35
@@ -100,7 +102,8 @@ func add(r: int, damage: float) -> void:
 		return
 	var full := FULL_HEAD if r < Region.RIBS_L else (FULL_BODY if r < Region.THIGH_L else (FULL_LEG if r < Region.ARM_L else FULL_ARM))
 	wear[r] = minf(1.0, wear[r] + damage / full)
-	fresh[r] = maxf(fresh[r], lerpf(FRESH_MIN, 1.0, minf(1.0, damage / FRESH_DAMAGE)))
+	var from := FRESH_MIN if r < Region.ARM_L else FRESH_ARM
+	fresh[r] = maxf(fresh[r], lerpf(from, 1.0, minf(1.0, damage / FRESH_DAMAGE)))
 
 
 ## Once per drawn frame, `stamina` 0..1.
@@ -113,7 +116,7 @@ func update(delta: float, stamina: float) -> void:
 
 ## Redness and bruise of a region as drawn, 0..1.
 func red(r: int) -> float:
-	return maxf(fresh[r], RED_LASTING * minf(1.0, wear[r] * 2.0))
+	return maxf(fresh[r], RED_LASTING * minf(1.0, wear[r] / RED_FULL))
 
 
 func bruise(r: int) -> float:

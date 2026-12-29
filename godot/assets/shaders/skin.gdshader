@@ -29,7 +29,7 @@ uniform vec4 swell_b = vec4(0.0);
 
 // How much of a region shows at `amount`: it grows from the middle outwards, without a hard edge.
 float cover(vec4 region, vec4 amount) {
-	vec4 c = smoothstep(0.85 * (1.0 - amount), 0.85 * (1.0 - amount) + 0.80, region) * amount;
+	vec4 c = smoothstep(0.75 * (1.0 - amount), 0.75 * (1.0 - amount) + 0.65, region) * amount;
 	return 1.0 - (1.0 - c.x) * (1.0 - c.y) * (1.0 - c.z) * (1.0 - c.w);
 }
 
@@ -65,8 +65,8 @@ void fragment() {
 		float uneven = mix(0.70, 1.0, smoothstep(0.30, 0.75, patches));
 		float red = cover(ma, red_a) + cover(mb, red_b);
 		float blue = cover(ma, bruise_a) + cover(mb, bruise_b);
-		col *= mix(vec3(1.0), vec3(1.05, 0.56, 0.52), min(red, 1.0) * uneven);
-		col *= mix(vec3(1.0), vec3(0.52, 0.50, 0.70), min(blue, 1.0) * uneven);
+		col *= mix(vec3(1.0), vec3(1.00, 0.40, 0.38), min(red, 1.0) * uneven);
+		col *= mix(vec3(1.0), vec3(0.50, 0.48, 0.68), min(blue, 1.0) * uneven);
 		if (swells) {
 			// The light falls on the swelling as on a bump (its slope from the neighbouring pixels).
 			float h = swollen(UV);
