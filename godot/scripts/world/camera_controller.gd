@@ -3,12 +3,16 @@ extends Camera3D
 ## Broadcast-style camera (originally a port of src/world/CameraController.ts).
 ##
 ## Free fight:
+## - Close: a fighter fills a good half of the picture height up to PULL_BACK_SEPARATION. The
+##   camera backs off when they are further apart, or when one of them is nearer to it than the
+##   other, so the nearer one keeps his feet in the picture.
 ## - Sits perpendicular to the fighter line (profile view of both fighters) and keeps the
-##   side it is on (hysteresis, no flipping).
+##   side it is on (hysteresis, no flipping). Small turns do not move it (FREE_ANGLE_SLACK).
 ## - The distance follows the separation through a critically damped spring, so zooming
 ##   in and out eases in and out instead of starting abruptly.
-## - Near the fence it swings to the arena-interior side so it never looks through the
-##   fence from outside.
+## - When the fight is far out on the camera's own side (MAX_OUTSIDE) it swings to the
+##   arena-interior side, so the near rail never crosses the fighters. Arena fades the near cage
+##   inside the picture (focus_half_width / focus_half_height).
 ##
 ## Grappling (set_grapple, call every frame before update_camera):
 ## - clinch: a slightly tighter, slightly lower shot.
@@ -21,7 +25,8 @@ extends Camera3D
 ## - Every parameter (angle, distance, height, look height, FOV) is a critically damped
 ##   spring, so state changes ease in and out over roughly 0.6-0.8 s. There are no cuts.
 ##
-## Finish (play_finish): a slow push-in plus orbit for FINISH_DURATION seconds of real time.
+## Finish (play_finish): a slow push-in plus orbit for FINISH_DURATION seconds of real time. After
+## a knockout it opens again before the winner raises his arms, so both bodies stay in the picture.
 ## A submission ends on two seated fighters; when the winner gets up to celebrate, the shot
 ## opens to the standing one. reset() cancels it.
 ##
@@ -41,18 +46,25 @@ extends Camera3D
 ## ground_basis() is frozen while the fighters are grounded (and during the finish), then
 ## blends back to the live camera basis, so the movement controls never flip.
 
-const HEIGHT := 3.3
-const BASE_DISTANCE := 7.0
-const MIN_DISTANCE := 6.2
+const HEIGHT := 2.7
+const BASE_DISTANCE := 5.4
+const MIN_DISTANCE := 5.2
 const MAX_DISTANCE := 10.5
-const DISTANCE_PER_METRE_SEPARATION := 0.9
-const FOV := 35.0  ## tighter than the prototype (45) so the fighters fill more of the frame
-const LOOK_HEIGHT := 1.2
+## Up to about this separation (m) the framing stays; beyond it the camera pulls back.
+const PULL_BACK_SEPARATION := 2.9
+const DISTANCE_PER_METRE_SEPARATION := 1.15
+const FOV := 28.5
+const LOOK_HEIGHT := 0.98
 const MAX_SWING_RATE := 1.4  ## rad/s, free fight
 const GRAPPLE_SWING_RATE := 1.6  ## rad/s, grapple and finish
 const MAX_ORBIT_SPEED := 7.0  ## m/s: caps the swing rate at long distances
 const MAX_DOLLY_SPEED := 4.0  ## m/s: caps zoom (distance) changes
-const FENCE_AWARE_RADIUS := 2.6
+## The camera changes to the arena-interior side when the fight is this far (m) out on its own
+## side: from there on the near rail would cross the fighters.
+const MAX_OUTSIDE := 1.5
+const OUTSIDE_HYSTERESIS := 0.5  ## m: a change of sides that has begun is not taken back at once
+## Soft dead zone (rad) of the profile view: small turns of the fighters do not move the camera.
+const FREE_ANGLE_SLACK := 0.15
 const MAX_RADIUS_FROM_CENTRE := 8.6
 const GRAPPLE_DISTANCE_BONUS := 0.6  ## legacy `grappling` flag only
 
@@ -77,11 +89,11 @@ const MIN_INSIDE_HEIGHT := 0.6
 const MAX_LIFT := 1.2
 
 ## Shot table: [height, distance, look height, fov].
-const SHOT_CLINCH := [3.0, 5.6, 1.25, 34.0]
-const SHOT_TAKEDOWN := [2.8, 5.1, 0.78, 34.0]
+const SHOT_CLINCH := [2.55, 5.0, 1.05, 28.0]
+const SHOT_TAKEDOWN := [2.45, 4.7, 0.76, 30.5]
 const SHOT_GROUND := [1.98, 3.5, 0.44, 33.0]
 const SHOT_BACK := [1.76, 3.3, 0.46, 34.0]
-const SHOT_STANDUP := [3.05, 6.0, 1.05, 34.5]
+const SHOT_STANDUP := [2.6, 5.3, 0.95, 29.0]
 const GROUND_HEAD_ANGLE := 0.61  ## rad (35 deg): rotation from the body's side towards the head
 const BACK_FRONT_ANGLE := 0.52  ## rad (30 deg): 3/4 front on back control
 const CANDIDATE_HYSTERESIS := 0.3  ## score units
@@ -105,6 +117,13 @@ const FINISH_KO_TALL := 3.4  ## m of vertical frame (winner with raised arms ~2.
 const FINISH_KO_BODY := 2.8  ## m added to the separation for the horizontal fit
 const FINISH_KO_PITCH := 0.3  ## height above the look point per metre of distance
 const FINISH_KO_ORBIT := 0.42  ## rad
+## Until the winner raises his arms the KO shot is tighter: it pushes in on the falling loser,
+## then opens to the end shot (s of real time).
+const FINISH_PUSH_TALL := 2.55
+const FINISH_PUSH_BODY := 2.5
+const FINISH_PUSH_LOOK := 0.82
+const FINISH_OPEN_FROM := 1.5
+const FINISH_OPEN_TO := 2.8
 ## Submission end shot: both seated.
 const FINISH_SUB_FOV := 31.0
 const FINISH_SUB_LOOK := 0.32
@@ -130,6 +149,9 @@ const HANDHELD_ROLL := 0.0018  ## rad
 const SHAKE_DECAY := 6.0  ## 1/s, exponential
 const SHAKE_MAX_OFFSET := 0.06  ## m
 const SHAKE_MAX_ROLL := 0.012  ## rad
+## Drift and shake are for this field of view (deg) and shrink with a longer lens, which would
+## show them larger.
+const SHAKE_FOV := 35.0
 
 
 ## Legacy flag: slightly wider free framing. set_grapple() keeps it in sync.
@@ -192,11 +214,12 @@ var _shake := 0.0
 ## Zoom punch of a heavy hit (0..1, eases in fast and out slowly) and its target.
 var _zoom := 0.0
 var _zoom_to := 0.0
-const ZOOM_DEG := 3.2
-const ZOOM_IN := 40.0
+const ZOOM_SHARE := 0.06  ## of the field of view, at full strength
+const ZOOM_IN := 14.0
 const ZOOM_OUT := 5.0
 var _shake_time := 0.0
 var _sep := 2.0
+var _side_change := false  ## on the way to the arena-interior side
 
 # Desired shot of this frame.
 var _d_cx := 0.0
@@ -231,6 +254,7 @@ func _init() -> void:
 ## Snap to the next frame's shot, cancel the finish cinematic and the shake.
 func reset() -> void:
 	_initialised = false
+	_side_change = false
 	_shake = 0.0
 	_zoom = 0.0
 	_zoom_to = 0.0
@@ -321,9 +345,14 @@ func focus_point() -> Vector3:
 	return Vector3(_look.x, 1.0, _look.z)
 
 
-## Horizontal half extent of the fight (half the separation + body/limb reach).
+## Half width and height (m, at the fight) of the area in front of which Arena fades the near
+## cage: the whole picture, corners included, and at least the fighters.
 func focus_half_width() -> float:
-	return _sep * 0.5 + 1.2
+	return maxf(_sep * 0.5 + 1.2, focus_half_height() * FINISH_ASPECT)
+
+
+func focus_half_height() -> float:
+	return maxf(1.5, tan(deg_to_rad(fov) * 0.5) * _pos.distance_to(_look) * 1.45)
 
 
 ## Camera position without handheld drift and shake (for tests and tools).
@@ -427,15 +456,16 @@ func update_camera(dt: float, a: Vector3, b: Vector3) -> void:
 	_initialised = true
 	_zoom += (_zoom_to - _zoom) * (1.0 - exp(-ZOOM_IN * rdt))
 	_zoom_to *= exp(-ZOOM_OUT * rdt)
-	fov = _fov - ZOOM_DEG * _zoom
+	fov = _fov * (1.0 - ZOOM_SHARE * _zoom)
 
 	_update_basis(rdt)
 
 	var lk := _look
 	var roll := 0.0
+	var lens := _fov / SHAKE_FOV
 	if handheld:
 		var t := _real_time
-		var amp := 1.35 if _finish_active else 1.0
+		var amp := (1.35 if _finish_active else 1.0) * lens
 		p += Vector3(sin(t * 0.71 + 0.3) * 0.6 + sin(t * 1.37 + 1.9) * 0.4,
 			sin(t * 0.53 + 2.2) * 0.6 + sin(t * 1.11 + 0.4) * 0.4,
 			sin(t * 0.61 + 4.1) * 0.6 + sin(t * 1.29 + 2.7) * 0.4) * (HANDHELD_POS * amp)
@@ -446,7 +476,7 @@ func update_camera(dt: float, a: Vector3, b: Vector3) -> void:
 		_shake_time += rdt
 		var s := _shake * _shake
 		var st := _shake_time
-		p += Vector3(sin(st * 47.0) + sin(st * 23.0) * 0.5, sin(st * 53.0 + 1.3) + sin(st * 29.0) * 0.5, sin(st * 41.0 + 2.1)) * (SHAKE_MAX_OFFSET * 0.67 * s)
+		p += Vector3(sin(st * 47.0) + sin(st * 23.0) * 0.5, sin(st * 53.0 + 1.3) + sin(st * 29.0) * 0.5, sin(st * 41.0 + 2.1)) * (SHAKE_MAX_OFFSET * 0.67 * s * lens)
 		roll += sin(st * 37.0 + 0.7) * SHAKE_MAX_ROLL * s
 	else:
 		_shake = 0.0
@@ -464,21 +494,34 @@ func _free_angle(mid_x: float, mid_z: float, lx: float, lz: float) -> float:
 	var target := cand_a if absf(wrapf(cand_a - _side_angle, -PI, PI)) <= absf(wrapf(cand_b - _side_angle, -PI, PI)) else cand_b
 	if not _initialised:
 		target = cand_a if _oct_r(mid_x + sin(cand_a), mid_z + cos(cand_a)) <= _oct_r(mid_x + sin(cand_b), mid_z + cos(cand_b)) else cand_b
-	# Near the fence: never look through it from outside; prefer the interior side.
-	var mid_r := sqrt(mid_x * mid_x + mid_z * mid_z)
-	var near_fence := clampf((mid_r - FENCE_AWARE_RADIUS) / 1.2, 0.0, 1.0)
-	if near_fence > 0.5:
-		var outward := (sin(target) * mid_x + cos(target) * mid_z) / mid_r
-		if outward > 0.2:
-			target = wrapf(target + PI, -PI, PI)
+	# Fight far out on the camera's side: the near rail would cross the fighters, film from inside.
+	var outside := sin(target) * mid_x + cos(target) * mid_z
+	_side_change = outside > MAX_OUTSIDE - (OUTSIDE_HYSTERESIS if _side_change else 0.0)
+	if _side_change:
+		target = wrapf(target + PI, -PI, PI)
 	return target
+
+
+## `target` with the soft dead zone: within FREE_ANGLE_SLACK of it the camera stays where it is,
+## from twice that on it goes for the exact angle.
+func _with_slack(target: float) -> float:
+	var off := wrapf(target - _side_angle, -PI, PI)
+	var slack := FREE_ANGLE_SLACK * (1.0 - smoothstep(2.0, 3.0, absf(off) / FREE_ANGLE_SLACK))
+	return _side_angle + signf(off) * maxf(0.0, absf(off) - slack)
 
 
 func _free_shot(mid_x: float, mid_z: float, lx: float, lz: float, sep: float) -> void:
 	_d_cx = mid_x
 	_d_cz = mid_z
 	_d_angle = _free_angle(mid_x, mid_z, lx, lz)
-	var dist := BASE_DISTANCE + _soft_plus(sep - 1.5, 0.4) * DISTANCE_PER_METRE_SEPARATION
+	if _initialised:
+		_d_angle = _with_slack(_d_angle)
+	var dist := BASE_DISTANCE + _soft_plus(sep - PULL_BACK_SEPARATION, 0.4) * DISTANCE_PER_METRE_SEPARATION
+	if _initialised:
+		# The nearer fighter keeps his feet in the picture: back off by what he is closer than the
+		# centre (the pair stands at an angle to the camera, or it moves towards the camera).
+		dist += 0.5 * sep * absf(lx * _side_x + lz * _side_z)
+		dist += maxf(0.0, (mid_x - _pc.x) * _side_x + (mid_z - _pc.z) * _side_z)
 	if grappling and _grapple == &"":
 		dist += GRAPPLE_DISTANCE_BONUS
 	dist = clampf(dist, MIN_DISTANCE, MAX_DISTANCE)
@@ -653,12 +696,13 @@ func _finish_shot(a: Vector3, b: Vector3, mid_x: float, mid_z: float, lx: float,
 		if not GrappleData.is_ground_state(_grapple):
 			_fin_up = minf(1.0, _fin_up + _fin_dt / FINISH_RISE_TIME)
 		up = smoothstep(0.0, 1.0, _fin_up)
+	var open := 1.0 if sub else smoothstep(FINISH_OPEN_FROM, FINISH_OPEN_TO, _finish_t)
 	var fov_e := lerpf(FINISH_SUB_FOV, FINISH_KO_FOV, up)
-	var tall := lerpf(FINISH_SUB_TALL, FINISH_KO_TALL, up)
-	var width := sep + lerpf(FINISH_SUB_BODY, FINISH_KO_BODY, up)
+	var tall := lerpf(FINISH_SUB_TALL, lerpf(FINISH_PUSH_TALL, FINISH_KO_TALL, open), up)
+	var width := sep + lerpf(FINISH_SUB_BODY, lerpf(FINISH_PUSH_BODY, FINISH_KO_BODY, open), up)
 	var tv := tan(deg_to_rad(fov_e) * 0.5)
 	var d_end := maxf(FINISH_MIN_DIST, maxf(tall * 0.5 / tv, width * 0.5 / (tv * FINISH_ASPECT)))
-	var ly_e := lerpf(FINISH_SUB_LOOK, FINISH_KO_LOOK, up)
+	var ly_e := lerpf(FINISH_SUB_LOOK, lerpf(FINISH_PUSH_LOOK, FINISH_KO_LOOK, open), up)
 	var h_e := ly_e + d_end * lerpf(FINISH_SUB_PITCH, FINISH_KO_PITCH, up)
 	var ang_e := wrapf(_fin_angle0 + _fin_dir * orbit, -PI, PI)
 	# Stay inside the cage at the end when there is room; else film over the fence.

@@ -250,10 +250,12 @@ class_name CameraController extends Camera3D  # broadcast camera, port of src/wo
 ```
 
 Camera rules (header of `camera_controller.gd`): every shot parameter (angle, distance,
-height, look height, FOV) is a critically damped spring, no cuts. Grapple shots: clinch
+height, look height, FOV) is a critically damped spring, no cuts. Standing, a fighter fills a
+good half of the picture height; the camera backs off beyond 2.9 m of separation and when one
+fighter is nearer to it. `tools/qa/qa_camera.tscn` measures all this on whole fights. Grapple shots: clinch
 tighter and lower, takedown drops to the ground framing, guard / half guard / side control /
 mount a low 3/4 shot from the bottom fighter's head side, back and choke a front 3/4 shot.
-`play_finish` is a push-in and orbit in real time (update_camera divides by
+`play_finish` is a push-in and orbit in real time that opens again for the winner's raised arms (update_camera divides by
 `Engine.time_scale`, so the slow motion does not slow the camera); after a submission the
 seated shot opens to a standing one while the winner gets up. `ground_basis()` is frozen
 while the fighters are grounded and during the finish, then blends back, so the movement
@@ -351,7 +353,8 @@ sources (not downloaded) are in `assets/audio/CC0_SOURCES.md`.
 
 ```gdscript
 class_name FighterVisual extends Node3D
-#   setup(def: Dictionary) -> void    # build/instance the character, tint shorts/gloves/skin per appearance
+#   setup(def: Dictionary, corner := &"") -> void    # build/instance the character; shorts and glove straps
+#     get the colour of the corner (gear.gdshader), def.second_look = the second outfit of a mirror match
 #   update_visual(delta: float, loco_forward: float, loco_right: float, anim: CombatAnimState) -> void
 class_name GrapplePoses extends RefCounted  # Phase 5 key poses (clinch, takedowns, ground, strikes, RNC)
 #   driven only by the Phase 5 CombatAnimState fields; owned by FighterAnimator (`grapples`)
