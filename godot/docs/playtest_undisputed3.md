@@ -110,13 +110,15 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 
 20. **Kamera im Stand zu weit weg. [gespielt]** Die Kämpfer füllen nur etwa ein Drittel der Bildhöhe,
     viel Bild geht an leere Matte. Treffer und Gesichter gehen unter. Am Boden ist die Nähe gut.
+    **Behoben:** Im Stand füllt ein Kämpfer jetzt gut die Hälfte der Bildhöhe, die Bodenkamera ist gleich.
 21. **Kein Ringrichter. [Code]** Trennung, Abbruch und Aufstehen passieren ohne sichtbare Figur.
 22. **Keine Spuren des Kampfes. [Code]** Keine Cuts, Schwellungen, Blut oder zunehmender Schweiß.
     Nach 27 Treffern sieht der Kämpfer aus wie am Anfang.
 23. **Hosenfarbe widerspricht der Ecke. [gespielt]** Der blaue Wrestler in der roten Ecke gegen den roten
-    Striker in der blauen Ecke ist direkt verwirrend.
+    Striker in der blauen Ecke ist direkt verwirrend. **Behoben:** Die Hose hat immer die Eckfarbe.
 24. **Spiegelkampf nicht unterscheidbar. [gespielt]** Striker gegen Striker heißt zweimal gleicher Name und
-    gleiche rote Hose, und das ist die Voreinstellung. Zweitfarbe nötig.
+    gleiche rote Hose, und das ist die Voreinstellung. Zweitfarbe nötig. **Behoben:** Der Blaue hat dann andere Haare,
+    weiße Handschuhe, helle Streifen und heißt "Blue Viper".
 25. **Wiederholung fehlt. [Code]** Zeitlupe gibt es, aber kein Replay des KOs aus anderen Winkeln.
 26. **Kein Rahmenprogramm. [Code]** Einmarsch, Vorstellung, Blickduell, Kommentar und Urteilsverkündung fehlen.
 

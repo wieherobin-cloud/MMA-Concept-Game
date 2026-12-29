@@ -1006,7 +1006,7 @@ func _build_corner(corner: int) -> PanelContainer:
 		b.add_theme_stylebox_override(&"hover_pressed", sel)
 		_card_styles[corner].append([normal, sel])
 		var swatch := ColorRect.new()
-		swatch.color = (def.appearance as Dictionary).shorts
+		swatch.color = accent  # the shorts have the colour of the corner
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		swatch.anchor_top = 1.0
 		swatch.anchor_bottom = 1.0
@@ -1369,7 +1369,7 @@ func _fill_results(stats: Dictionary) -> void:
 	var rid: StringName = stats.get("red_id", red_id)
 	var bid: StringName = stats.get("blue_id", blue_id)
 	var rdef: Dictionary = FighterAttributes.ARCHETYPES.get(rid, {})
-	var bdef: Dictionary = FighterAttributes.ARCHETYPES.get(bid, {})
+	var bdef: Dictionary = FighterAttributes.for_corner(bid, &"blue", rid) if FighterAttributes.ARCHETYPES.has(bid) else {}
 	# Full names with nickname, like the FightBanner result line.
 	var rname: String = stats.get("red_name", String(rdef.get("name", "Red")))
 	var bname: String = stats.get("blue_name", String(bdef.get("name", "Blue")))
