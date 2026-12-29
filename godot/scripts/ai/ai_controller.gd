@@ -582,6 +582,11 @@ func _winded(s: FighterCombatState) -> bool:
 
 
 ## React to the opponent's strikes as it perceives them.
+## Chance to answer a blocked or missed strike, by level and style.
+func _counter_chance() -> float:
+	return float(params.counter) * (float(style.counter_hard) if level == AIStyles.Level.HARD else 1.0)
+
+
 ## Made a strike miss: answer inside the counter window.
 func _counter_window(s: FighterCombatState, d: float) -> void:
 	if s.counter_window <= 0.0:
@@ -590,7 +595,7 @@ func _counter_window(s: FighterCombatState, d: float) -> void:
 	if _window_seen:
 		return
 	_window_seen = true
-	if _rng.randf() >= maxf(float(params.counter), float(params.read) * 0.7) or _winded(s):
+	if _rng.randf() >= maxf(_counter_chance(), float(params.read) * 0.7) or _winded(s):
 		return
 	var k := _rng.randi() % _counter_combos.size()
 	if d > AIStyles.reach((style.counters as Array)[k], false):
@@ -614,7 +619,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 			_block_timer = 0.0
 			_evade_timer = 0.0
 			if s.strike == &"" and state != &"defend" and not DamageSystem.incapacitated(s) and not _winded(s) \
-					and _rng.randf() < maxf(float(params.counter), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
+					and _rng.randf() < maxf(_counter_chance(), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
 				var k := _rng.randi() % _counter_combos.size()
 				var c: StringName = (style.counters as Array)[k]
 				if d <= AIStyles.reach(c, false):
