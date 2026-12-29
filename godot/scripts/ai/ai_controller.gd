@@ -57,6 +57,8 @@ const FENCE_NEAR := 1.6
 const FENCE_CLINCH := 3.0
 const DIVE_GO := 1.85
 const DIVE_DESIRED := 1.2
+## Share of the wish to grab the neck of a shooter while his shot still comes in.
+const NECK_EARLY_MUL := 0.4
 const PLAN_TIMEOUT := 1.3
 ## An announced shoot (level `tell`) ducks this long before it starts.
 const TELL_DUCK := 0.3
@@ -144,6 +146,7 @@ var _g_cover := false
 var _g_pushes := false
 var _opp_fence := INF
 ## A perceived shoot / trip already judged (sprawl or not).
+var _seen_stuffed := false
 var _seen_takedown := false
 var _seen_gact: StringName = &""
 var _seen_gtime := 0.0
@@ -217,6 +220,7 @@ func reset(seed: int) -> void:
 	_g_block_timer = 0.0
 	_g_cover = false
 	_seen_takedown = false
+	_seen_stuffed = false
 	_seen_gact = &""
 	_seen_gtime = 0.0
 	_dive_rolled = false
@@ -724,6 +728,22 @@ func _shoot_behind_combo(s: FighterCombatState, d: float) -> void:
 		_set_plan(&"shoot")
 
 
+## Standing guillotine against a shot, as often as the style and the level like it.
+func _takes_neck(cmd: CombatCommands, s: FighterCombatState, d: float, busy: bool, mul: float) -> bool:
+	if busy or DamageSystem.incapacitated(s) or d > GrappleData.NECK_RANGE or _choke_cd > 0.0 \
+			or s.stamina < float(style.stamina_reserve) + GrappleData.NECK_COST:
+		return false
+	var chance := float(style.bottom.neck) * float(params.finish) * mul
+	if chance <= 0.0 or _rng.randf() >= chance:
+		return false
+	cmd.grapple = &"advance"
+	cmd.strike = &""
+	grapple_plan = &""
+	_set_state(&"outside")
+	_combo_len = 0
+	return true
+
+
 ## Standing grapple logic: sprawl, plans (shoot after a hit, dive), and starting a plan.
 func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterCombatState, p: int,
 		d: float, opp_down: bool) -> void:
@@ -742,8 +762,18 @@ func _free_grapple(dt: float, cmd: CombatCommands, opp: Variant, s: FighterComba
 				_set_state(&"outside")
 				_combo_len = 0
 				return
+			# Too late to sprawl: goes for the neck.
+			if _running(os, &"shoot") and _takes_neck(cmd, s, d, busy, NECK_EARLY_MUL):
+				return
 	else:
 		_seen_takedown = false
+	if _pgact[p] == &"stuffed":
+		if not _seen_stuffed and not busy:
+			_seen_stuffed = true
+			if _running(os, &"stuffed") and _takes_neck(cmd, s, d, busy, 1.0):
+				return
+	else:
+		_seen_stuffed = false
 
 	# Shoot after eating a clean hit.
 	var new_hit := s.last_hit_age <= 0.0 and _prev_hit_age > 0.0 and s.last_hit_zone != &"" \
@@ -1094,7 +1124,7 @@ func _fight_submission(dt: float, cmd: CombatCommands, s: FighterCombatState) ->
 
 func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: FighterCombatState, gs: StringName, p: int) -> void:
 	_watch_submission(s)
-	if s.g_choke > 0.0 and GrappleData.sub_role(gs) == &"bottom":
+	if s.g_choke > 0.0 and s.g_action != &"choking":
 		_fight_submission(dt, cmd, s)
 		return
 	if _g_busy(s):
@@ -1153,10 +1183,13 @@ func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: Fighte
 		adv *= 1.0 + iq
 	# The submission of this position, as often as the style likes it.
 	var sb := 0.0
-	if t.subs.has(gs) and _choke_cd <= 0.0 and s.stamina >= maxf(choke_min, reserve + GrappleData.ACTION_COST):
-		sb = float(t.subs[gs]) * float(params.finish) * _fresh(s, reserve) * (2.0 if weak else 1.0)
+	var likes: float = float(t.ankle) if gs == &"guard" else float(t.subs.get(gs, 0.0))
+	if likes > 0.0 and _choke_cd <= 0.0 and s.stamina >= maxf(choke_min, reserve + GrappleData.ACTION_COST):
+		sb = likes * float(params.finish) * _fresh(s, reserve) * (2.0 if weak else 1.0)
 		if sb > 0.0 and _rng.randf() * (sb + adv + gnp + float(t.standup) + float(t.idle)) < sb:
 			cmd.grapple = &"takedown"
+			if gs == &"mount" and _rng.randf() < float(t.armbar):
+				cmd.grapple_dir = GrappleData.RIGHT
 			return
 	var k := _pick3(adv, gnp, t.standup, t.idle)
 	if (counter or punish) and adv + gnp > 0.0:
@@ -1184,7 +1217,7 @@ func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: Fighte
 func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: StringName, p: int) -> void:
 	_watch_submission(s)
 	if s.g_choke > 0.0:
-		if GrappleData.sub_role(gs) == &"top":
+		if s.g_action != &"choking":
 			_fight_submission(dt, cmd, s)
 		return
 	_press_timer = float(params.reaction) * 0.5
@@ -1247,6 +1280,8 @@ func _bottom_step(dt: float, cmd: CombatCommands, s: FighterCombatState, gs: Str
 				return
 			r -= up
 			if r < neck:
-				cmd.grapple = &"advance"  # guillotine
+				cmd.grapple = &"advance"  # guillotine, or triangle
+				if _rng.randf() < float(b.triangle):
+					cmd.grapple_dir = GrappleData.RIGHT
 				return
 	cmd.block = _g_cover or _g_block_timer > 0.0

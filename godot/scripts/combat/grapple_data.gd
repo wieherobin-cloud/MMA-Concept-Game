@@ -291,7 +291,7 @@ const SUBS := {
 const MORE_SUBS := {
 	&"armbar": { id = &"armbar", state = &"mount", role = &"top", side = RIGHT, name = "Armbar", sink = -0.2, rate = 1.6, time = 2.2, recover = 1.1 },
 	&"triangle": { id = &"triangle", state = &"guard", role = &"bottom", side = RIGHT, name = "Triangle", sink = -0.15, rate = 1.15, time = 2.0, recover = 0.9 },
-	&"ankle_lock": { id = &"ankle_lock", state = &"guard", role = &"top", side = &"", name = "Ankle lock", sink = -0.2, rate = 1.45, time = 2.05, recover = 1.0 },
+	&"ankle_lock": { id = &"ankle_lock", state = &"guard", role = &"top", side = &"", name = "Ankle lock", sink = -0.2, rate = 1.45, time = 2.15, recover = 1.0 },
 }
 
 # The standing guillotine: the answer to a shot (advance while the shooter comes in, or once he is
