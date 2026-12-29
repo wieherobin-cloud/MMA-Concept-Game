@@ -428,6 +428,8 @@ func _physics_process(dt: float) -> void:
 		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
 		blue.commands.block = true
+	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
+	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 
 	# Combat before movement: strike state machines, stamina, guard, movement modifiers.
 	combat.pre_step(dt, red, blue)
@@ -558,8 +560,13 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held":
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held", &"turn":
 			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
+		&"cage":
+			hud.show_combat_event(e, att.corner)
+			camera.shake(0.2)
+			_crowd_hype = maxf(_crowd_hype, 0.4)
+			(pad2 if e.attacker == 0 else pad1).rumble(0.4, 0.3, 0.15)
 		&"denied":
 			hud.show_combat_event(e, att.corner)
 			if e.counter:
@@ -711,8 +718,10 @@ func _process(delta: float) -> void:
 	var top_corner: StringName = &""
 	if g.state != &"" and g.top >= 0:
 		top_corner = &"red" if g.top == 0 else &"blue"
+	if g.cage >= 0:
+		top_corner = &"blue" if g.cage == 0 else &"red"  # the one who presses
 	# Keep the meter full at the tap (the choke is released when the fight ends).
-	hud.update_grapple(g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
+	hud.update_grapple(&"cage" if g.cage >= 0 else g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
 	var hint: StringName = &""
 	if not ai_red and not combat.fight_over:
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
@@ -720,3 +729,27 @@ func _process(delta: float) -> void:
 	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over,
 			camera.unproject_position((red.position + blue.position) * 0.5 + Vector3(0.0, 0.3, 0.0)),
 			red.combat, blue.combat, (0 if ai_red else 1) | (2 if p2_manual else 0), delta)
+
+
+## Held push of each fighter in the clinch: on the screen and on the mat (_clinch_push), and how far
+## the stick has to turn (rad) to count as a new direction.
+const PUSH_NEW := 0.5
+var _push_stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+var _push_world: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+
+
+## Where fighter i pushes in the clinch (CombatCommands.push). The camera swings round to the side
+## of the pair as it turns: a player's direction stays the one it was on the mat when he pushed
+## the stick that way, otherwise holding it would lead the pair in a circle.
+func _clinch_push(i: int, f: Fighter, basis: PackedFloat32Array, player: bool) -> Vector2:
+	var world := Vector2(f.intent.x, f.intent.z)
+	if not player:
+		return world
+	if world == Vector2.ZERO or combat.grapple.state != &"clinch":
+		_push_stick[i] = Vector2.ZERO
+		return world
+	var stick := Vector2(world.x * basis[0] + world.y * basis[1], world.x * basis[2] + world.y * basis[3])
+	if _push_stick[i] == Vector2.ZERO or absf(stick.angle_to(_push_stick[i])) > PUSH_NEW:
+		_push_stick[i] = stick
+		_push_world[i] = world.normalized()
+	return _push_world[i] * world.length()

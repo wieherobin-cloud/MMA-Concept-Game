@@ -26,9 +26,61 @@ const BREAK_COST := 5.0
 const BREAK_COOLDOWN := 1.0
 ## Centre distance after a clinch break.
 const BREAK_DISTANCE := 1.0
-const CLINCH_MAX_TIME := 12.0
+## The referee separates them after CLINCH_IDLE_TIME without a clean hit, a turn or a new pin on
+## the fence, and in any case CLINCH_MAX_TIME after the clinch or the last change of grip.
+const CLINCH_IDLE_TIME := 12.0
+const CLINCH_MAX_TIME := 30.0
 ## Centre distance of the two fighters in the clinch.
 const CLINCH_DISTANCE := 0.6
+
+# --- Clinch: pushing and the cage (docs/clinch_kaefig.md) --------------------------
+## Speed (m/s) of the pair when one fighter of strength 1 pushes against nobody, and how fast it
+## gets there (1/s). Strength = PUSH_BASE + PUSH_MUL x att(wrestling), x PUSH_CONTROL with the
+## better grip, x PUSH_STRIKING during an own strike, x the legs that are left (StaminaSystem.MOVE).
+const PUSH_SPEED := 1.5
+const PUSH_RATE := 5.0
+const PUSH_BASE := 0.55
+const PUSH_MUL := 0.5
+const PUSH_CONTROL := 1.1
+const PUSH_STRIKING := 0.5
+## Pulling him along backwards is slower than driving forwards.
+const PULL_MUL := 0.55
+## The one who drives turns the pair until he pushes straight ahead (rad/s at full push).
+const PUSH_TURN := 2.2
+## Stamina per second for pushing, and for standing pinned while the other one leans in.
+const PUSH_DRAIN := 1.5
+const PINNED_DRAIN := 2.5
+## Distance (m) of a pinned fighter's centre from the fence, and from which on he is free again.
+const CAGE_GAP := 0.34
+const CAGE_FREE := 0.6
+## How squarely his back must face the fence to be pinned (cosine), and how fast he is squared up
+## to it then (1/s).
+const CAGE_ALIGN := 0.55
+const CAGE_SQUARE_RATE := 6.0
+## Push towards the fence that pins / that counts as leaning in.
+const CAGE_PRESS := 0.15
+## Along the fence the pair slides this much slower.
+const CAGE_SLIDE := 0.35
+## Strikes: the one pressing has the better base and the pinned head has nowhere to go.
+const PRESS_STRIKE_MUL := 1.2
+const PINNED_STRIKE_MUL := 0.85
+## Trip against / from the fence, break with the back on it.
+const PRESS_TRIP_BONUS := 0.12
+const PINNED_TRIP_PENALTY := 0.2
+const PINNED_BREAK_PENALTY := 0.2
+## Centre distance after a break at the fence.
+const CAGE_BREAK_DISTANCE := 0.8
+
+## Turn (left or right, blocked like the transitions on the ground): off the fence, the other one
+## ends up on it; away from the fence the held fighter takes over the better grip.
+## 0.55 + (clinch skill - opponent's) x 0.6, - TURN_PRESSED while he leans in.
+const TURN_TIME := 0.95
+const TURN_BASE := 0.55
+const TURN_MUL := 0.6
+const TURN_PRESSED := 0.12
+## The pair swings round this fast (rad/s), after rocking this far (rad) as the turn is set up.
+const SWING_RATE := 5.0
+const TURN_ROCK := 0.22
 
 # --- Takedowns ------------------------------------------------------------------
 const SHOOT_RANGE := 1.5
@@ -68,6 +120,10 @@ const SCRAMBLE_BASE := 0.5
 const SCRAMBLE_MUL := 1.0
 const DIVE_RANGE := 2.0
 const DIVE_TIME := 0.5
+## The one who dives covers the whole way himself: from further away it takes longer (mean speed, m/s).
+const DIVE_SPEED := 4.0
+## A fighter dived on while he is on his knees lands on his back, his hips this far behind (m).
+const DIVE_KNOCK_BACK := 0.5
 
 # --- Ground positions -----------------------------------------------------------
 const GROUND_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount", &"back"]
@@ -99,6 +155,7 @@ const DOWN := &"down"
 ## choice), a get-up goes up and a sweep down.
 const TRANSITIONS := {
 	&"advance": ADVANCE_TIME, &"escape": ESCAPE_TIME, &"sweep": SWEEP_TIME, &"getup": GETUP_TIME,
+	&"turn": TURN_TIME,
 }
 ## Length x (1.5 - 0.6 x skill), up to 25 % longer when tired (StaminaSystem.fatigue_level).
 const SKILL_TIME_BASE := 1.5
@@ -266,7 +323,8 @@ const _PUNCH_MAP := {
 
 
 static func is_transition(action: StringName) -> bool:
-	return action == &"advance" or action == &"escape" or action == &"sweep" or action == &"getup"
+	return action == &"advance" or action == &"escape" or action == &"sweep" or action == &"getup" \
+			or action == &"turn"
 
 
 static func is_ground_state(state: StringName) -> bool:

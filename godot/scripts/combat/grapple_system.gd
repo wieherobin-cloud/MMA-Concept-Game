@@ -20,6 +20,10 @@ extends RefCounted
 ## The outcome is shown at the end (`action_ok_of`). A press during the own transition follows
 ## up when it goes through.
 ##
+## The clinch: the held direction of both (CombatCommands.push) moves and turns the pair
+## (_move_clinch). Whoever is pushed with his back against the fence is pinned there (`cage`)
+## until he turns the other one round (&"turn", a transition), pushes his way out or gets away.
+##
 ## Deterministic: every roll comes from the seeded RandomNumberGenerator (reset(seed)).
 ## Test hook: force_roll >= 0 replaces the random number (0 = always succeeds, 0.99 = always
 ## fails, since chances are clamped to [0.05, 0.95]). No allocations per step.
@@ -46,6 +50,15 @@ var choke_active: bool = false
 var choke_cooldown: float = 0.0
 ## Seconds on the ground without a landed strike or position change.
 var stall_time: float = 0.0
+## Clinch: the fighter pinned against the fence, -1 none, and the fence panel (0..7) he is on.
+var cage: int = -1
+var _panel: int = -1
+## Velocity of the pair, what is left of a turn (rad, signed) and the push of each fighter in this step.
+var _vel := Vector2.ZERO
+var _swing: float = 0.0
+## How far the pair is rocked to the side by a turn that is being set up (rad, signed).
+var _rock: float = 0.0
+var _push: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 ## Index of the fighter who tapped, -1 none.
 var tapped: int = -1
 var cage_inradius: float = GrappleData.CAGE_INRADIUS
@@ -70,6 +83,8 @@ var _flip: bool = false
 var _takedown_len: float = GrappleData.TAKEDOWN_TIME
 var _landing: StringName = &""
 var _slam: bool = false
+## The takedown began at the fence: the pair slides off it evenly to have room to fall.
+var _slide: bool = false
 var _post_fight: float = 0.0
 ## Loser frozen in its last grapple pose after a finish on the ground (-1 none).
 var _frozen: int = -1
@@ -107,10 +122,14 @@ var _sweep_cd := PackedFloat64Array([0.0, 0.0])
 ## decided from it, so the order in which the two commands are read does not matter.
 var _was_shooting: Array[bool] = [false, false]
 var _was_tripping: Array[bool] = [false, false]
+## Where the body of a downed fighter is.
+var _proxy := HurtProxy.new()
 # Layout poses and stand-up targets.
 var _px := PackedFloat64Array([0.0, 0.0])
 var _pz := PackedFloat64Array([0.0, 0.0])
 var _pyaw := PackedFloat64Array([0.0, 0.0])
+## Velocity of each fighter in the clinch, for his feet.
+var _walk: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 var _sx := PackedFloat64Array([0.0, 0.0])
 var _sz := PackedFloat64Array([0.0, 0.0])
 var _syaw := PackedFloat64Array([0.0, 0.0])
@@ -151,6 +170,8 @@ func reset(seed: int) -> void:
 	choke_active = false
 	choke_cooldown = 0.0
 	stall_time = 0.0
+	_leave_clinch()
+	_slide = false
 	tapped = -1
 	last_chance = 0.0
 	force_roll = -1.0
@@ -180,6 +201,13 @@ func active() -> bool:
 ## Any grapple state except the standing clinch.
 func on_ground() -> bool:
 	return state != &"" and state != &"clinch"
+
+
+## Clinch at the fence, seen by fighter i: &"pressing", &"pinned" or &"".
+func cage_of(i: int) -> StringName:
+	if cage < 0:
+		return &""
+	return &"pinned" if i == cage else &"pressing"
 
 
 func role_of(i: int) -> StringName:
@@ -244,7 +272,7 @@ func guard_override(i: int, block_held: bool) -> int:
 			return 0
 		return -1
 	if state == &"clinch":
-		return 0 if id != &"" else -1
+		return 0 if id != &"" or _deny[i] != &"" else -1
 	if not GrappleData.is_ground_state(state) or i == top:
 		return 0
 	if GrappleData.is_transition(id) or id == &"g_up_punch":
@@ -308,6 +336,22 @@ static func break_chance(me: Dictionary, opp: Dictionary, held: bool) -> float:
 	return c - GrappleData.BREAK_HELD_PENALTY if held else c
 
 
+## Skill 0..1 in the fight for position in the clinch.
+static func clinch_skill(attrs: Dictionary) -> float:
+	return 0.5 * (att(attrs, &"wrestling") + att(attrs, &"takedown_defense"))
+
+
+static func turn_chance(me: Dictionary, opp: Dictionary, pressed: bool) -> float:
+	var c := GrappleData.TURN_BASE + (clinch_skill(me) - clinch_skill(opp)) * GrappleData.TURN_MUL
+	return c - GrappleData.TURN_PRESSED if pressed else c
+
+
+## How hard a fighter can push in the clinch.
+static func push_strength(attrs: Dictionary, stamina: float, control: bool) -> float:
+	return (GrappleData.PUSH_BASE + GrappleData.PUSH_MUL * att(attrs, &"wrestling")) \
+			* (GrappleData.PUSH_CONTROL if control else 1.0) * StaminaSystem.curve(StaminaSystem.MOVE, stamina)
+
+
 ## Shoot / trip chance before the sprawl multiplier and the trip's control bonus.
 static func takedown_chance(me: Dictionary, opp: Dictionary, opp_hurt: bool, opp_stamina_frac: float,
 		own_stamina_frac: float) -> float:
@@ -336,6 +380,8 @@ static func transition_time(id: StringName, attrs: Dictionary, stamina: float) -
 		skill = top_skill(attrs)
 	elif id == &"getup":
 		skill = att(attrs, &"takedown_defense")
+	elif id == &"turn":
+		skill = clinch_skill(attrs)
 	return float(GrappleData.TRANSITIONS[id]) \
 			* (GrappleData.SKILL_TIME_BASE - GrappleData.SKILL_TIME_MUL * skill) \
 			* (1.0 + GrappleData.FATIGUE_TIME * StaminaSystem.fatigue_level(stamina))
@@ -467,7 +513,8 @@ func _update_deny(i: int, dt: float) -> void:
 	var d: StringName = &""
 	var s: FighterCombatState = _c[i].combat
 	var cmd: CombatCommands = _c[i].commands
-	if cmd.deny != &"" and GrappleData.is_ground_state(state) and not fight_over and not choke_active \
+	var side := cmd.deny == GrappleData.LEFT or cmd.deny == GrappleData.RIGHT
+	if cmd.deny != &"" and (GrappleData.is_ground_state(state) or (state == &"clinch" and side)) and not fight_over and not choke_active \
 			and (_act[i] == &"" or _act_done[i]) and _recover[i] <= 0.0 \
 			and s.stamina >= GrappleData.DENY_MIN_STAMINA and not DamageSystem.incapacitated(s):
 		d = cmd.deny
@@ -516,7 +563,7 @@ func _commands(i: int, g: StringName, dir: StringName) -> void:
 	if g == &"" and strike == &"":
 		return
 	if state == &"clinch":
-		_clinch_command(i, g, strike)
+		_clinch_command(i, g, strike, dir, follow_up)
 	elif GrappleData.is_ground_state(state):
 		_ground_command(i, g, strike, cmd.body_level, dir, follow_up)
 
@@ -553,16 +600,20 @@ func _free_command(i: int, g: StringName) -> bool:
 		if os.down_state != &"down" or os.ko or DamageSystem.incapacitated(s) or s.strike != &"" \
 				or dist > GrappleData.DIVE_RANGE:
 			return false
+		var spot := _lying_at(1 - i, _c[i].movement)
 		# The downed fighter is now in the grapple and no longer counts as down.
 		os.down_state = &""
 		os.down_timer = 0.0
 		os.prev_down_timer = 0.0
 		os.down_duration = 0.0
 		_enter_grapple(&"takedown", i, 1 - i)
-		_takedown_len = GrappleData.DIVE_TIME
+		_anchor_on_the_mat(1 - i, spot)
 		_landing = &"side_control"
 		_slam = false
 		_start(i, &"dive", GrappleData.DIVE_TIME, _dt)
+		_target(i)
+		_takedown_len = maxf(GrappleData.DIVE_TIME, Vector2(_tgx - _px[i], _tgz - _pz[i]).length() / GrappleData.DIVE_SPEED)
+		_act_len[i] = _takedown_len
 		_emit(&"takedown", i, &"side_control")
 		return true
 	return false
@@ -573,8 +624,9 @@ func _can_start_standing(s: FighterCombatState, os: FighterCombatState) -> bool:
 			and not DamageSystem.incapacitated(s) and os.down_state == &""
 
 
-func _clinch_command(i: int, g: StringName, strike: StringName) -> void:
-	if _act[i] != &"":
+func _clinch_command(i: int, g: StringName, strike: StringName, dir: StringName, follow_up: bool) -> void:
+	if _act[i] != &"" or _recover[i] > 0.0 or _swing != 0.0:
+		_keep_press(i, g, dir)
 		return
 	var s: FighterCombatState = _c[i].combat
 	if g == &"clinch":
@@ -590,6 +642,10 @@ func _clinch_command(i: int, g: StringName, strike: StringName) -> void:
 			return
 		_start(i, &"trip", GrappleData.TRIP_TIME, _dt)
 		_spend(s, GrappleData.TRIP_COST)
+	elif g == &"advance":
+		# (With the better grip and away from the fence there is nothing to gain.)
+		if i == cage or i != top:
+			_start_transition(i, &"turn", dir, follow_up)
 	elif g == &"" and strike != &"":
 		_start_strike(i, GrappleData.map_strike(state, role_of(i), strike))
 
@@ -706,12 +762,15 @@ func _transition_chance(i: int) -> float:
 			c = sweep_chance(me, opp, state == &"guard")
 		&"getup":
 			c = getup_chance(me, opp)
+		&"turn":
+			c = turn_chance(me, opp, i == cage and _leans_in(1 - i))
 	if _act_wrong[i]:
 		c += GrappleData.WRONG_SIDE_BONUS
 	if _act_busy[i]:
 		c += GrappleData.BUSY_BONUS
 	if _act_counter[i]:
 		c += GrappleData.COUNTER_BONUS
+	c *= StaminaSystem.curve(StaminaSystem.BURST, _c[i].combat.stamina)
 	return clampf(c, GrappleData.CHANCE_MIN, GrappleData.CHANCE_MAX)
 
 
@@ -801,6 +860,7 @@ func post_step(dt: float, a: Variant, b: Variant) -> void:
 	else:
 		_resolve_action(0)
 		_resolve_action(1)
+	_step_clinch(dt)
 	_step_pair(dt)
 	if fight_over and _frozen < 0 and (GrappleData.is_ground_state(state) or state == &"takedown"):
 		_post_fight += dt
@@ -851,6 +911,8 @@ func _resolve_action(i: int) -> void:
 			var c2 := _takedown_chance(i)
 			if i == top:
 				c2 += GrappleData.TRIP_CONTROL_BONUS
+			if cage >= 0:
+				c2 += -GrappleData.PINNED_TRIP_PENALTY if i == cage else GrappleData.PRESS_TRIP_BONUS
 			if _act_flag[i]:
 				c2 *= GrappleData.SPRAWL_MUL
 			var ok2 := _roll(c2)
@@ -860,7 +922,8 @@ func _resolve_action(i: int) -> void:
 			else:
 				_stuff(i, GrappleData.TRIP_STUFFED_TIME, 0.0)
 		&"break":
-			var ok3 := _roll(break_chance(me.attributes, opp.attributes, i != top))
+			var ok3 := _roll(break_chance(me.attributes, opp.attributes, i != top) \
+					- (GrappleData.PINNED_BREAK_PENALTY if i == cage else 0.0))
 			_break_cd[i] = GrappleData.BREAK_COOLDOWN
 			_finish(i, ok3)
 			if ok3:
@@ -899,6 +962,11 @@ func _resolve_action(i: int) -> void:
 				s.ground_hurt = 0
 				_emit(&"standup", i, &"")
 				_begin_standup()
+		&"turn":
+			var ok9 := _act_through[i]
+			_finish(i, ok9)
+			if ok9:
+				_turn(i)
 		&"standup":
 			_finish(i, true)
 			_emit(&"standup", i, &"")
@@ -928,7 +996,8 @@ func _takedown_chance(i: int) -> float:
 	var os: FighterCombatState = _c[1 - i].combat
 	var opp_hurt := os.rocked or os.body_hurt > 0.0
 	return takedown_chance(_c[i].attributes, _c[1 - i].attributes, opp_hurt,
-			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina))
+			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina)) \
+			* StaminaSystem.curve(StaminaSystem.BURST, s.stamina)
 
 
 func _resolve_strike(i: int, id: StringName) -> void:
@@ -958,18 +1027,21 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var zone: StringName = d.zone
 	var base: float = d.damage
 	var damage := base * FighterAttributes.attribute_modifier(float(att_c.attributes.punch_power)) \
-			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.curve(StaminaSystem.POWER, s.stamina) \
 			* float(GrappleData.POSITION_STRIKE_MUL.get(state, 1.0))
+	if cage >= 0:
+		damage *= GrappleData.PINNED_STRIKE_MUL if i == cage else GrappleData.PRESS_STRIKE_MUL
 	if j != top and (state == &"guard" or state == &"half_guard"):
 		damage *= guard_strike_factor(dfd.attributes)
 	var blocked := false
 	var stamina_damage := 0.0
+	var full_damage := damage
 	if state == &"clinch":
 		var striking := GrappleData.STRIKES.has(da) and not _act_done[j]
 		if ds.guard >= GrappleData.COVER_THRESHOLD and not striking:
 			blocked = true
 			damage *= GrappleData.CLINCH_BLOCK_MUL
-			stamina_damage = base * DefenseSystem.BLOCK_STAMINA_MUL
+			stamina_damage = full_damage * DefenseSystem.BLOCK_STAMINA_MUL
 	elif j != top and zone == &"head" and ds.guard >= GrappleData.COVER_THRESHOLD:
 		blocked = true
 		damage *= GrappleData.COVER_HEAD_MUL
@@ -981,10 +1053,10 @@ func _land_strike(i: int, d: Dictionary) -> void:
 		h.head = maxf(0.0, h.head - damage)
 	else:
 		h.body = maxf(0.0, h.body - damage)
-	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
-	if blocked:
-		ds.regen_delay = StaminaSystem.REGEN_DELAY
-	else:
+	StaminaSystem.drain(ds, stamina_damage, full_damage)
+	if blocked and StaminaSystem.is_hard(full_damage):
+		ds.regen_delay = maxf(ds.regen_delay, StaminaSystem.REGEN_DELAY)
+	if not blocked:
 		stall_time = 0.0  # covered or blocked hits do not count: a turtled bottom gets stood up
 
 	# Hit reaction (same fields as standing strikes).
@@ -1007,9 +1079,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	e.stamina_damage = stamina_damage
 	e.position = _impact_point(j, zone)
 	var grounded := state != &"clinch"
-	# Covered hits on the ground still go through DamageSystem with the reduced damage (daze,
-	# KO at 0 head health); a blocked clinch strike only can knock out an empty head.
-	if blocked and not (grounded or h.head <= 0.0):
+	# Covered hits on the ground still go through DamageSystem with the reduced damage (daze).
+	if blocked and not grounded:
 		return
 	# A clean hit interrupts the defender's own grapple strike before it lands.
 	if not blocked and GrappleData.STRIKES.has(da) and not _act_flag[j] and not _act_done[j]:
@@ -1069,7 +1140,8 @@ func _step_pair(dt: float) -> void:
 		var bc: CombatCommands = _c[1 - t].commands
 		# Hand fighting (pre_step) may already have broken it this step.
 		if choke > 0.0:
-			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) * dt
+			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) \
+					* StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * dt
 			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * dt)
 			ts.regen_delay = StaminaSystem.REGEN_DELAY
 		if choke >= 1.0:
@@ -1197,7 +1269,10 @@ func _begin_takedown(t: int) -> void:
 	var wrestling: float = _c[t].attributes.wrestling
 	var guard_skill: float = _c[1 - t].attributes.ground_control
 	var landing := &"half_guard" if wrestling - guard_skill >= GrappleData.HALF_GUARD_MARGIN else &"guard"
+	var tight := state == &"clinch" and _clamp_in_cage(anchor_x, anchor_z, GrappleData.ANCHOR_FENCE_MARGIN) \
+			.distance_to(Vector2(anchor_x, anchor_z)) > 0.05
 	_enter_grapple(&"takedown", t, 1 - t)
+	_slide = tight
 	_takedown_len = GrappleData.TAKEDOWN_TIME
 	_landing = landing
 	_slam = true
@@ -1240,7 +1315,7 @@ func _end_standup() -> void:
 	_set_state(&"", -1)
 
 
-## Clinch break: separate to BREAK_DISTANCE, facing each other, back to free.
+## Clinch break: separate to BREAK_DISTANCE (at the fence CAGE_BREAK_DISTANCE), facing each other, back to free.
 func _separate() -> void:
 	var held := 1 - top
 	var ctl := top
@@ -1255,8 +1330,8 @@ func _separate() -> void:
 	else:
 		dx /= length
 		dz /= length
-	var p := _clamp_in_cage(mx, mz, GrappleData.BREAK_DISTANCE * 0.5 + FighterMovement.BODY_RADIUS)
-	var half := GrappleData.BREAK_DISTANCE * 0.5
+	var half := (GrappleData.CAGE_BREAK_DISTANCE if cage >= 0 else GrappleData.BREAK_DISTANCE) * 0.5
+	var p := _clamp_in_cage(mx, mz, half + FighterMovement.BODY_RADIUS)
 	_px[held] = p.x - dx * half
 	_pz[held] = p.y - dz * half
 	_pyaw[held] = atan2(dx, dz)
@@ -1266,6 +1341,184 @@ func _separate() -> void:
 	_write_pose(0)
 	_write_pose(1)
 	_set_state(&"", -1)
+
+
+# ------------------------------------------------------------------------------
+# The clinch in motion
+
+func _leave_clinch() -> void:
+	cage = -1
+	_panel = -1
+	_vel = Vector2.ZERO
+	_swing = 0.0
+	_rock = 0.0
+	_push[0] = Vector2.ZERO
+	_push[1] = Vector2.ZERO
+
+
+## Fighter i got through with his turn: he has the better grip now, and off the fence the pair
+## swings round so that the other one ends up on it.
+func _turn(i: int) -> void:
+	var at_cage := i == cage
+	var dir := 1.0 if _act_dir[i] == GrappleData.LEFT else -1.0
+	if i != top:
+		# Same places, other roles: the anchor is the held fighter.
+		var fwd := Vector2(sin(anchor_yaw), cos(anchor_yaw)) * GrappleData.CLINCH_DISTANCE
+		anchor_x += fwd.x
+		anchor_z += fwd.y
+		anchor_yaw = FighterMovement.wrap_angle(anchor_yaw + PI)
+		_set_state(&"clinch", i)
+	stall_time = 0.0
+	if at_cage:
+		cage = -1
+		_vel = Vector2.ZERO
+		_swing = PI * dir
+	_emit(&"turn", i, &"cage" if at_cage else &"clinch")
+
+
+## The push fighter i puts into the pair in this step (his strength along the held direction).
+func _push_of(i: int) -> Vector2:
+	var cmd: CombatCommands = _c[i].commands
+	var s: FighterCombatState = _c[i].combat
+	var id := _act[i] if not _act_done[i] else &""
+	if cmd.push == Vector2.ZERO or fight_over or _swing != 0.0 or _recover[i] > 0.0 or _deny[i] != &"" \
+			or DamageSystem.incapacitated(s) or (id != &"" and not GrappleData.STRIKES.has(id)):
+		return Vector2.ZERO
+	return cmd.push.limit_length(1.0) * push_strength(_c[i].attributes, s.stamina, i == top) \
+			* (GrappleData.PUSH_STRIKING if id != &"" else 1.0)
+
+
+## Fighter i pushes the pinned opponent into the fence.
+func _leans_in(i: int) -> bool:
+	return cage == 1 - i and _push[i].dot(Vector2(_nx[_panel], _nz[_panel])) >= GrappleData.CAGE_PRESS
+
+
+func _step_clinch(dt: float) -> void:
+	if state != &"clinch":
+		return
+	stall_time += dt
+	_move_clinch(dt)
+	if stall_time >= GrappleData.CLINCH_IDLE_TIME - 1e-9 and not fight_over:
+		_emit(&"clinch_break", -1, &"")
+		_separate()
+
+
+## One step of the pair: pushes and turns it, keeps it inside the cage, pins and frees.
+func _move_clinch(dt: float) -> void:
+	var hx := anchor_x
+	var hz := anchor_z
+	var fwd := Vector2(sin(anchor_yaw), cos(anchor_yaw)) * GrappleData.CLINCH_DISTANCE
+	var tx := anchor_x + fwd.x
+	var tz := anchor_z + fwd.y
+	var yaw0 := anchor_yaw
+	var mid := Vector2(hx, hz) + fwd * 0.5
+	for i in 2:
+		_push[i] = _push_of(i)
+		if _push[i] != Vector2.ZERO:
+			_wear(_c[i].combat, GrappleData.PUSH_DRAIN * _push[i].length() * dt)
+	var net := _push[0] + _push[1]
+	# A turn announces itself: the pair is rocked to that side first.
+	var rock := 0.0
+	for i in 2:
+		if _act[i] == &"turn" and not _act_done[i]:
+			rock += (1.0 if _act_dir[i] == GrappleData.LEFT else -1.0) * GrappleData.TURN_ROCK \
+					* minf(1.0, _act_time[i] / (GrappleData.DENY_UNTIL * _act_len[i]))
+	rock = lerpf(_rock, rock, 1.0 - exp(-GrappleData.LAYOUT_RATE * dt))
+	anchor_yaw += rock - _rock
+	_rock = rock
+	if _swing != 0.0:
+		var a := minf(GrappleData.SWING_RATE * dt, absf(_swing)) * signf(_swing)
+		_swing = _swing - a if absf(_swing) - absf(a) > 1e-6 else 0.0
+		anchor_yaw += a
+		_vel = Vector2.ZERO
+	elif cage >= 0:
+		var n := Vector2(_nx[_panel], _nz[_panel])
+		if _leans_in(1 - cage):
+			_wear(_c[cage].combat, GrappleData.PINNED_DRAIN * dt)
+		# Along the fence it goes slowly, into it not at all.
+		var out := net.dot(n)
+		net = (net - n * out) * GrappleData.CAGE_SLIDE + n * minf(out, 0.0)
+		var want := atan2(-n.x, -n.y) + (0.0 if cage != top else PI) + _rock
+		anchor_yaw += FighterMovement.wrap_angle(want - anchor_yaw) * (1.0 - exp(-GrappleData.CAGE_SQUARE_RATE * dt))
+	elif net.length() > 0.05:
+		# Driven by the one who puts more into it; he turns to push straight ahead.
+		var lead := 0 if _push[0].dot(net) >= _push[1].dot(net) else 1
+		var face := anchor_yaw + (0.0 if lead != top else PI)
+		var off := FighterMovement.wrap_angle(atan2(net.x, net.y) - face)
+		if absf(off) > PI * 0.67:
+			net *= GrappleData.PULL_MUL  # straight back: he drags the other one along
+		else:
+			var turn := GrappleData.PUSH_TURN * minf(1.0, net.length()) * dt
+			anchor_yaw += clampf(off, -turn, turn)
+	_vel += (net * GrappleData.PUSH_SPEED - _vel) * (1.0 - exp(-GrappleData.PUSH_RATE * dt))
+	if _vel.length() < 0.01 and net == Vector2.ZERO:
+		_vel = Vector2.ZERO
+	mid += _vel * dt
+	anchor_yaw = FighterMovement.wrap_angle(anchor_yaw)
+	fwd = Vector2(sin(anchor_yaw), cos(anchor_yaw)) * GrappleData.CLINCH_DISTANCE
+	anchor_x = mid.x - fwd.x * 0.5
+	anchor_z = mid.y - fwd.y * 0.5
+	_clamp_pair()
+	_check_cage()
+	# The bodies go along at once; only what is left of the entry eases in (_write_layout).
+	var held := 1 - top
+	var dyaw := FighterMovement.wrap_angle(anchor_yaw - yaw0)
+	_carry(held, anchor_x - hx, anchor_z - hz, dyaw, dt)
+	_carry(top, anchor_x + fwd.x - tx, anchor_z + fwd.y - tz, dyaw, dt)
+
+
+func _carry(i: int, dx: float, dz: float, dyaw: float, dt: float) -> void:
+	_px[i] += dx
+	_pz[i] += dz
+	_pyaw[i] = FighterMovement.wrap_angle(_pyaw[i] + dyaw)
+	_walk[i] = Vector2(dx, dz) / maxf(dt, 1e-6)
+
+
+## Stamina lost by leaning on each other: it wears him down, but empties nobody.
+func _wear(s: FighterCombatState, amount: float) -> void:
+	s.stamina = maxf(minf(s.stamina, StaminaSystem.LIGHT_FLOOR), s.stamina - amount)
+	s.regen_delay = maxf(s.regen_delay, 2.0 * _dt)
+
+
+## Shifts the anchor so that both fighters of the clinch stay inside the cage.
+func _clamp_pair() -> void:
+	var fwd := Vector2(sin(anchor_yaw), cos(anchor_yaw)) * GrappleData.CLINCH_DISTANCE
+	var limit := cage_inradius - GrappleData.CAGE_GAP
+	for pass_i in 3:
+		for k in 8:
+			var d := anchor_x * _nx[k] + anchor_z * _nz[k]
+			d = maxf(d, d + fwd.x * _nx[k] + fwd.y * _nz[k])
+			if d > limit:
+				anchor_x -= _nx[k] * (d - limit)
+				anchor_z -= _nz[k] * (d - limit)
+
+
+## Pins the fighter who is pushed with his back against the fence, frees one who got off it.
+func _check_cage() -> void:
+	var fwd := Vector2(sin(anchor_yaw), cos(anchor_yaw))
+	if cage >= 0:
+		var at := Vector2(anchor_x, anchor_z) + (fwd * GrappleData.CLINCH_DISTANCE if cage == top else Vector2.ZERO)
+		if cage_inradius - (at.x * _nx[_panel] + at.y * _nz[_panel]) > GrappleData.CAGE_FREE:
+			cage = -1
+			_panel = -1
+		return
+	if _swing != 0.0:
+		return
+	var best := GrappleData.CAGE_ALIGN
+	for i in 2:
+		var face := fwd if i != top else -fwd
+		var at := Vector2(anchor_x, anchor_z) + (fwd * GrappleData.CLINCH_DISTANCE if i == top else Vector2.ZERO)
+		for k in 8:
+			var n := Vector2(_nx[k], _nz[k])
+			if cage_inradius - at.dot(n) > GrappleData.CAGE_GAP + 0.02 or _push[1 - i].dot(n) < GrappleData.CAGE_PRESS:
+				continue
+			if -face.dot(n) > best:
+				best = -face.dot(n)
+				cage = i
+				_panel = k
+	if cage >= 0:
+		stall_time = 0.0
+		_emit(&"cage", 1 - cage, &"")
 
 
 func _lunge(i: int, dt: float) -> void:
@@ -1309,8 +1562,50 @@ func _enter_grapple(new_state: StringName, new_top: int, bottom: int) -> void:
 		StrikeSystem.interrupt_strike(s)
 		s.queued = &""
 	anchor_yaw = FighterMovement.wrap_angle(_pyaw[bottom])
+	_slide = false
 	_set_anchor((_px[0] + _px[1]) * 0.5, (_pz[0] + _pz[1]) * 0.5)
+	if new_state == &"clinch":
+		# Standing they need no room to lie down: right where they are.
+		anchor_x = (_px[0] + _px[1]) * 0.5
+		anchor_z = (_pz[0] + _pz[1]) * 0.5
+		_clamp_pair()
 	_set_state(new_state, new_top)
+
+
+## Where downed fighter j lies: Vector3(x, z of his hips, the way his feet point). `m`: the
+## movement of the one who dives on him.
+func _lying_at(j: int, m: FighterMovement) -> Vector3:
+	var c: Variant = _c[j]
+	var o: FighterMovement = c.movement
+	var s: FighterCombatState = c.combat
+	if s.fall_kind == &"front" and s.last_hit_zone != &"body":
+		# On his knees, facing the attack: he is bowled over backwards.
+		return Vector3(o.x - sin(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.z - cos(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.yaw)
+	if not _proxy.evaluate(c):
+		return Vector3(o.x, o.z, o.yaw)
+	var b := _proxy.body
+	var hips := (b[HurtProxy.P_HIP_L] + b[HurtProxy.P_HIP_R]) * 0.5
+	var spine := hips - (b[HurtProxy.P_CHEST_L] + b[HurtProxy.P_CHEST_R]) * 0.5
+	var yaw := FighterMovement.wrap_angle(o.yaw + atan2(spine.x, spine.z))
+	hips *= float(c.height_scale)
+	var x := o.x + hips.x * cos(o.yaw) + hips.z * sin(o.yaw)
+	var z := o.z - hips.x * sin(o.yaw) + hips.z * cos(o.yaw)
+	if s.fall_kind == &"front":
+		# Curled up on his side he has to roll onto his back anyway: to the side on which his
+		# left side ends up towards the attacker (the layouts put the top there).
+		var off := FighterMovement.wrap_angle(yaw - atan2(m.x - x, m.z - z))
+		if off > 0.0:
+			yaw = FighterMovement.wrap_angle(yaw - off + (PI if off > PI * 0.5 else 0.0))
+	return Vector3(x, z, yaw)
+
+
+## The dive: the one on the mat stays where he lies and the other one covers the whole way.
+func _anchor_on_the_mat(j: int, spot: Vector3) -> void:
+	anchor_yaw = spot.z
+	_set_anchor(spot.x, spot.y)
+	_px[j] = anchor_x
+	_pz[j] = anchor_z
+	_pyaw[j] = anchor_yaw
 
 
 func _set_anchor(x: float, z: float) -> void:
@@ -1328,6 +1623,8 @@ func _set_state(new_state: StringName, new_top: int) -> void:
 	prev_state_time = 0.0
 	stall_time = 0.0
 	_post_fight = 0.0
+	if new_state != &"clinch" or prev_state != &"clinch":
+		_leave_clinch()
 	for i in 2:
 		# The fighter whose transition led here keeps his follow-up press.
 		if not (_act_done[i] and _act_ok[i]):
@@ -1347,15 +1644,34 @@ func _set_state(new_state: StringName, new_top: int) -> void:
 func _write_layout(dt: float) -> void:
 	if state == &"" and _frozen < 0:
 		return
-	var k := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
+	var ease := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
 	for i in 2:
 		if state == &"" and i != _frozen:
 			continue
 		_target(i)
+		var even := state == &"takedown" and (_slide or (i == top and _act[i] == &"dive"))
+		var k := _dive_step() if even else ease
 		_px[i] += (_tgx - _px[i]) * k
 		_pz[i] += (_tgz - _pz[i]) * k
 		_pyaw[i] = FighterMovement.wrap_angle(_pyaw[i] + FighterMovement.wrap_angle(_tgyaw - _pyaw[i]) * k)
 		_write_pose(i)
+		if state == &"clinch":
+			var m: FighterMovement = _c[i].movement
+			m.vx = _walk[i].x
+			m.vz = _walk[i].y
+
+
+## Share of the way still ahead of the diver that he covers in this step: the whole way,
+## evenly over the dive (easing towards the layout would throw him half of it at once).
+func _dive_step() -> float:
+	var s0 := _dive_way(prev_state_time / _takedown_len)
+	return (_dive_way(state_time / _takedown_len) - s0) / maxf(1.0 - s0, 1e-6)
+
+
+## Part of his way at progress u: drives off, flies, lands.
+static func _dive_way(u: float) -> float:
+	var v := clampf(u, 0.0, 1.0)
+	return v * v * (3.0 - 2.0 * v)
 
 
 func _write_pose(i: int) -> void:
@@ -1384,7 +1700,8 @@ func _target(i: int) -> void:
 		_tgz = anchor_z
 		_tgyaw = anchor_yaw
 		return
-	var l: Dictionary = GrappleData.LAYOUT[state]
+	# (A dive goes straight to the place beside the one who lies there.)
+	var l: Dictionary = GrappleData.LAYOUT[_landing if state == &"takedown" and _act[i] == &"dive" else state]
 	var fwd: float = l.fwd
 	var lat: float = l.lat
 	var yaw_off: float = l.yaw_off
@@ -1425,6 +1742,7 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 		s.g_deny = &""
 		s.g_counter = 0.0
 		s.g_recover = 0.0
+		s.g_cage = &""
 		return
 	s.g_state = state
 	s.g_role = role_of(i)
@@ -1442,6 +1760,7 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 	s.g_deny = _deny[i]
 	s.g_counter = _counter[i]
 	s.g_recover = _recover[i]
+	s.g_cage = cage_of(i)
 	s.g_landing = _landing if state == &"takedown" else &""
 	s.g_choke = choke
 	s.prev_g_choke = prev_choke
@@ -1496,8 +1815,7 @@ func _clear_action(i: int) -> void:
 
 
 static func _spend(s: FighterCombatState, amount: float) -> void:
-	s.stamina = maxf(0.0, s.stamina - amount)
-	s.regen_delay = StaminaSystem.REGEN_DELAY
+	StaminaSystem.spend(s, amount)
 
 
 func _roll(chance: float) -> bool:

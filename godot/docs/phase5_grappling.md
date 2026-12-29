@@ -90,7 +90,8 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Success: separate to 1.0 m centre distance (state `&""`). Fighters keep facing each other.
 - Failure: nothing. Cost: 5 stamina.
 - Each fighter can try again after `BREAK_COOLDOWN` 1.0 s.
-- `CLINCH_MAX_TIME` 12 s without a takedown: the referee separates them.
+- `CLINCH_IDLE_TIME` 12 s without a clean hit, a turn or a new pin on the fence (`CLINCH_MAX_TIME` 30 s per grip at most): the referee separates them.
+- Pushing, the fence and the turn (`&"advance"` in the clinch): [`clinch_kaefig.md`](clinch_kaefig.md).
 
 **Takedown – shoot** (`&"takedown"`, free):
 - Requirements: centre distance ≤ `SHOOT_RANGE` 1.5 m, otherwise as for the clinch.
@@ -100,7 +101,8 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - At the end of the shoot, if the centre distance is ≤ 0.8 m, roll chance `0.35 + (att(wrestling) - opp.att(takedown_defense)) * 0.9`, with these modifiers:
   - +0.3 if the opponent is rocked or body-hurt;
   - +0.15 × (1 - opp stamina / max);
-  - −0.15 × (1 - own stamina / max).
+  - −0.15 × (1 - own stamina / max);
+  - then × `StaminaSystem.BURST` of the own stamina (1 from 50 up, 0.9 at 25, 0.7 at 10, 0.4 at 0). Transitions on the ground use the same factor.
 - Success: state `&"takedown"` (shooter = top), then `&"half_guard"` if the shooter's wrestling − the defender's ground_control ≥ `HALF_GUARD_MARGIN` 10, otherwise `&"guard"`. The defender takes `SLAM_DAMAGE` 4 body and loses 8 stamina.
 - Failure (roll failed, out of range or sprawled): the shooter gets action `&"stuffed"` for `STUFFED_TIME` 0.7 s (cannot strike, block or move) and loses 10 extra stamina.
 - Cost: 12 stamina.
@@ -172,17 +174,18 @@ recovering.
 | `knee` | clinch | 0.25 | 0.3 | body | 7 | |
 | `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
 
-- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `fatigue_damage_factor` × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.5, half_guard 0.65, side_control 0.8, mount 1.05, back 0.75, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
+- **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `StaminaSystem.POWER` of the own stamina × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.5, half_guard 0.65, side_control 0.8, mount 1.05, back 0.75, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
 - **Stamina cost:** 3 per strike for the attacker.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
-- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO. If the defender's daze is ≥ the knockdown threshold, the hit also counts toward `ground_hurt`. At 3 such hits in a row without the bottom improving position, the referee stops the fight: `&"tko"`.
+- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount. Punches, up-punches and everything that lands on the cover are too light for it.
+- **Referee stoppage on the ground:** a hit counts toward `ground_hurt` if it does at least `GROUND_TKO_DAMAGE` (4), the defender does not cover up, and he is helpless: daze ≥ the knockdown threshold, or (head hits) head health at 0. At 3 such hits, none more than 3 s after the last and without the bottom improving position, the referee stops the fight: `&"tko"`.
 
 **Rear-naked choke** (`&"advance"` by top in `&"back"`):
 1. **Sink in:** action `&"choke_sink"` for `0.6 × (1.3 - 0.5 × att(submission_attack))` s (BJJ 0.49 s, wrestler 0.59 s). Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8 + (att(submission_attack) - 0.5) * 0.4`, −0.2 if the bottom held block during the sink.
 2. **Failure:** nothing happens. Choke cooldown 3 s.
 3. **Success:** the choke is locked (`choke_active`, `choke` = 0.15).
-   - `choke` rises by `0.13 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block.
+   - `choke` rises by `0.13 × (0.5 + att(submission_attack) × 0.6) × (1.3 - 0.6 × opp stamina / max)` per second, ×0.7 while the bottom holds block, × `StaminaSystem.GRIP` of the top's stamina (0.95 at 25, 0.5 at 0).
    - Each bottom `&"advance"` press (hand fighting) lowers it by `0.03 × (0.4 + att(submission_defense))` and costs the bottom 2 stamina.
    - The top loses 2 stamina per second while choking.
    - `choke ≥ 1` → **tap**: `fight_over`, `method = &"submission"`, winner = top.
