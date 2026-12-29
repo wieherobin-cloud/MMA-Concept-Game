@@ -689,9 +689,11 @@ func _style_aggression() -> float:
 	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
 
 
-## How often it looks for a takedown or a clinch.
+## How often it looks for a takedown or a clinch: more against somebody who only boxes the same way
+## (level's `exploit`).
 func _grapple_wish() -> float:
-	return float(params.grapple) * (float(style.grapple_hard) if level == AIStyles.Level.HARD else 1.0)
+	return float(params.grapple) * (float(style.grapple_hard) if level == AIStyles.Level.HARD else 1.0) \
+			* (1.0 + float(params.exploit) * mind.head_habit())
 
 
 ## Stamina it keeps back standing up.
@@ -701,7 +703,7 @@ func _reserve() -> float:
 
 ## Distance it keeps while not attacking.
 func _outside() -> float:
-	return minf(float(style.outside), float(params.stand_off))
+	return minf(float(style.outside_hard if level == AIStyles.Level.HARD else style.outside), float(params.stand_off))
 
 
 func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: OctagonBounds, d: float,
