@@ -21,7 +21,7 @@ Ziel: mehr als eine Aufgabe, auch von unten (Punkt 4 in [`playtest_undisputed3.m
   wirkt um denselben Faktor stärker. Geht der Griff daneben oder wird er gelöst, ist der Angreifer 0,6 bis 1,1 s aus dem Gleichgewicht. In der Zeit kann der andere weg.
 - Wer sich hektisch mit G aus der Side Control in die Guard befreit, startet nicht aus Versehen eine Guillotine.
 - **Guillotine im Stand:** G drücken, während sein Takedown kommt, oder besser erst nach dem eigenen Sprawl, wenn er
-  hängen bleibt (Hinweis „grab the neck“). Klappt es, sitzt der Arm um den Hals, beide fallen in die Guard und der Griff
+  hängen bleibt (Hinweis „HIS NECK IS OPEN!“). Klappt es, sitzt der Arm um den Hals, beide fallen in die Guard und der Griff
   ist sofort zu. Klappt es nicht, kommt der Takedown durch oder der andere löst sich. Sie kostet 6 Ausdauer.
 - Nach einer Guillotine oder Triangle steht der Sieger auf, der Verlierer bleibt auf den Knien.
 
