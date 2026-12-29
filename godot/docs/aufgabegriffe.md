@@ -84,6 +84,18 @@ Alle Unterschiede liegen innerhalb der Schwankung von etwa ±14 Punkten.
 
 Bei der Guillotine im Stand zählt die Messung nur die gelungenen Griffe.
 
+Noch einmal zusammen mit allen offenen KI-Änderungen (PRs 14, 16, 18 und Ellbogen im Clinch), je 432 ganze Kämpfe über
+drei Runden (`tests/balance_report.gd`, ai=16, seed=80000), ohne → mit den vier Griffen:
+
+| | Ende durch Aufgabe | Striker gewinnt | Wrestler gewinnt | BJJ gewinnt |
+|---|---|---|---|---|
+| Easy | 12 → 12 % | 73 → 73 % | 34 → 34 % | 42 → 42 % |
+| Normal | 10 → 17 % | 62 → 54 % | 38 → 38 % | 49 → 59 % |
+| Hard | 13 → 14 % | 31 → 33 % | 72 → 64 % | 47 → 53 % |
+
+Der BJJ-Kämpfer wird auf Normal und Hard eher etwas stärker. Bei 64 Kämpfen je Wert liegt das noch in der Schwankung
+(etwa ±17 Punkte).
+
 ## Messung der ersten drei Griffe
 
 432 Kämpfe KI gegen KI je Fassung, 48 pro Paarung und Schwierigkeit, gleiche Startwerte, vorher → jetzt:
