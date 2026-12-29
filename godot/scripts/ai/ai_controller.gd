@@ -632,11 +632,12 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 	var block_p := float(params.block) * float(style.block_mul)
 	var evade_p := float(params.evade) * float(style.evade_mul)
 	# A strike repeated over and over is read, not only reacted to.
-	# The same goes for one it has seen often lately, whatever came in between.
-	var habit := clampf((os.repeat_count - StrikeSystem.REPEAT_FREE) / 3.0, 0.0, 1.0) if os.repeat_id == st else 0.0
-	habit = maxf(habit, mind.habit(st))
+	# The same goes for one it has seen often lately, whatever came in between; only it does not know
+	# then that it comes next, so it defends and does not try to beat him to it.
+	var again := clampf((os.repeat_count - StrikeSystem.REPEAT_FREE) / 3.0, 0.0, 1.0) if os.repeat_id == st else 0.0
+	var habit := maxf(again, mind.habit(st))
 	var read := float(params.read) * habit
-	if habit > 0.5 and _rng.randf() < read * READ_ATTACK and not _winded(s):
+	if again > 0.5 and _rng.randf() < read * READ_ATTACK and not _winded(s):
 		# Read it completely: does not cover up but beats him to it.
 		if state == &"outside":
 			_pick_combo(false)

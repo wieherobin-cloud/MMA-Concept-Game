@@ -4,7 +4,7 @@ extends SceneTree
 ## ai=N: whole AI fights per pairing, corner and difficulty (default 8, 0 = none)
 ## bots=N: script players with one habit each against every AI (default 0)
 ## level=0|1|2 one difficulty only, seed=N first seed (default 100), out=PATH / part=K/N / read=A,B,...
-## like in balance_report.gd. off=situation,memory (or both) switches these parts of AIMind off.
+## like in balance_report.gd. habits=onetwo,... only these. off=situation,memory (or both) switches these parts of AIMind off.
 ##
 ## An attack = strikes with less than GAP s between them. The tables show
 ##   attacks    different attacks as if all were equally common (2 ^ entropy), per fighter and fight,
@@ -26,7 +26,7 @@ const SITUATIONS: Array[StringName] = [&"fence", &"tired", &"leg", &"body", &"gu
 
 
 func _init() -> void:
-	var opt := { ai = "8", bots = "0", level = "-1", seed = "100", out = "", part = "0/1", read = "", off = "" }
+	var opt := { ai = "8", bots = "0", level = "-1", seed = "100", out = "", part = "0/1", read = "", off = "", habits = "" }
 	for arg in OS.get_cmdline_user_args():
 		opt[arg.get_slice("=", 0)] = arg.get_slice("=", 1)
 	var rows: Array[Dictionary] = []
@@ -65,6 +65,8 @@ func _run(opt: Dictionary) -> Array[Dictionary]:
 						rows.append(_fight("ai", a, b, lv, int(opt.seed) + k))
 		for k in int(opt.bots):
 			for h in HABITS:
+				if opt.habits != "" and not (String(h) in String(opt.habits).split(",")):
+					continue
 				for b in IDS:
 					n += 1
 					if n % parts == part:
