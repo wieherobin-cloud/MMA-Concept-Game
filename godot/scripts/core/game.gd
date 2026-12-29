@@ -341,7 +341,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 
 
-
 ## Direction keys as CombatCommands.grapple_dir / deny (y up), &"" when none is held.
 static func _key_direction(x: float, y: float) -> StringName:
 	if x != 0.0:
