@@ -3,12 +3,16 @@ extends Camera3D
 ## Broadcast-style camera (originally a port of src/world/CameraController.ts).
 ##
 ## Free fight:
+## - Close: a fighter fills a good half of the picture height up to PULL_BACK_SEPARATION. The
+##   camera backs off when they are further apart, or when one of them is nearer to it than the
+##   other, so the nearer one keeps his feet in the picture.
 ## - Sits perpendicular to the fighter line (profile view of both fighters) and keeps the
-##   side it is on (hysteresis, no flipping).
+##   side it is on (hysteresis, no flipping). Small turns do not move it (FREE_ANGLE_SLACK).
 ## - The distance follows the separation through a critically damped spring, so zooming
 ##   in and out eases in and out instead of starting abruptly.
-## - Near the fence it swings to the arena-interior side so it never looks through the
-##   fence from outside.
+## - When the fight is far out on the camera's own side (MAX_OUTSIDE) it swings to the
+##   arena-interior side, so the near rail never crosses the fighters. Arena fades the near cage
+##   inside the picture (focus_half_width / focus_half_height).
 ##
 ## Grappling (set_grapple, call every frame before update_camera):
 ## - clinch: a slightly tighter, slightly lower shot.
@@ -21,7 +25,8 @@ extends Camera3D
 ## - Every parameter (angle, distance, height, look height, FOV) is a critically damped
 ##   spring, so state changes ease in and out over roughly 0.6-0.8 s. There are no cuts.
 ##
-## Finish (play_finish): a slow push-in plus orbit for FINISH_DURATION seconds of real time.
+## Finish (play_finish): a slow push-in plus orbit for FINISH_DURATION seconds of real time. After
+## a knockout it opens again before the winner raises his arms, so both bodies stay in the picture.
 ## A submission ends on two seated fighters; when the winner gets up to celebrate, the shot
 ## opens to the standing one. reset() cancels it.
 ##
@@ -112,6 +117,13 @@ const FINISH_KO_TALL := 3.4  ## m of vertical frame (winner with raised arms ~2.
 const FINISH_KO_BODY := 2.8  ## m added to the separation for the horizontal fit
 const FINISH_KO_PITCH := 0.3  ## height above the look point per metre of distance
 const FINISH_KO_ORBIT := 0.42  ## rad
+## Until the winner raises his arms the KO shot is tighter: it pushes in on the falling loser,
+## then opens to the end shot (s of real time).
+const FINISH_PUSH_TALL := 2.55
+const FINISH_PUSH_BODY := 2.5
+const FINISH_PUSH_LOOK := 0.82
+const FINISH_OPEN_FROM := 1.5
+const FINISH_OPEN_TO := 2.8
 ## Submission end shot: both seated.
 const FINISH_SUB_FOV := 31.0
 const FINISH_SUB_LOOK := 0.32
@@ -684,12 +696,13 @@ func _finish_shot(a: Vector3, b: Vector3, mid_x: float, mid_z: float, lx: float,
 		if not GrappleData.is_ground_state(_grapple):
 			_fin_up = minf(1.0, _fin_up + _fin_dt / FINISH_RISE_TIME)
 		up = smoothstep(0.0, 1.0, _fin_up)
+	var open := 1.0 if sub else smoothstep(FINISH_OPEN_FROM, FINISH_OPEN_TO, _finish_t)
 	var fov_e := lerpf(FINISH_SUB_FOV, FINISH_KO_FOV, up)
-	var tall := lerpf(FINISH_SUB_TALL, FINISH_KO_TALL, up)
-	var width := sep + lerpf(FINISH_SUB_BODY, FINISH_KO_BODY, up)
+	var tall := lerpf(FINISH_SUB_TALL, lerpf(FINISH_PUSH_TALL, FINISH_KO_TALL, open), up)
+	var width := sep + lerpf(FINISH_SUB_BODY, lerpf(FINISH_PUSH_BODY, FINISH_KO_BODY, open), up)
 	var tv := tan(deg_to_rad(fov_e) * 0.5)
 	var d_end := maxf(FINISH_MIN_DIST, maxf(tall * 0.5 / tv, width * 0.5 / (tv * FINISH_ASPECT)))
-	var ly_e := lerpf(FINISH_SUB_LOOK, FINISH_KO_LOOK, up)
+	var ly_e := lerpf(FINISH_SUB_LOOK, lerpf(FINISH_PUSH_LOOK, FINISH_KO_LOOK, open), up)
 	var h_e := ly_e + d_end * lerpf(FINISH_SUB_PITCH, FINISH_KO_PITCH, up)
 	var ang_e := wrapf(_fin_angle0 + _fin_dir * orbit, -PI, PI)
 	# Stay inside the cage at the end when there is room; else film over the fence.

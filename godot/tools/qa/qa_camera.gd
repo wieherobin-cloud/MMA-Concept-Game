@@ -6,14 +6,18 @@ extends Node
 ## Numbers (no window, a 60 s fight takes a few seconds):
 ##   godot --headless --fixed-fps 60 --path godot res://tools/qa/qa_camera.tscn -- --demo
 ##       [--pairs=striker:striker,wrestler:bjj] [--seeds=1,2] [--len=60] [--csv=<file>]
-## prints per situation (free, clinch, takedown, ground, down): how much of the picture height a
-## fighter fills, how close the bodies come to the edge of the picture, the heads under the HUD
-## plates, how fast the camera moves and zooms, and body parts seen through the fence.
+## prints per situation (free, clinch, takedown, ground, down, finish): how much of the picture
+## height a fighter fills, how close the bodies come to the edge of the picture, the heads under
+## the HUD plates, how fast the camera moves and zooms, and body parts seen through the fence.
 ##
 ## Pictures of the same fights at the given simulation steps (needs a window or xvfb-run):
 ##   godot --fixed-fps 60 --path godot res://tools/qa/qa_camera.tscn -- --demo --shots=200,900
 ##       [--pairs=..] [--seeds=..] [--size=1600x900] [--quality=1] [--tag=before] [--nohud]
 ## writes build/qa/camera[_<tag>]_<pair>_<seed>_<step>.png
+##
+## The end of the fight: --weaken=<step> leaves the blue fighter almost no head health from that
+## step on, so a knockout follows soon; --finish=0.5,2,4 takes pictures that many seconds of real
+## time after it (..._end<seconds>.png).
 
 const OUT := "res://build/qa"
 const ASPECT := 16.0 / 9.0
@@ -22,11 +26,17 @@ const WARM_FRAMES := 6
 ## Bottom of the HUD's fighter plates and the width they leave free (share of the picture).
 const PLATE_BOTTOM := 0.148
 const PLATE_INNER := 0.327
-const SITUATIONS: Array[StringName] = [&"free", &"clinch", &"takedown", &"standup", &"ground", &"down"]
+const SITUATIONS: Array[StringName] = [&"free", &"clinch", &"takedown", &"standup", &"ground", &"down", &"finish"]
+## The report follows the camera for this long after the end of the fight (frames).
+const FINISH_FRAMES := 330
+## No knockout by then (steps): the pictures of the finish are left out.
+const GIVE_UP := 7200
 
 var game: Game
 var _arg := {}
 var _shots: Array[int] = []
+var _finish: Array[int] = []  ## frames after the end of the fight
+var _weaken := -1
 var _pairs: Array[PackedStringArray] = []
 var _seeds: Array[int] = []
 var _len := 60.0
@@ -62,11 +72,14 @@ func _ready() -> void:
 		_seeds.append(int(s))
 	for s in String(_arg.get("shots", "")).split(",", false):
 		_shots.append(int(s))
+	for s in String(_arg.get("finish", "")).split(",", false):
+		_finish.append(roundi(float(s) * 60.0))
+	_weaken = int(_arg.get("weaken", "-1"))
 	_len = float(_arg.get("len", "60"))
 	for s in SITUATIONS:
 		_stat[s] = Stat.new()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
-	if not _shots.is_empty():
+	if _pictures():
 		var size := String(_arg.get("size", "1600x900")).split("x")
 		var w := get_window()
 		w.mode = Window.MODE_WINDOWED
@@ -89,43 +102,72 @@ func _run() -> void:
 	for pair in _pairs:
 		for s in _seeds:
 			await _fight(pair, s)
-	if _shots.is_empty():
+	if not _pictures():
 		_report()
 	if _csv:
 		_csv.close()
 	get_tree().quit()
 
 
+func _pictures() -> bool:
+	return not (_shots.is_empty() and _finish.is_empty())
+
+
 func _fight(pair: PackedStringArray, fight_seed: int) -> void:
 	game._fight_seed = fight_seed - 1  # reset_fight() steps it to the seed
 	game.set_fighters(StringName(pair[0]), StringName(pair[1]))
 	_draw_3d(false)
-	var last := int(_len * 60.0) if _shots.is_empty() else int(_shots.max())
 	var prev_pos := Vector3.ZERO
 	var prev_scale := 0.0
-	for step in last + 1:
+	var step := -1
+	var fin := 0
+	while true:
 		await get_tree().process_frame
 		# One process frame is one simulation step (--fixed-fps 60).
-		if _shots.is_empty():
+		if game.camera.finish_active():
+			fin += 1
+			_finish_clock(fin)
+		else:
+			step += 1
+		if step == _weaken:
+			game.blue.health.head = 1.0
+		if not _pictures():
 			if step < 2:
 				continue  # the bodies of the new fight are not posed yet
 			var r := _measure(pair, fight_seed, step, prev_pos, prev_scale)
 			prev_pos = r[0]
 			prev_scale = r[1]
-			if game.camera.finish_active():
+			if fin >= FINISH_FRAMES or (fin == 0 and step >= int(_len * 60.0)):
 				break
 			continue
-		if _shots.has(step):
-			await _picture("%s_%s_%d_%d" % [pair[0], pair[1], fight_seed, step])
+		var name := "%s_%s_%d" % [pair[0], pair[1], fight_seed]
+		if fin == 0 and _shots.has(step):
+			await _picture("%s_%d" % [name, step])
+		if fin > 0 and _finish.has(fin):
+			await _picture("%s_end%.1f" % [name, fin / 60.0])
+		if step >= GIVE_UP or ((_shots.is_empty() or step >= _shots.max()) and (_finish.is_empty() or fin >= _finish.max())):
+			break
 		var warm := false
 		for k in range(1, WARM_FRAMES + 1):
-			warm = warm or _shots.has(step + k)
+			warm = warm or (fin == 0 and _shots.has(step + k)) or (fin > 0 and _finish.has(fin + k))
 		_draw_3d(warm)
+
+
+## The game times the slow motion of the finish by the wall clock; here a frame is 1/60 s,
+## however long it takes. No rematch.
+func _finish_clock(fin: int) -> void:
+	var now := Time.get_ticks_usec()
+	var start := now - int(fin / 60.0 * 1e6)
+	if game._slowmo_start_us >= 0:
+		game._slowmo_start_us = start
+	if game._result_at_us >= 0:
+		game._result_at_us = start + int(Game.RESULT_DELAY * 1e6)
+	game._demo_rematch_us = -1
 
 
 ## Between the pictures the 3D view stays off, so the steps run as fast as without a window.
 func _draw_3d(on: bool) -> void:
-	get_viewport().disable_3d = _shots.is_empty() == false and not on
+	get_viewport().disable_3d = _pictures() and not on
 
 
 func _picture(what: String) -> void:
@@ -158,6 +200,8 @@ static func body(f: Fighter) -> Array:
 
 
 func _situation() -> StringName:
+	if game.camera.finish_active():
+		return &"finish"
 	var g := game.combat.grapple.state
 	if g == &"clinch" or g == &"takedown" or g == &"standup":
 		return g
