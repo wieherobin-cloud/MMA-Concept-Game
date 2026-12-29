@@ -38,10 +38,10 @@ Gegner schon nah am Zaun, gehen Ringer und BJJ-Kämpfer öfter in den Clinch. Ea
 | Easy Wrestler – BJJ | 3,1 → 4,0 | 18 % | 75 → 81 % |
 | Normal Striker – Wrestler | 2,7 → 6,5 | 11 % | 28 → 22 % |
 | Normal Striker – BJJ | 1,8 → 3,3 | 19 % | 22 → 25 % |
-| Normal Wrestler – BJJ | 2,6 → 8,8 | 60 % | 56 → 47 % |
+| Normal Wrestler – BJJ | 2,6 → 9,9 | 63 % | 56 → 41 % |
 | Hard Striker – Wrestler | kein Clinch → 7,0 | 37 % | 50 → 47 % |
 | Hard Striker – BJJ | 1,7 → 3,2 | 28 % | 72 → 56 % |
-| Hard Wrestler – BJJ | 1,7 → 7,6 | 30 % | 53 → 56 % |
+| Hard Wrestler – BJJ | 1,7 → 7,7 | 31 % | 53 → 56 % |
 
 Bei 32 Kämpfen schwankt eine Siegquote um etwa ±17 Punkte, die Unterschiede sind also nicht gesichert.
 
