@@ -460,8 +460,8 @@ func _throw(cmd: CombatCommands, id: StringName, body: bool) -> void:
 const READ_ATTACK := 0.45
 
 
-## Below its reserve it only defends and gets its breath back, also when there is a chance to
-## answer: swinging with an empty tank would keep it empty.
+## Below its reserve it starts nothing new and gets its breath back, also when there is a chance to
+## answer: swinging with an empty tank would keep it empty. A combination under way is finished.
 func _winded(s: FighterCombatState) -> bool:
 	return s.stamina < float(style.stamina_reserve)
 
