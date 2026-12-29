@@ -150,3 +150,23 @@ func test_gets_its_breath_back_instead_of_standing_there_empty() -> void:
 		_step_dummy(duel)
 		best = maxf(best, duel.a.combat.stamina)
 	assert_gt(best, 35.0, "back to %.0f stamina within 8 s" % best)
+
+
+func test_hard_saves_its_breath_and_normal_does_not() -> void:
+	# Longest combination picked with this much stamina, over many picks.
+	for case: Array in [[AIStyles.Level.HARD, 90.0, 4], [AIStyles.Level.HARD, 60.0, 2], [AIStyles.Level.HARD, 40.0, 1],
+			[AIStyles.Level.NORMAL, 40.0, 3]]:
+		var ai := AIController.new(&"striker", case[0], 5)
+		var longest := 0
+		for i in 80:
+			ai._pick_combo(false, case[1])
+			longest = maxi(longest, ai._combo_len)
+		assert_eq(longest, case[2], "level %d at %.0f stamina" % [case[0], case[1]])
+
+
+func test_hard_takes_a_breather_sooner() -> void:
+	for lvl: int in [AIStyles.Level.NORMAL, AIStyles.Level.HARD]:
+		var duel := _vs_dummy(&"striker", lvl, 2.5)
+		duel.a.combat.stamina = 30.0
+		_step_dummy(duel)
+		assert_eq(duel.ai_a._breathing, lvl == AIStyles.Level.HARD, "level %d" % lvl)
