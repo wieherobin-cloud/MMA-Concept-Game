@@ -142,8 +142,11 @@ func test_real_head_kicks_on_a_fresh_fighter() -> void:
 	assert_gt(plain.b.combat.last_hit_flush, 0.0, "the simulation measures where it lands")
 	assert_eq(plain.count(&"rocked"), 1, "a clean one rocks him")
 	assert_eq(plain.count(&"knockdown") + plain.count(&"ko"), 0)
-	var caught := _head_kick(0.12)
+	# 0.08 s in his head is still where the kick goes. A little later he has leaned into the hook and
+	# the same kick only grazes him.
+	var caught := _head_kick(0.08)
 	assert_true(caught.events[0].counter, "caught in the startup of his hook")
+	assert_gt(caught.b.combat.last_hit_flush, 0.3, "and squarely")
 	assert_eq(caught.count(&"knockdown"), 1, "%.1f damage, flush %.2f" % [
 			caught.events[0].damage, caught.b.combat.last_hit_flush])
 

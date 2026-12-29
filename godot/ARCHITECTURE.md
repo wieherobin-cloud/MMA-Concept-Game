@@ -601,6 +601,12 @@ from the real animator and skeleton. **Re-bake it after any change to the animat
   - `T_BH_VAR`: the body hurt with its hit (liver, hurt side right or left);
   - `T_STUN`: the body-shot stun as a delta over time since its onset, for the baked lengths
     `STUN_LENS` 0.4 / 0.5 / 0.6 s, with the two nearest blended.
+- **Size of a reaction** (`HurtProxy.hit_weight`): a light hit still moves the drawn body by more
+  than half (`HitReactions._amp`), so the tracks are scaled by the same line, not by the bare
+  strength. `HIT_AMP` repeats the numbers of `HitReactions`: change both.
+- **A strike that is cut off** (by a hit, by the next strike) stays in `FighterCombatState.cut_*` and
+  fades out over the animator's time; a strike that has landed keeps the spot where the opponent
+  stood; two who strike at once are fitted to each other (`SEE_DEPTH`).
 - **Contact stop:** `strike_contact` stops the attacker's glove or foot on the defender's
   surface, as the renderer does.
 
