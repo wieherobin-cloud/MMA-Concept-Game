@@ -14,7 +14,7 @@ const IDS: Array[StringName] = [&"striker", &"wrestler", &"bjj"]
 const METHODS: Array[String] = ["ko", "tko", "submission", "decision", "draw"]
 ## Script players: from tests/stamina_report.gd (beginners) and tests/ai_tactics.gd (thinking ones).
 const SIMPLE: Array[StringName] = [&"hammer", &"mash", &"paced", &"head_kick", &"jab", &"body"]
-const TACTICS: Array[StringName] = [&"smart", &"react", &"legkick", &"front_kick", &"spin_kick", &"superman", &"takedown"]
+const TACTICS: Array[StringName] = [&"smart", &"react", &"onetwo", &"legkick", &"front_kick", &"spin_kick", &"superman", &"takedown"]
 const SimpleBots := preload("res://tests/stamina_report.gd")
 const TacticBots := preload("res://tests/ai_tactics.gd")
 
