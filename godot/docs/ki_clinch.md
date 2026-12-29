@@ -44,12 +44,14 @@ Eine Zahl schwankt um etwa ±12 Punkte, bei 32 Kämpfen um ±17.
 
 Im Schnitt 42 → 33 %. Gegen Striker und Ringer ändert sich nichts über die Schwankung hinaus.
 
-- **Der Striker war nicht zu schwach.** Die 36 % aus `ki_ideen.md` waren ein Ausreißer: Der alte Stand kommt
-  über drei Messungen auf rund 50 %. Jetzt sind es 41 %, das liegt noch in der Schwankung.
+- **Der Striker ist auf Hard eher etwas schwach.** Fünf Messungen ohne diese Änderung ergaben 31, 36, 44, 49 und
+  56 % (zusammen rund 45 %). Die 36 % aus `ki_ideen.md` lagen also am unteren Rand. Jetzt sind es 41 %. Behoben ist
+  das nicht.
 - Der BJJ-Kämpfer ist etwas schwerer. Der Unterschied ist bei jedem Skript da, aber klein.
 
 ## Offen
 
+- **Striker auf Hard:** siehe oben, er verliert vor allem gegen Ringer und BJJ-Kämpfer am Boden.
 - **Der Ringer ist auf Hard der Stärkste** (rund 60 % gegen die anderen, vorher auch). Etwa 15 Varianten beim
   BJJ-Kämpfer haben daran nichts geändert. Die Ursache liegt am Boden, wo er den meisten Schaden macht.
 - Auf Hard gibt es zwischen den KIs kaum Clinch (0 bis 5 % der Zeit). Ob er sich gut anfühlt, zeigt der Spieltest.
