@@ -25,6 +25,8 @@ const KNEE_HIP := 0.42
 ## Bend between two strikes and at the wind-up, as a share of what the strike needs.
 const BEND_REST := 0.78
 const BEND_COCK := 0.68
+## A strike broken off on its way (the bell, or the other one is up again) goes back into the guard over this time (s).
+const PULL_TIME := 0.28
 ## Feet about the spot (left foot; the right one mirrored in x, own z): beside him, astride, kicking.
 const FEET := {
 	&"over": [Vector3(0.19, 0.0, 0.17), Vector3(-0.21, 0.0, -0.27)],
@@ -57,6 +59,9 @@ var _yaw_now: Array[float] = [0.0, 0.0]
 var _yaw_to := 0.0
 var _elbow_down := 0.0
 var _q := FighterPose.new()
+## Rest of the strike that was broken off, and how long ago that was.
+var _pull := FighterPose.new()
+var _pull_t := PULL_TIME
 
 
 func build(library: PoseLibrary) -> void:
@@ -75,8 +80,10 @@ func evaluate(dt: float, a: CombatAnimState, p: FighterPose, last: FighterPose, 
 		node: Transform3D, fresh: bool, height: float) -> void:
 	var inv := node.affine_inverse()
 	var off := a.fu_stance == &"off"
+	var pulled := off and not fresh and a.fu_seq != _seq
 	if fresh or a.fu_seq != _seq:
 		_begin(a, last, last_node, fresh, height)
+		_pull_t = PULL_TIME
 	_seq = a.fu_seq
 	var t := a.fu_time
 	var moving := a.fu_strike != &"" or off
@@ -141,6 +148,12 @@ func evaluate(dt: float, a: CombatAnimState, p: FighterPose, last: FighterPose, 
 			p.v[ch] = p.v[ch].lerp(b.v[ch], weight)
 	_feet(a, p, inv, way, kick, hit, back, aim, height)
 	_reach(p)
+	if pulled:
+		_pull.diff(last, p)
+		_pull_t = 0.0
+	if _pull_t < PULL_TIME:
+		_pull_t += dt
+		p.add_scaled(_pull, 1.0 - _smooth(_pull_t / PULL_TIME))
 	_last_t = t
 
 

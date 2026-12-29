@@ -392,6 +392,9 @@ func _leave(i: int, s: FighterCombatState, os: FighterCombatState, push := Vecto
 		to = _inside(me + side * 0.7, 0.4)
 	if push != Vector2.ZERO:
 		to = _inside(me + push, 0.4)
+	elif not in_play and winding_up(i) and step_way(s.fu_time, s.fu_windup, false) < 0.95:
+		# The bell on his way in: he does not step over the other one first, but back.
+		to = Vector2(_from[i].x, _from[i].z)
 	var look_at := o - to
 	s.fu_strike = &""
 	s.fu_stance = &"off"

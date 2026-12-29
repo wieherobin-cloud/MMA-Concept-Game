@@ -533,18 +533,23 @@ func test_walking_off_waits_until_he_has_straightened_up() -> void:
 
 
 func test_bell_during_a_kick_from_the_back() -> void:
-	var f := _downed(5.0, 1.0)
-	f.run(90)
-	f.b.commands.strike = &"front_kick"
-	f.run(2)
-	assert_eq(f.b.combat.fu_strike, &"fu_upkick")
-	f.rounds.round_time = f.rounds.round_seconds - DT
-	f.step()
-	assert_eq(f.rounds.event, FightManager.BELL)
-	f.log.clear()
-	assert_true(f.until(FightManager.BREAK, 8.0))
-	assert_eq(f.log, [&"break"] as Array[StringName], "the kick never lands")
-	assert_eq(f.a.health.body, 100.0)
+	for bell: bool in [false, true]:
+		var f := _downed(5.0, 0.6)
+		f.run(90)
+		f.b.commands.strike = &"body_kick"
+		f.run(4)
+		assert_eq(f.b.combat.fu_strike, &"fu_upkick")
+		if not bell:
+			f.run(60)
+			assert_true(f.log.has(&"hit"), "lands when nothing stops it")
+			continue
+		f.rounds.round_time = f.rounds.round_seconds - DT
+		f.step()
+		assert_eq(f.rounds.event, FightManager.BELL)
+		f.log.clear()
+		assert_true(f.until(FightManager.BREAK, 8.0))
+		assert_eq(f.log, [&"break"] as Array[StringName], "the kick never lands")
+		assert_eq(f.a.health.body, 100.0)
 
 
 func test_bell_during_a_diving_punch() -> void:

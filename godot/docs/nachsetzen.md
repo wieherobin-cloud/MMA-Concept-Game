@@ -32,6 +32,10 @@ Rücken mit einer Tritttaste nach oben treten, bevor der andere an den Beinen vo
 
 **Regeln:** kein Tritt zum Kopf eines Gegners am Boden, kein Ellbogen von oben auf den Hinterkopf.
 
+**Gong und Punktrichter:** Mit dem Gong ist Schluss. Ein Schlag, der noch nicht getroffen hat, wird abgebrochen, und der Angreifer
+geht zurück; ein Dive in der Luft landet ohne Schlag. Ein Dive auf einen Liegenden zählt nicht als Takedown, danach zählen
+wie immer die Zeit oben, bessere Positionen und Treffer.
+
 ## Zahlen (Annahmen)
 
 Alle in `scripts/combat/follow_up_data.gd`, KI in `scripts/ai/ai_follow_up.gd`.
@@ -58,5 +62,5 @@ Wer immer nur dieselbe Taste drückt, verliert gegen Normal etwas früher (Strik
   den Fallbewegungen deshalb `tools/hitbox/hurt_bake.gd` laufen lassen.
 - Bewegungen: `scripts/animation/follow_poses.gd`. Sie werden berechnet, nicht aufgenommen: Die Beugung ergibt sich in jedem Bild
   aus der Lage des gezeichneten Gegners. Darum passt derselbe Schlag zu jeder Lage.
-- Tests: `tests/test_follow_up.gd`. Messung: `tests/follow_up_report.gd`. Bilder:
+- Tests: `tests/test_follow_up.gd`, Gong und Punkte in `tests/test_rounds.gd`. Messung: `tests/follow_up_report.gd`. Bilder:
   `tools/qa/qa_closeup.gd -- --case=fu_back_cross_lead_hook --at=62,70,80 --view=pair_s,pair_f` (`fall_*`: im Fallen, `dive_*`: Dive).
