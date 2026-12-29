@@ -94,6 +94,13 @@ func _fill_opponent(alpha: float, x: float, z: float, yaw: float) -> void:
 			if oc.evade != &"" else 0.0
 	if oc.down_state == &"" and oc.g_state == &"" and _opp.visual.rig != null:
 		_opp.visual.rig.body_points(a.opp_body)
+	if (oc.down_state != &"" or oc.g_state == &"takedown") and _opp.visual.rig != null:
+		_opp.visual.rig.body_points(a.opp_down)
+		var lying := _opp.visual.animator.root_xf
+		for k in a.opp_down.size():
+			a.opp_down[k] = lying * a.opp_down[k]
+	elif not a.opp_down.is_empty() and oc.g_state == &"":
+		a.opp_down.clear()
 	a.opp_grapple_action = oc.g_action
 	a.opp_grapple_action_time = oc.prev_g_action_time + (oc.g_action_time - oc.prev_g_action_time) * alpha \
 			if oc.g_action != &"" else 0.0
