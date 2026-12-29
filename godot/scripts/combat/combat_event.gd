@@ -9,6 +9,8 @@ extends RefCounted
 ## &"evaded" (EvadeSystem): `attacker` = the fighter whose head movement made `strike` miss.
 ## Phase 5 (GrappleSystem, docs/phase5_grappling.md section 6), `strike` in brackets:
 ## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state),
+## &"cage" (&""; attacker = the one who pressed the other against the fence), &"turn" (&"cage":
+## turned off the fence and pressed the other one there, &"clinch": took over the better grip),
 ## &"sprawl" (&""; attacker = the shooter), &"stuffed" (&""), &"position" (new state, after an
 ## advance or escape), &"sweep" (new state), &"standup" (&""; referee: attacker -1),
 ## &"denied" (the blocked transition; attacker = the blocker, `counter` = timed: his counter

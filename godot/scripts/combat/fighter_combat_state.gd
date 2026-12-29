@@ -189,6 +189,8 @@ var g_open: bool = false
 var g_deny: StringName = &""
 var g_counter: float = 0.0
 var g_recover: float = 0.0
+## Clinch at the fence: &"pressing", &"pinned" (his back is on it) or &"" (away from the fence).
+var g_cage: StringName = &""
 var g_landing: StringName = &""
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
@@ -300,6 +302,7 @@ func reset() -> void:
 	g_deny = &""
 	g_counter = 0.0
 	g_recover = 0.0
+	g_cage = &""
 	g_landing = &""
 	g_choke = 0.0
 	prev_g_choke = 0.0

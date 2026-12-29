@@ -424,6 +424,8 @@ func _physics_process(dt: float) -> void:
 		_apply_pad(pad2, blue, basis)
 	else:
 		ai_blue.step(dt, blue, red, arena.bounds, blue.intent, combat.fight_over)
+	red.commands.push = Vector2(red.intent.x, red.intent.z)
+	blue.commands.push = Vector2(blue.intent.x, blue.intent.z)
 	if not ai_red:
 		hints.step(red.commands, blue.combat, _shoot_announced())
 	if auto_block:
@@ -558,8 +560,13 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held":
+		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held", &"turn":
 			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
+		&"cage":
+			hud.show_combat_event(e, att.corner)
+			camera.shake(0.2)
+			_crowd_hype = maxf(_crowd_hype, 0.4)
+			(pad2 if e.attacker == 0 else pad1).rumble(0.4, 0.3, 0.15)
 		&"denied":
 			hud.show_combat_event(e, att.corner)
 			if e.counter:
@@ -711,12 +718,14 @@ func _process(delta: float) -> void:
 	var top_corner: StringName = &""
 	if g.state != &"" and g.top >= 0:
 		top_corner = &"red" if g.top == 0 else &"blue"
+	if g.cage >= 0:
+		top_corner = &"blue" if g.cage == 0 else &"red"  # the one who presses
 	# Keep the meter full at the tap (the choke is released when the fight ends).
-	hud.update_grapple(g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
+	hud.update_grapple(&"cage" if g.cage >= 0 else g.state, top_corner, g.choke if g.choke_active or g.tapped >= 0 else 0.0)
 	var hint: StringName = &""
 	if not ai_red and not combat.fight_over:
 		hint = GrappleHints.hint(red.combat, blue.combat, _shoot_announced())
 	hud.set_hint(hint, _on_pad and pad1.connected())
-	hud.update_ground_duel(GrappleData.is_ground_state(g.state) and not combat.fight_over,
+	hud.update_ground_duel((g.state == &"clinch" or GrappleData.is_ground_state(g.state)) and not combat.fight_over,
 			camera.unproject_position((red.position + blue.position) * 0.5 + Vector3(0.0, 0.3, 0.0)),
 			red.combat, blue.combat, (0 if ai_red else 1) | (2 if p2_manual else 0), delta)

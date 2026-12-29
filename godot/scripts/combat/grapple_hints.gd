@@ -48,7 +48,11 @@ static func hint(s: FighterCombatState, os: FighterCombatState, telling: bool) -
 		&"":
 			return &"dive" if os.down_state == &"down" else &""
 		&"clinch":
-			return &"clinch"
+			if os.g_open and s.g_dir == &"" and s.g_recover <= 0.0:
+				return BLOCK[os.g_dir]
+			if s.g_cage != &"":
+				return &"cage_pinned" if s.g_cage == &"pinned" else &"cage_press"
+			return &"clinch" if s.g_role == &"control" else &"clinch_held"
 		&"takedown", &"standup":
 			return &""
 	if s.g_choke <= 0.0 and os.g_choke <= 0.0:
