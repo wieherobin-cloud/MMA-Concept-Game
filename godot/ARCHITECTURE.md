@@ -321,7 +321,7 @@ class_name MainMenu extends CanvasLayer  # PROCESS_MODE_ALWAYS; built in code on
 #   quality_selected(q)
 #   input: mouse, keyboard (arrows, Enter / Space, Esc) or pad (D-pad / left stick, ✕, ○)
 class_name MenuSettings extends RefCounted  # fullscreen, vsync, master_volume, round_minutes (3 or 5) in
-#   user://menu_settings.cfg
+#   user://menu_settings.cfg; full screen is MODE_EXCLUSIVE_FULLSCREEN
 #   (graphics quality stays in GameSettings / user://settings.cfg)
 class_name FightStats extends RefCounted    # reset(), sample(red.combat, blue.combat), record(e),
 #   to_dict(winner, method, finish, time, red_id, blue_id) -> results Dictionary
@@ -568,6 +568,7 @@ Commands (from inside `godot/`; `godot` = `Godot_v4.8-stable_win64_console.exe`)
 ```bash
 godot --headless --path . --import                                  # once, and after adding assets
 godot --headless --path . --script res://tests/test_runner.gd       # unit tests
+godot --headless --path . --script res://tools/qa/type_check.gd     # declarations without a type (also a unit test)
 godot --headless --path . -- --smoke                                # end-to-end run through key events
 godot --headless --path . --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI report (also only=<filter>)
 godot --headless --path . --script res://tests/ko_report.gd -- fights=N   # what ends AI-vs-AI fights (options in the file)

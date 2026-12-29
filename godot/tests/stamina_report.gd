@@ -137,7 +137,7 @@ func _init() -> void:
 				continue
 			for blue in IDS:
 				for s in fights:
-					for bot in bots:
+					for bot: StringName in bots:
 						if only != "ai":
 							if n % parts == part:
 								rows.append(_fight(bot, red, blue, lv, 6000 + s, limit))

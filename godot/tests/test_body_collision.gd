@@ -420,7 +420,7 @@ func test_body_collision_report() -> void:
 
 ## Held states (no fast pose change): the correction must remove the overlap.
 static func _is_held(k: String) -> bool:
-	for s in [" stance", " walk", " celebrate", " block", " hit:head", " hit:body", " hit:legs", "(ko)"]:
+	for s: String in [" stance", " walk", " celebrate", " block", " hit:head", " hit:body", " hit:legs", "(ko)"]:
 		if k.find(s) >= 0:
 			return true
 	return false

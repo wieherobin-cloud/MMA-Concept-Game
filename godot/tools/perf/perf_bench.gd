@@ -105,7 +105,7 @@ func _bench_combat_standing() -> void:
 # Grapple: forced ground states, long ground fight
 
 func _bench_grapple() -> void:
-	for mode in [&"ai", &"stuck"]:
+	for mode: StringName in [&"ai", &"stuck"]:
 		for st: StringName in GROUND:
 			var best := INF
 			var best_acc := PackedFloat64Array()
@@ -398,7 +398,7 @@ func _bench_anim_parts() -> void:
 
 func _bench_menu() -> void:
 	var frames := 600
-	for mode in [&"none", &"title_open", &"hidden"]:
+	for mode: StringName in [&"none", &"title_open", &"hidden"]:
 		var m: MainMenu = null
 		if mode != &"none":
 			m = MainMenu.new()

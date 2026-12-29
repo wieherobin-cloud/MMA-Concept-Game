@@ -166,7 +166,7 @@ func test_grapple_hints() -> void:
 	me.g_choke = 0.0
 	_check_duel_hints(me, op)
 	for id: StringName in Hud.HINTS:
-		for pad in [false, true]:
+		for pad: bool in [false, true]:
 			h.set_hint(id, pad)
 			assert_true(h._hint_panel.visible)
 			var n := 0

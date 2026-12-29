@@ -194,7 +194,7 @@ func test_held_fighter_takes_the_better_grip() -> void:
 func test_fence_changes_strikes_trips_and_breaks() -> void:
 	var dmg := {}
 	for who in 2:
-		for at_cage in [false, true]:
+		for at_cage: bool in [false, true]:
 			var f := _pinned() if at_cage else _clinch()
 			var att := f.a if who == 0 else f.b
 			f.a.combat.stamina = 100.0
@@ -210,7 +210,7 @@ func test_fence_changes_strikes_trips_and_breaks() -> void:
 	var chance := {}
 	for id: StringName in [&"takedown", &"clinch"]:
 		for who in 2:
-			for at_cage in [false, true]:
+			for at_cage: bool in [false, true]:
 				var f := _pinned() if at_cage else _clinch()
 				f.a.combat.stamina = 100.0
 				f.b.combat.stamina = 100.0

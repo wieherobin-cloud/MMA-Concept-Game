@@ -738,7 +738,7 @@ static func flow_bones(v: FighterVisual) -> PackedInt32Array:
 	for b in v.skeleton.get_bone_count():
 		var n := v.skeleton.get_bone_name(b).to_lower()
 		var skip := false
-		for w in ["leaf", "thumb", "index", "middle", "ring", "pinky", "ball"]:
+		for w: String in ["leaf", "thumb", "index", "middle", "ring", "pinky", "ball"]:
 			if n.contains(w):
 				skip = true
 		if not skip and b != v.rig.b_root:
