@@ -93,7 +93,7 @@ func test_update_grapple_label_and_choke() -> void:
 func test_ground_strike_names_and_grapple_feed() -> void:
 	var h := _hud()
 	var e := Ev.new()
-	for id: StringName in [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee", &"short_punch"]:
+	for id: StringName in [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee", &"short_punch", &"c_elbow"]:
 		assert_true(Hud.STRIKE_NAMES.has(id), String(id))
 	e.strike = &"g_punch"
 	e.damage = 5.5

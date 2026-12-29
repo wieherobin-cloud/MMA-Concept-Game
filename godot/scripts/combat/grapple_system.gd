@@ -56,9 +56,11 @@ var stall_time: float = 0.0
 ## Clinch: the fighter pinned against the fence, -1 none, and the fence panel (0..7) he is on.
 var cage: int = -1
 var _panel: int = -1
-## Velocity of the pair, what is left of a turn (rad, signed) and the push of each fighter in this step.
+## Velocity of the pair, what is left of a turn (rad, signed), how long it has been going (s) and the
+## push of each fighter in this step.
 var _vel := Vector2.ZERO
 var _swing: float = 0.0
+var _swing_t: float = 0.0
 ## How far the pair is rocked to the side by a turn that is being set up (rad, signed).
 var _rock: float = 0.0
 var _push: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
@@ -1468,6 +1470,7 @@ func _turn(i: int) -> void:
 		cage = -1
 		_vel = Vector2.ZERO
 		_swing = PI * dir
+		_swing_t = 0.0
 	_emit(&"turn", i, &"cage" if at_cage else &"clinch")
 
 
@@ -1522,9 +1525,10 @@ func _move_clinch(dt: float) -> void:
 	anchor_yaw += rock - _rock
 	_rock = rock
 	if _swing != 0.0:
-		var a := minf(GrappleData.SWING_RATE * dt, absf(_swing)) * signf(_swing)
-		_swing = _swing - a if absf(_swing) - absf(a) > 1e-6 else 0.0
-		anchor_yaw += a
+		_swing_t += dt
+		var left := PI * (1.0 - GrappleData.swing_way(_swing_t * GrappleData.SWING_RATE / PI)) * signf(_swing)
+		anchor_yaw += _swing - left
+		_swing = left if absf(left) > 1e-6 else 0.0
 		_vel = Vector2.ZERO
 	elif cage >= 0:
 		var n := Vector2(_nx[_panel], _nz[_panel])
@@ -1837,6 +1841,9 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 		s.g_counter = 0.0
 		s.g_recover = 0.0
 		s.g_cage = &""
+		s.g_swing = 0.0
+		s.prev_g_swing = 0.0
+		s.g_push = 0.0
 		return
 	s.g_state = state
 	s.g_role = role_of(i)
@@ -1855,6 +1862,12 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 	s.g_counter = _counter[i]
 	s.g_recover = _recover[i]
 	s.g_cage = cage_of(i)
+	s.prev_g_swing = s.g_swing
+	s.g_swing = _swing / PI
+	s.g_push = 0.0
+	if state == &"clinch":
+		var fm: FighterMovement = _c[i].movement
+		s.g_push = clampf(_push[i].dot(Vector2(sin(fm.yaw), cos(fm.yaw))), -1.0, 1.0)
 	s.g_landing = _landing if state == &"takedown" else &""
 	if state == &"":
 		s.g_punch = false

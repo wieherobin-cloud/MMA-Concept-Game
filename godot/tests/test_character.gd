@@ -257,7 +257,7 @@ static func grapple_cases() -> Array[Dictionary]:
 		out.append({ st = &"", role = &"", act = id, len = free_actions[id] })
 	for role: StringName in [&"control", &"held"]:
 		out.append({ st = &"clinch", role = role, prev = &"" })
-		for id: StringName in [&"knee", &"short_punch", &"break", &"trip", &"sprawl"]:
+		for id: StringName in [&"knee", &"short_punch", &"c_elbow", &"break", &"trip", &"sprawl"]:
 			out.append({ st = &"clinch", role = role, act = id, len = 0.5, block = 0.5 })
 	for role: StringName in [&"top", &"bottom"]:
 		out.append({ st = &"takedown", role = role, prev = &"" })

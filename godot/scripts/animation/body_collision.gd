@@ -566,7 +566,8 @@ func _build(bd: Body) -> void:
 		bd.give[k0 + 2] = g
 		bd.give[k0 + 4] = g
 	_head_reach(bd)
-	bd.shift_mob = 1.0
+	# (His back is on the fence: the other one gives way.)
+	bd.shift_mob = 1.0 - v.animator.grapples.clinch.back if v.animator._g_on else 1.0
 	_clear(bd)
 
 

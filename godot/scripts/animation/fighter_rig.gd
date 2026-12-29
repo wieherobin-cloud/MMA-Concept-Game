@@ -272,6 +272,17 @@ func fk_shin(way: Vector3, pole: Vector3, side: int) -> Vector3:
 	return (u * d - (u * c + v * sqrt(1.0 - c * c)) * l1).normalized()
 
 
+## The same for the arm: direction of the forearm for a hand goal `way` from the shoulder.
+func fk_fore(way: Vector3, pole: Vector3, side: int) -> Vector3:
+	var l1 := arm_l1[side]
+	var l2 := arm_l2[side]
+	var d := clampf(way.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+	var u := way.normalized()
+	var v := (pole - u * u.dot(pole)).normalized()
+	var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	return (u * d - (u * c + v * sqrt(1.0 - c * c)) * l1).normalized()
+
+
 ## Hurt-volume points (HurtProxy.P_*, HurtProxy.REST_POINTS on their bones) of the last
 ## apply(), model space: the body as it is drawn, for the opponent's strikes (StrikeContact).
 func body_points(out: PackedVector3Array) -> void:

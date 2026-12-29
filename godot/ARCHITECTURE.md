@@ -163,6 +163,9 @@ DamageSystem.on_clean_hit(..., grounded := false, strike := &"", flush := 0.5)
 #   opp_pos, opp_yaw, opp_height, opp_guard, and opp_grapple_action / _time / _len / _ok (the
 #   partner's running action). GrapplePoses uses them for partner reactions: the shooter is
 #   flattened by a sprawl, the top is lifted by bridges / hip bumps, follows a back escape.
+#   Clinch (ClinchPoses): grapple_dir, grapple_deny, clinch_cage (&"pressing" / &"pinned"), clinch_swing
+#   (what is left of the swing off the fence, 1..0, + left), clinch_push, opp_grapple_dir, opp_clinch_push;
+#   opp_body (the partner as drawn last) carries the grips.
 #   CombatEvent.type adds &"clinch", &"clinch_break", &"takedown", &"sprawl", &"stuffed",
 #   &"position", &"sweep", &"standup", &"choke", &"choke_escape", &"submission",
 #   &"denied" (a transition was blocked; `counter` = timed) and &"held" (it failed by strength).
