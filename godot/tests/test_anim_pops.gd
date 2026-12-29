@@ -1,0 +1,62 @@
+extends TestCase
+## No body part jumps from one drawn frame to the next, measured in the real simulation with the
+## body collision pass (PopProbe, PopScenes; the full table: tools/qa/qa_pops.gd):
+##  - an arm bone never flips about its own axis (the glove turned by 180 degrees),
+##  - the knee of the spinning back kick stays on its side while the leg folds and comes back,
+##  - a fighter who lies on his back stays where he lies while the other follows him down,
+##  - the fist of a short punch in the clinch leaves and reaches the grip without a jump.
+
+const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
+## Degrees per frame. Single strikes: the elbow strike is the fastest (72 measured), all others
+## stay at about 60 or below; a flip is 120 to 180.
+const MAX_TURN := 60.0
+const MAX_TURN_STRIKE := 75.0
+## Metres per frame. The knee is fastest in the extension into the contact (0.176 measured).
+const MAX_KNEE := 0.19
+const MAX_LYING := 0.03
+const MAX_CLINCH_FIST := 0.12
+
+
+func _measure(scene: String, pair: Array) -> PopProbe:
+	return PopScenes.measure((Engine.get_main_loop() as SceneTree).root, scene, pair[0], pair[1])
+
+
+func _assert_turn(p: PopProbe, lim: float, scene: String, pair: Array) -> void:
+	var w := p.worst_turn()
+	assert_lt(w.deg, lim, "%s %s: %s turns %.0f degrees in frame %d (%s)" % [scene, pair, w.bone, w.deg, w.frame, w.tag])
+
+
+func test_arms_never_flip_in_stance_walk_and_guard() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in ["idle", "walk", "guard"]:
+			_assert_turn(_measure(scene, pair), MAX_TURN, scene, pair)
+
+
+func test_arms_never_flip_in_strikes_and_combinations() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in PopScenes.all():
+			if scene.begins_with("strike_") or scene.begins_with("combo_"):
+				_assert_turn(_measure(scene, pair), MAX_TURN_STRIKE, scene, pair)
+
+
+func test_spin_kick_knee_does_not_jump() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in ["strike_spin_kick", "strike_spin_kick_guard"]:
+			var w := _measure(scene, pair).worst_step(["knee_l", "knee_r"], 0)
+			assert_lt(w.m, MAX_KNEE, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
+
+
+func test_lying_fighter_stays_put_when_followed_down() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in ["dive_80_m", "dive_120_l", "dive_120_m", "dive_120_r", "dive_180_m"]:
+			# The dive is pressed at 1.5 s; before that he is still falling.
+			var w := _measure(scene, pair).worst_step(["pelvis", "head"], 1, 85)
+			assert_lt(w.m, MAX_LYING, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
+
+
+func test_clinch_punch_fist_does_not_jump() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in ["clinch_control_jab", "clinch_held_jab"]:
+			# From the press (1.4 s) until the hand is back.
+			var w := _measure(scene, pair).worst_step(["fist_l", "fist_r"], 0 if scene.begins_with("clinch_control") else 1, 84, 125)
+			assert_lt(w.m, MAX_CLINCH_FIST, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])

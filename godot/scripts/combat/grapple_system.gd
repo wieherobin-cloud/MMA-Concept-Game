@@ -107,6 +107,8 @@ var _sweep_cd := PackedFloat64Array([0.0, 0.0])
 ## decided from it, so the order in which the two commands are read does not matter.
 var _was_shooting: Array[bool] = [false, false]
 var _was_tripping: Array[bool] = [false, false]
+## Where the body of a downed fighter is.
+var _proxy := HurtProxy.new()
 # Layout poses and stand-up targets.
 var _px := PackedFloat64Array([0.0, 0.0])
 var _pz := PackedFloat64Array([0.0, 0.0])
@@ -553,16 +555,20 @@ func _free_command(i: int, g: StringName) -> bool:
 		if os.down_state != &"down" or os.ko or DamageSystem.incapacitated(s) or s.strike != &"" \
 				or dist > GrappleData.DIVE_RANGE:
 			return false
+		var spot := _lying_at(1 - i, _c[i].movement)
 		# The downed fighter is now in the grapple and no longer counts as down.
 		os.down_state = &""
 		os.down_timer = 0.0
 		os.prev_down_timer = 0.0
 		os.down_duration = 0.0
 		_enter_grapple(&"takedown", i, 1 - i)
-		_takedown_len = GrappleData.DIVE_TIME
+		_anchor_on_the_mat(1 - i, spot)
 		_landing = &"side_control"
 		_slam = false
 		_start(i, &"dive", GrappleData.DIVE_TIME, _dt)
+		_target(i)
+		_takedown_len = maxf(GrappleData.DIVE_TIME, Vector2(_tgx - _px[i], _tgz - _pz[i]).length() / GrappleData.DIVE_SPEED)
+		_act_len[i] = _takedown_len
 		_emit(&"takedown", i, &"side_control")
 		return true
 	return false
@@ -1316,6 +1322,42 @@ func _enter_grapple(new_state: StringName, new_top: int, bottom: int) -> void:
 	_set_state(new_state, new_top)
 
 
+## Where downed fighter j lies: Vector3(x, z of his hips, the way his feet point). `m`: the
+## movement of the one who dives on him.
+func _lying_at(j: int, m: FighterMovement) -> Vector3:
+	var c: Variant = _c[j]
+	var o: FighterMovement = c.movement
+	var s: FighterCombatState = c.combat
+	if s.fall_kind == &"front" and s.last_hit_zone != &"body":
+		# On his knees, facing the attack: he is bowled over backwards.
+		return Vector3(o.x - sin(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.z - cos(o.yaw) * GrappleData.DIVE_KNOCK_BACK, o.yaw)
+	if not _proxy.evaluate(c):
+		return Vector3(o.x, o.z, o.yaw)
+	var b := _proxy.body
+	var hips := (b[HurtProxy.P_HIP_L] + b[HurtProxy.P_HIP_R]) * 0.5
+	var spine := hips - (b[HurtProxy.P_CHEST_L] + b[HurtProxy.P_CHEST_R]) * 0.5
+	var yaw := FighterMovement.wrap_angle(o.yaw + atan2(spine.x, spine.z))
+	hips *= float(c.height_scale)
+	var x := o.x + hips.x * cos(o.yaw) + hips.z * sin(o.yaw)
+	var z := o.z - hips.x * sin(o.yaw) + hips.z * cos(o.yaw)
+	if s.fall_kind == &"front":
+		# Curled up on his side he has to roll onto his back anyway: to the side on which his
+		# left side ends up towards the attacker (the layouts put the top there).
+		var off := FighterMovement.wrap_angle(yaw - atan2(m.x - x, m.z - z))
+		if off > 0.0:
+			yaw = FighterMovement.wrap_angle(yaw - off + (PI if off > PI * 0.5 else 0.0))
+	return Vector3(x, z, yaw)
+
+
+## The dive: the one on the mat stays where he lies and the other one covers the whole way.
+func _anchor_on_the_mat(j: int, spot: Vector3) -> void:
+	anchor_yaw = spot.z
+	_set_anchor(spot.x, spot.y)
+	_px[j] = anchor_x
+	_pz[j] = anchor_z
+	_pyaw[j] = anchor_yaw
+
+
 func _set_anchor(x: float, z: float) -> void:
 	var p := _clamp_in_cage(x, z, GrappleData.ANCHOR_FENCE_MARGIN)
 	anchor_x = p.x
@@ -1350,15 +1392,29 @@ func _set_state(new_state: StringName, new_top: int) -> void:
 func _write_layout(dt: float) -> void:
 	if state == &"" and _frozen < 0:
 		return
-	var k := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
+	var ease := 1.0 - exp(-GrappleData.LAYOUT_RATE * dt)
 	for i in 2:
 		if state == &"" and i != _frozen:
 			continue
 		_target(i)
+		var k := _dive_step() if i == top and _act[i] == &"dive" and state == &"takedown" else ease
 		_px[i] += (_tgx - _px[i]) * k
 		_pz[i] += (_tgz - _pz[i]) * k
 		_pyaw[i] = FighterMovement.wrap_angle(_pyaw[i] + FighterMovement.wrap_angle(_tgyaw - _pyaw[i]) * k)
 		_write_pose(i)
+
+
+## Share of the way still ahead of the diver that he covers in this step: the whole way,
+## evenly over the dive (easing towards the layout would throw him half of it at once).
+func _dive_step() -> float:
+	var s0 := _dive_way(prev_state_time / _takedown_len)
+	return (_dive_way(state_time / _takedown_len) - s0) / maxf(1.0 - s0, 1e-6)
+
+
+## Part of his way at progress u: drives off, flies, lands.
+static func _dive_way(u: float) -> float:
+	var v := clampf(u, 0.0, 1.0)
+	return v * v * (3.0 - 2.0 * v)
 
 
 func _write_pose(i: int) -> void:
@@ -1387,7 +1443,8 @@ func _target(i: int) -> void:
 		_tgz = anchor_z
 		_tgyaw = anchor_yaw
 		return
-	var l: Dictionary = GrappleData.LAYOUT[state]
+	# (A dive goes straight to the place beside the one who lies there.)
+	var l: Dictionary = GrappleData.LAYOUT[_landing if state == &"takedown" and _act[i] == &"dive" else state]
 	var fwd: float = l.fwd
 	var lat: float = l.lat
 	var yaw_off: float = l.yaw_off
