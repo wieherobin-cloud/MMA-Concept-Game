@@ -18,12 +18,12 @@ extends RefCounted
 ##
 ## Composition (standing): a strike track (phase-normalised time) or stance -> guard lerp by
 ## the guard weight; then the doubled-over body-hurt track (time since the body hurt
-## started), the rocked delta x rocked level, the hit-reaction delta (zone, side, age) x hit
+## started), the rocked loop (T_ROCKED, on the clock rocked_time) x rocked level, the hit-reaction delta (zone, side, age) x hit
 ## strength. Down: fall / lying / get-up tracks (kind and side). Grapple: hold poses per
 ## state and role (blended from the previous hold pose over HOLD_BLEND), takedown, stand-up
 ## and the standing grapple actions (shoot, sprawl, ...). What is NOT reproduced (render-only
-## motion, see tests/test_hurt_volumes.gd and ARCHITECTURE.md): idle sway, the walk cycle's foot swing, the
-## rocked wobble (its phase is render time), ground actions. Hit-reaction variants are sim-side (hit_seq, hit_var) and baked apart.
+## motion, see tests/test_hurt_volumes.gd and ARCHITECTURE.md): idle sway, the walk cycle's foot swing,
+## ground actions. Hit-reaction variants are sim-side (hit_seq, hit_var) and baked apart.
 ##
 ## When the animation changes, re-bake: tests/test_hurt_volumes.gd fails when the proxy no
 ## longer matches the rendered skeleton.

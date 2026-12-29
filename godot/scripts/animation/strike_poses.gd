@@ -43,6 +43,8 @@ const KICK_SPEED := 1.2
 ## the chest's turn (the head turns less than the chest).
 const GUARD_POLE := Vector3(0.7, -0.8, 0.9)
 const GUARD_TURN := 0.85
+## How far the point of the elbow turns on round the shoulder after the contact (rad).
+const ELBOW_THROUGH := 0.6
 
 
 ## One strike of one fighter, ready to play.
@@ -136,6 +138,9 @@ func _build(def: Dictionary, low: bool) -> Keys:
 		limb.append(FOOT + _k.side)
 	else:
 		limb.append(HAND + _k.side)
+	if _k.is_elbow:
+		# The point of the elbow strikes, not the fist.
+		limb.append(ELBOW + _k.side)
 	_k.track.finish(limb, KICK_SPEED if _k.is_kick else PUNCH_SPEED)
 	return _k
 
@@ -536,19 +541,21 @@ func _uppercut() -> void:
 ## Rear elbow across: the arm folds, the elbow comes up to the side, hips and shoulders turn
 ## it through the target; the hand stays at the own chest.
 func _elbow() -> void:
+	# He only lifts the elbow out of the guard, hardly winding up: the arm has eight frames.
 	var load := _copy(st)
-	_add(load, HIP_POS, Vector3(-0.012, -0.035, -0.012))
-	_add(load, HIP_ROT, Vector3(0.0, -0.16, 0.0))
-	_add(load, SPINE, Vector3(0.02, -0.14, 0.07))
-	_put(load, CLAV + 1, Vector3(0.0, 0.25, 0.0))
-	_arm(load, 1, Vector3(-0.92, -0.18, 0.34), Vector3(0.62, 0.30, 0.55))
+	_add(load, HIP_POS, Vector3(-0.006, -0.035, -0.006))
+	_add(load, HIP_ROT, Vector3(0.0, -0.05, 0.0))
+	_add(load, SPINE, Vector3(0.02, -0.03, 0.05))
+	_put(load, CLAV + 1, Vector3(0.05, 0.25, 0.0))
+	_arm(load, 1, Vector3(-0.66, -0.52, 0.62), Vector3(0.40, 0.58, 0.62))
 	_put(load, WRIST + 1, Vector3(0.3, 0.0, 0.0))
 	_guard(load, 0)
+	# Then the legs push up and the trunk throws the folded arm round.
 	var p := _copy(st)
-	_turn(p, 0.29, 0.46, 0.12, -0.08, 0.05)
-	_add(p, HIP_POS, Vector3(0.0, -0.03, 0.10))
+	_turn(p, 0.29, 0.46, 0.08, -0.08, 0.02)
+	_add(p, HIP_POS, Vector3(0.0, 0.012, 0.10))
 	_put(p, NECK, Vector3(chin + 0.1, -0.1, 0.0))
-	_put(p, CLAV + 1, Vector3(0.4, 0.5, 0.0))
+	_put(p, CLAV + 1, Vector3(0.4, 0.6, 0.0))
 	_on_ball(p, 1, 0.6, -0.05, 0.045, Vector3(0.4, 0.0, 1.0))
 	# The shoulder stands exactly an upper arm away from the target.
 	_reach(p, _k.target, 1.0, rig.arm_l1[1])
@@ -556,17 +563,20 @@ func _elbow() -> void:
 	_put(p, WRIST + 1, Vector3(0.4, 0.0, 0.0))
 	_guard(p, 0)
 	var a := _track(load)
-	_key(0.36, a)
+	_key(0.28, a)
 	var c := _track(p)
-	_key(0.70, _mix(a, c, [0.68, 0.46, 0.34, 0.6, 0.76]), 0.34, 0.68, 1.0)
+	_key(0.66, _mix(a, c, [0.50, 0.36, 0.40, 0.55, 0.7]), 0.36, 0.50, 1.0)
 	c = _contact(p, rig.fk_shoulder(p, 1))
+	# The elbow cuts on across him at the height at which it came in, and is only stopped in the
+	# recovery: within the active phase the arm would have one frame for it.
 	var f := _copy(p)
-	_add(f, HIP_ROT, Vector3(0.0, 0.10, 0.0))
-	_add(f, SPINE, Vector3(0.05, 0.20, 0.0))
-	_fold(f, rig.fk_shoulder(f, 1) + (Vector3(0.52, -0.06, 0.80)).normalized() * rig.arm_l1[1], Vector3(0.45, -0.10, -0.80))
-	_through(1.7, c, f)
-	_key(2.3, _mix(_zero, c, [0.88, 0.8, 0.5, 0.7, 0.88]), 0.5, 0.88, 0.8)
-	_key(2.62, _mix(_zero, c, [0.46, 0.32, 0.04, 0.2, 0.4]), 0.04, 0.46, 0.3)
+	_add(f, HIP_ROT, Vector3(0.0, 0.06, 0.0))
+	_add(f, SPINE, Vector3(0.0, 0.10, 0.0))
+	var d := (_k.target - _k.root).normalized()
+	_fold(f, rig.fk_shoulder(f, 1) + Basis(Vector3.UP, ELBOW_THROUGH) * Vector3(d.x, d.y * 0.8, d.z), Vector3(0.55, -0.40, -0.55))
+	_through(2.12, c, f)
+	_key(2.42, _mix(_zero, c, [0.80, 0.66, 0.46, 0.66, 0.8]), 0.46, 0.8, 0.7)
+	_key(2.70, _mix(_zero, c, [0.36, 0.24, 0.06, 0.2, 0.32]), 0.06, 0.36, 0.2)
 	_key(3.0, _zero)
 
 

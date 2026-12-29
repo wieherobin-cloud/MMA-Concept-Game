@@ -30,6 +30,10 @@ extends RefCounted
 ## No allocations in update().
 
 const STRIKE_XFADE := 0.08
+## How much earlier / later (frames per frame) the moment of contact may be put while a strike is on
+## its way.
+const SHARE_HASTE := 0.3
+const SHARE_WAIT := 0.6
 ## Cross-fade added per rad the hips have to turn back (a spinning kick cut short), s.
 const XFADE_TURN := 0.06
 const HIT_ATTACK := 0.05
@@ -1381,7 +1385,13 @@ func _build_strike(dt: float, anim: CombatAnimState) -> void:
 	if anim.strike_share >= 0.0:
 		_share = anim.strike_share
 	elif fresh or time < StrikeContact.contact_time(def, ts, _share):
-		_share = sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
+		var to := sc.sim_share(def, low, ts) if seen else StrikeContact.SHARE_FREE
+		if not fresh:
+			# The forecast goes in whole steps and may waver by one while the limb is on its way:
+			# he does not skip ahead for that, or the limb would do two frames' way in one.
+			var frame := dt / (float(def.active) * ts)
+			to = clampf(to, _share - SHARE_HASTE * frame, _share + SHARE_WAIT * frame)
+		_share = to
 	var u := StrikeContact.phase_u(def, ts, time, _share)
 	var push: bool = keys.is_kick and float(StrikeContact.SPEC[id].up) <= 0.0
 	var w := keys.track.sample(StrikeContact.time_at(def, 1.0, u), _smp, push and anim.strike_landed > 0)

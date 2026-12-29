@@ -4,15 +4,20 @@ extends TestCase
 ##  - an arm bone never flips about its own axis (the glove turned by 180 degrees),
 ##  - the knee of the spinning back kick stays on its side while the leg folds and comes back,
 ##  - a fighter who lies on his back stays where he lies while the other follows him down,
+##  - the point of the elbow travels evenly into the elbow strike and on, it does not leap,
 ##  - the fist of a short punch in the clinch leaves and reaches the grip without a jump.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
-## Degrees per frame. Single strikes: the elbow strike is the fastest (72 measured), all others
-## stay at about 60 or below; a flip is 120 to 180.
+## Degrees per frame. Single strikes: the hook to the body is the fastest (60 measured); a flip is
+## 120 to 180.
 const MAX_TURN := 60.0
-const MAX_TURN_STRIKE := 75.0
+const MAX_TURN_STRIKE := 65.0
 ## Metres per frame. The knee is fastest in the extension into the contact (0.176 measured).
 const MAX_KNEE := 0.19
+## The elbow strike has eight frames for its way (0.233 measured, 0.363 when it leapt), and how
+## much this may change from one frame to the next (0.161 measured, 0.343 before).
+const MAX_ELBOW := 0.24
+const MAX_ELBOW_JOLT := 0.18
 const MAX_LYING := 0.03
 const MAX_CLINCH_FIST := 0.12
 
@@ -44,6 +49,16 @@ func test_spin_kick_knee_does_not_jump() -> void:
 		for scene: String in ["strike_spin_kick", "strike_spin_kick_guard"]:
 			var w := _measure(scene, pair).worst_step(["knee_l", "knee_r"], 0)
 			assert_lt(w.m, MAX_KNEE, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
+
+
+func test_elbow_strike_does_not_jump() -> void:
+	for pair: Array in PAIRS:
+		for scene: String in ["strike_elbow", "strike_elbow_guard"]:
+			var p := _measure(scene, pair)
+			var w := p.worst_step(["elbow_r", "fist_r"], 0)
+			assert_lt(w.m, MAX_ELBOW, "%s %s: %s %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
+			w = p.worst_jolt(["elbow_r", "fist_r"], 0)
+			assert_lt(w.m, MAX_ELBOW_JOLT, "%s %s: %s changes by %.1f cm in frame %d" % [scene, pair, w.point, w.m * 100.0, w.frame])
 
 
 func test_lying_fighter_stays_put_when_followed_down() -> void:

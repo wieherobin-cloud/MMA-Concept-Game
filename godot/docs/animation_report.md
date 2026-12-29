@@ -8,9 +8,9 @@ Ergänzt `playtest_undisputed3.md` (35 Punkte aus Spielersicht).
 > **Nachtrag 29.12.2026, behoben:** Nr. 1 (Arm klappt um), Nr. 3 (Sprung beim Nachsetzen), Nr. 4 (Knie beim Drehtritt),
 > der Faust-Sprung beim kurzen Schlag im Clinch und die Tiefe des Frontkicks. `tests/test_anim_pops.gd` misst die vier
 > Sprünge bei jedem Testlauf, `tools/qa/qa_pops.gd` gibt die ganze Tabelle aus.
-> **Offen dazu:** Der Ellbogenschlag bewegt sich beim Treffer in einem Bild bis zu 36 cm und dreht den Arm bis 72°.
-> `test_volumes_follow_the_rendered_body` bleibt rot: Bei Schlägen direkt nach einem anderen Schlag oder Treffer laufen
-> Bild und berechnete Trefferzonen kurz auseinander (Körper bis 12 cm, Beine bis 27 cm).
+> **Danach auch behoben:** Der Ellbogenschlag springt nicht mehr (größte Bewegung in einem Bild 23 statt 36 cm, Drehung
+> des Arms 26° statt 72°). `test_volumes_follow_the_rendered_body` ist mit unveränderten Grenzen grün: Die Trefferzonen
+> beugen den Rumpf jetzt mit, statt ihn zu verschieben, und das Taumeln läuft in Bild und Simulation nach derselben Uhr.
 > Wer auf Knien oder allen Vieren ist, wird beim Nachsetzen absichtlich umgeworfen (Kopf bis 11 cm pro Bild).
 
 ## 0. Methode und Grenzen
