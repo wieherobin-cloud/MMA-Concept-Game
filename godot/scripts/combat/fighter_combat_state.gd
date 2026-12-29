@@ -30,6 +30,8 @@ var elapsed: float = 0.0
 var prev_elapsed: float = 0.0
 ## Phase duration multiplier fixed at strike start (attribute speed x fatigue).
 var time_scale: float = 1.0
+## Force left in it, fixed at its start as well (StaminaSystem.POWER).
+var power: float = 1.0
 ## The current strike already connected (hit or blocked); each strike hits at most once.
 var has_hit: bool = false
 ## Share of the active phase after which it connected (end of that step), -1 = not yet, and
@@ -206,6 +208,7 @@ func reset() -> void:
 	elapsed = 0.0
 	prev_elapsed = 0.0
 	time_scale = 1.0
+	power = 1.0
 	has_hit = false
 	contact_share = -1.0
 	hit_guard = false

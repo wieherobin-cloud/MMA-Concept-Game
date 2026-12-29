@@ -712,6 +712,7 @@ func _transition_chance(i: int) -> float:
 		c += GrappleData.BUSY_BONUS
 	if _act_counter[i]:
 		c += GrappleData.COUNTER_BONUS
+	c *= StaminaSystem.curve(StaminaSystem.BURST, _c[i].combat.stamina)
 	return clampf(c, GrappleData.CHANCE_MIN, GrappleData.CHANCE_MAX)
 
 
@@ -928,7 +929,8 @@ func _takedown_chance(i: int) -> float:
 	var os: FighterCombatState = _c[1 - i].combat
 	var opp_hurt := os.rocked or os.body_hurt > 0.0
 	return takedown_chance(_c[i].attributes, _c[1 - i].attributes, opp_hurt,
-			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina))
+			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina)) \
+			* StaminaSystem.curve(StaminaSystem.BURST, s.stamina)
 
 
 func _resolve_strike(i: int, id: StringName) -> void:
@@ -958,18 +960,19 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var zone: StringName = d.zone
 	var base: float = d.damage
 	var damage := base * FighterAttributes.attribute_modifier(float(att_c.attributes.punch_power)) \
-			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.fatigue_damage_factor(s.stamina) \
+			* DefenseSystem.defence_factor(dfd.attributes, zone) * StaminaSystem.curve(StaminaSystem.POWER, s.stamina) \
 			* float(GrappleData.POSITION_STRIKE_MUL.get(state, 1.0))
 	if j != top and (state == &"guard" or state == &"half_guard"):
 		damage *= guard_strike_factor(dfd.attributes)
 	var blocked := false
 	var stamina_damage := 0.0
+	var full_damage := damage
 	if state == &"clinch":
 		var striking := GrappleData.STRIKES.has(da) and not _act_done[j]
 		if ds.guard >= GrappleData.COVER_THRESHOLD and not striking:
 			blocked = true
 			damage *= GrappleData.CLINCH_BLOCK_MUL
-			stamina_damage = base * DefenseSystem.BLOCK_STAMINA_MUL
+			stamina_damage = full_damage * DefenseSystem.BLOCK_STAMINA_MUL
 	elif j != top and zone == &"head" and ds.guard >= GrappleData.COVER_THRESHOLD:
 		blocked = true
 		damage *= GrappleData.COVER_HEAD_MUL
@@ -981,10 +984,10 @@ func _land_strike(i: int, d: Dictionary) -> void:
 		h.head = maxf(0.0, h.head - damage)
 	else:
 		h.body = maxf(0.0, h.body - damage)
-	ds.stamina = maxf(0.0, ds.stamina - stamina_damage)
-	if blocked:
-		ds.regen_delay = StaminaSystem.REGEN_DELAY
-	else:
+	StaminaSystem.drain(ds, stamina_damage, full_damage)
+	if blocked and StaminaSystem.is_hard(full_damage):
+		ds.regen_delay = maxf(ds.regen_delay, StaminaSystem.REGEN_DELAY)
+	if not blocked:
 		stall_time = 0.0  # covered or blocked hits do not count: a turtled bottom gets stood up
 
 	# Hit reaction (same fields as standing strikes).
@@ -1495,8 +1498,7 @@ func _clear_action(i: int) -> void:
 
 
 static func _spend(s: FighterCombatState, amount: float) -> void:
-	s.stamina = maxf(0.0, s.stamina - amount)
-	s.regen_delay = StaminaSystem.REGEN_DELAY
+	StaminaSystem.spend(s, amount)
 
 
 func _roll(chance: float) -> bool:
