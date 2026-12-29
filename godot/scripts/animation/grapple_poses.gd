@@ -39,6 +39,7 @@ const STRIKES := {
 	&"g_up_punch": Vector2(0.2, 0.3),
 	&"knee": Vector2(0.25, 0.3),
 	&"short_punch": Vector2(0.15, 0.25),
+	&"c_elbow": Vector2(0.26, 0.34),
 }
 ## Layout of the top fighter's hips relative to the bottom fighter's hips (contract
 ## section 4): x = fwd, y = lat (bottom's left), z = yaw offset. Clinch: control vs held.
@@ -123,6 +124,10 @@ var hold := {}
 var strikes := {}
 var actions := {}  # StringName -> GKey (standing actions, standup / takedown phases)
 var choke_key := GKey.new()
+## The submissions from side control, mount and the guard.
+var subs := SubmissionPoses.new()
+## The clinch in motion: at the fence, turning, the fight for the grip, its strikes.
+var clinch := ClinchPoses.new()
 
 ## Output of the last evaluate(): live weight and the root (for ground_layers).
 var live := 1.0
@@ -161,6 +166,8 @@ var _keep_arms := PackedVector3Array([Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, 
 # frame a stopped technique (or reaction) relaxes from (see _hand_over).
 var _tk := Snap.new()
 var _fin := Snap.new()
+## The last frame he was drawn in before this grapple state (start_from).
+var _from := Snap.new()
 ## The technique playing started while the body was still on its way into the hold (follow-up,
 ## counter): how much of that way was left (0..1). It gets going later (_tech_u), and a way
 ## into a new position takes longer.
@@ -277,6 +284,8 @@ func build(library: PoseLibrary, down_poses: DownPoses) -> void:
 	_build_grip_fix()
 	_build_td_follow()
 	_unlock_arms()
+	subs.build(self)
+	clinch.build(self)
 	rig.apply(lib.stance)
 
 
@@ -890,16 +899,18 @@ func _build_clinch() -> void:
 	var pc := rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT])
 	_lm["clinch_opp_chest"] = Vector3(-pc.origin.x, pc.origin.y - 0.05, 0.6 - pc.origin.z - 0.12)
 	_lm["clinch_pm"] = pm
-	# Control: double collar tie (plum): both palms cupped on the back of the partner's
-	# neck / head, one hand over the other, elbows pinched in front of the chest.
+	# Control: double collar tie (plum): both palms round the back of the partner's neck, each
+	# from its own side (arms that cross push each other off the neck). His arms go under them,
+	# so the elbows lie outside, over his upper arms.
 	p = _clinch_base(_key(&"clinch", &"control"))
 	var nk: Vector3 = pm.neck
 	var hd: Vector3 = pm.head
 	var back: Vector3 = -(pm.fwd as Vector3)
-	_arm(p, 0, _on(nk, hd, R_NECK, nk.lerp(hd, 0.3), back + (pm.left as Vector3) * 0.55, -0.015), Vector3(0.25, -1.0, -0.15))
-	_arm(p, 1, _on(nk, hd, R_NECK, nk.lerp(hd, 0.1), back - (pm.left as Vector3) * 0.55), Vector3(-0.25, -1.0, -0.15))
-	_put(p, FighterPose.WRIST_L, Vector3(0.0, 0.3, 0.0))
-	_put(p, FighterPose.WRIST_R, Vector3(0.0, 0.3, 0.0))
+	var left: Vector3 = pm.left
+	_arm(p, 0, _on(nk, hd, R_NECK, nk, back - left, 0.015), Vector3(0.74, 0.24, 0.63))
+	_arm(p, 1, _on(nk, hd, R_NECK, nk, back + left * 0.8), Vector3(-0.97, -0.21, 0.15))
+	_put(p, FighterPose.WRIST_L, Vector3(-0.7, -0.3, 0.0))
+	_put(p, FighterPose.WRIST_R, Vector3(0.7, -0.3, 0.0))
 	_put(p, FighterPose.CLAV_L, Vector3(0.3, 0.05, 0.0))
 	_put(p, FighterPose.CLAV_R, Vector3(0.3, 0.05, 0.0))
 	# Held: double underhooks, hands clasped on the partner's upper back, head on the
@@ -1006,18 +1017,20 @@ func _build_clinch_strikes(role: StringName) -> void:
 	# (A taller partner bends further away over the grip: measured, not his root distance.)
 	_strike_at(i, Vector3.ZERO, Vector3(0.0, 0.0, 0.75))
 	tab[&"knee"] = [w, i]
-	# Short punch: the right hand slips off the neck to the own ear, elbow out, and hooks back
-	# into the side of his head.
+	# Short punch: the right hand slips off him, swings out past his shoulder and hooks into the
+	# side of his head, all in one arc (SHORT_OUT, SHORT_IN).
 	w = GKey.new()
 	p = _begin(w, base.pose, Basis.IDENTITY, 1.0)
-	_put(p, FighterPose.HIP_ROT, Vector3(0.15, -0.35, 0.0))
-	_put(p, FighterPose.SPINE_ROT, Vector3(0.38, -0.15, -0.1))
-	_arm(p, 1, Vector3(-0.36, 1.42, 0.2), Vector3(-0.7, -0.7, -0.3))
+	_put(p, FighterPose.HIP_ROT, Vector3(0.15, -0.25, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.38, -0.02, -0.13))
+	_put(p, FighterPose.WRIST_R, Vector3(0.6, 0.0, 0.0))
+	_arm(p, 1, Vector3(-0.38, 1.38, 0.32) if role == &"control" else Vector3(-0.43, 1.38, 0.34), Vector3(-0.85, -0.5, -0.2))
 	i = GKey.new()
 	p = _begin(i, base.pose, Basis.IDENTITY, 1.0)
-	_put(p, FighterPose.HIP_ROT, Vector3(0.15, 0.25, 0.0))
-	_put(p, FighterPose.SPINE_ROT, Vector3(0.3, 0.25, -0.1))
-	_arm(p, 1, oh + Vector3(-0.95, -0.15, -0.3).normalized() * (R_HEAD + FIST_R + 0.02), Vector3(-1.0, -0.4, -0.1))
+	_put(p, FighterPose.HIP_ROT, Vector3(0.15, 0.2, 0.0))
+	_put(p, FighterPose.SPINE_ROT, Vector3(0.32, 0.25, -0.1))
+	_put(p, FighterPose.WRIST_R, Vector3(1.0, 0.0, 0.0))
+	_arm(p, 1, oh + Vector3(-0.95, -0.15, -0.3).normalized() * (R_HEAD + FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2))
 	_strike_at(i, Vector3(0.0, 0.0, LAYOUT[&"clinch"].x), oh)
 	tab[&"short_punch"] = [w, i]
 
@@ -1421,6 +1434,11 @@ const WIND_COIL := 0.25
 ## speed over STRIKE_GATHER of its way in time and arrives at full speed.
 const STRIKE_WIND := 0.45
 const STRIKE_GATHER := 0.4
+## The short punch in the clinch is too quick for a wind-up of its own: the hand leaves the hold
+## until SHORT_OUT of the time to the impact and already comes back in from SHORT_IN on, faster
+## and faster. One round arc, and the punch is the fastest part of it.
+const SHORT_OUT := 0.8
+const SHORT_IN := 0.35
 
 
 ## Way of a strike from the wind-up to the impact at `u` of its time.
@@ -2292,11 +2310,7 @@ func _hold_pose(state: StringName, role: StringName, a: CombatAnimState, block: 
 			live = 1.0
 			return Transform3D.IDENTITY
 		&"clinch":
-			var k: GKey = hold[&"clinch"].get(role, hold[&"clinch"][&"held"])
-			out.assign(k.pose)
-			_apply_grip_fix(out, k, a)
-			if block > 0.001:
-				_arms_toward(out, lib.stance, block)
+			clinch.hold(a, role if role == &"control" else &"held", block, out)
 			live = 1.0
 			return Transform3D.IDENTITY
 		&"takedown":
@@ -2382,6 +2396,8 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 	var fix := _frame_fix(a, state, role, gt)
 	_frame = Transform3D(Basis(Vector3.UP, a.self_yaw), a.self_pos / maxf(lib.height, 0.01)) * fix
 	_hand_over(a, t, gt)
+	if state == &"clinch":
+		clinch.update(a, t)
 	var busy := false
 	match state:
 		&"takedown":
@@ -2423,16 +2439,18 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 					busy = true
 				else:
 					_rel.t = -1.0
-			if not handled and gt < bt:
+			# (Another grip in the clinch: ClinchPoses has already moved the hands there.)
+			if not handled and gt < bt and not (state == &"clinch" and a.grapple_prev == &"clinch"):
 				var w := _smooth(gt / bt)
 				var cur_live := live
 				var pxf := _prev_hold_pose(a, block, _ka, from_down)
 				var prev_live := live
-				out.lerp_poses(_ka, out, w)
+				_kc.assign(out)
+				xf = _blend_poses(out, _ka, pxf, _kc, xf, w)
 				live = lerpf(prev_live, cur_live, w)
-				xf = blend_xf(pxf, xf, w)
 	xf = _action(a, out, xf, t)
 	xf = _choke(a, out, xf, t)
+	subs.apply(a, out, xf, t)
 	xf = _react(a, out, xf, t)
 	if _rel.t >= 0.0 and _rel.id == &"react":
 		# Pushed out of place by the partner's technique: recovers over whatever starts now
@@ -2446,6 +2464,15 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 	xf = fix * xf
 	root = xf
 	return xf
+
+
+## A new grapple state begins: `p`, `xf` = the last frame this fighter was drawn in, `node` = the
+## node it was drawn at (world, model units).
+func start_from(p: FighterPose, xf: Transform3D, node: Transform3D, t: float) -> void:
+	_from.pose.assign(p)
+	_from.xf = xf
+	_from.frame = node
+	_from.t = t
 
 
 ## Right after a change of position the top's node still travels to the new layout
@@ -2503,8 +2530,13 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	# Start pose: the previous state (standing, clinch) or lying (dive on a downed fighter).
 	var xf0: Transform3D
 	if a.grapple_role == &"bottom" and from_down:
-		xf0 = downs.lying(a, _kb)
-		xf0 = _centre_on_hips(_kb, xf0)
+		if _from.t >= 0.0:
+			# On the very spot of the mat (his node has moved under his hips meanwhile).
+			_kb.assign(_from.pose)
+			xf0 = _frame_left(_from, 0.0) * _from.xf
+		else:
+			xf0 = downs.lying(a, _kb)
+			xf0 = _centre_on_hips(_kb, xf0)
 	else:
 		xf0 = _prev_hold_pose(a, block, _kb, false)
 	var live0 := live if not (a.grapple_role == &"bottom" and from_down) else 0.0
@@ -2518,13 +2550,8 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 		var r: Transform3D
 		var wl := 0.0
 		if dive:
-			var dk: GKey = actions[&"dive"]
-			if u < 0.3:
-				r = _seg(out, _kb, xf0, live0, dk, _smooth(u / 0.3))
-			else:
-				wl = _smooth((u - 0.3) / 0.7)
-				r = _seg(out, dk.pose, Transform3D.IDENTITY, dk.live, end, wl)
-		elif trip:
+			return _dive_down(a, out, u, end, land, xf0, live0)
+		if trip:
 			# Body lock trip: tip the partner over the reaping leg, follow down onto the knees.
 			var tk: GKey = actions[&"td_trip"]
 			if u < 0.4:
@@ -2561,7 +2588,11 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	# Bottom.
 	var lie: GKey = hold[land][&"bottom"]
 	if from_down:
-		return _seg(out, _kb, xf0, 0.0, lie, _smooth(u / 0.6))
+		live = 0.0
+		# Lying he only settles under the other one; on his knees he is bowled over.
+		var on_knees := downs.variant == DownPoses.V_FLASH or downs.variant == DownPoses.V_LEG
+		var w := _smooth(u / 0.65) if on_knees else _smooth(u)
+		return _blend_arc(out, _kb, xf0, lie.pose, Transform3D(lie.root, Vector3.ZERO), w)
 	var hit: GKey = actions[&"td_hit"]
 	var air: GKey = actions[&"td_air"]
 	var sit: GKey = actions.get(StringName("td_sit_" + String(land)), actions[&"td_sit"])
@@ -2585,6 +2616,95 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	return xf
 
 
+
+
+## The dive on a downed fighter: off the feet he stands on, long and low over the mat, down into
+## the hold beside him (the node flies to the landing state's layout). Each foot stays planted
+## until the body has pushed off over it, trails in the air and comes down with the body.
+const DIVE_PASS := 0.55
+const DIVE_OFF: Array[float] = [0.4, 0.16]
+const DIVE_ON := 0.97
+const DIVE_LIFT := 0.1
+## Share of the leg's length from which on a foot that is out of reach is pulled along.
+const SOFT_REACH := 0.86
+
+func _dive_down(a: CombatAnimState, out: FighterPose, u: float, end: GKey, land: StringName,
+		xf0: Transform3D, live0: float) -> Transform3D:
+	var from := _kb
+	if _from.t >= 0.0:
+		from = _from.pose
+		xf0 = _frame_left(_from, 0.0) * _from.xf
+		live0 = 0.0
+	var dk: GKey = actions[&"dive"]
+	# Stretches out over the mat while the node carries him, holds that for a moment in the
+	# flight and settles into the hold.
+	var r: Transform3D
+	var pass_u := GrappleData.DIVE_HIT * 0.94 if a.grapple_punch else DIVE_PASS
+	if u < pass_u:
+		var w := _smooth(u / pass_u)
+		r = _blend_poses(out, from, xf0, dk.pose, Transform3D(dk.root, Vector3.ZERO), w)
+		live = live0 * (1.0 - w)
+	else:
+		var w := _smooth((u - pass_u) / (1.0 - pass_u))
+		r = _blend_poses(out, dk.pose, Transform3D(dk.root, Vector3.ZERO), end.pose, Transform3D(end.root, Vector3.ZERO), w)
+		live = 0.0
+		_apply_grip_fix(out, end, a, w)
+	var spot := _node_fix(a, land, land) * Transform3D(end.root, Vector3.ZERO)
+	var ri := r.affine_inverse()
+	for f in 2:
+		var ch := FighterPose.FOOT_L + f
+		var w := _smooth((u - DIVE_OFF[f]) / (DIVE_ON - DIVE_OFF[f]))
+		var p := (xf0 * (from.v[ch] as Vector3)).lerp(spot * (end.pose.v[ch] as Vector3), w)
+		p.y += DIVE_LIFT * 4.0 * w * (1.0 - w)
+		# As far as the leg reaches; the knee does not snap straight, the foot comes along before.
+		var hip := r * rig.fk_hip(out, f)
+		var reach := rig.leg_l1[f] + rig.leg_l2[f]
+		var far := (p - hip).length() / reach
+		if far > SOFT_REACH:
+			# (Not at once: he may push off out of a long step.)
+			p = p.lerp(hip + (p - hip) * ((1.0 - (1.0 - SOFT_REACH) * exp((SOFT_REACH - far) / (1.0 - SOFT_REACH))) / far),
+					_smooth(u / 0.3))
+		out.v[ch] = ri * p
+	if a.grapple_punch and not a.opp_down.is_empty():
+		_dive_punch(a, out, u, r)
+	return r
+
+
+## The right fist of the dive: cocked behind the ear in the push-off, on his head at
+## GrappleData.DIVE_HIT, then into the hold. The trunk goes along as far as the arm needs.
+func _dive_punch(a: CombatAnimState, out: FighterPose, u: float, r: Transform3D) -> void:
+	var x := Transform3D(Basis(Vector3.UP, a.opp_yaw).scaled(Vector3.ONE * a.opp_height), a.opp_pos)
+	var head := r.affine_inverse() * (x * FollowUpSystem.target_point(a.opp_down, &"head") / lib.height)
+	var hit := u / GrappleData.DIVE_HIT
+	var back := clampf((u - GrappleData.DIVE_HIT) / (1.0 - GrappleData.DIVE_HIT), 0.0, 1.0)
+	var reach := rig.max_arm_reach(1) * 0.97
+	var w := _smooth((hit - 0.45) / 0.55) * (1.0 - _smooth(back))
+	# Shoulder forward and down to it.
+	var spine: Vector3 = out.v[FighterPose.SPINE_ROT]
+	var wind := _smooth(hit / 0.45) * (1.0 - _smooth((hit - 0.45) / 0.55))
+	spine.y -= 0.45 * wind
+	out.v[FighterPose.SPINE_ROT] = spine + Vector3(0.0, 0.4, 0.0) * w
+	var short := rig.fk_shoulder(out, 1).distance_to(head) - reach - FollowPoses.AT_HEAD
+	out.v[FighterPose.SPINE_ROT] = spine + Vector3(clampf(short * 2.5 + 0.05, 0.0, 0.6), 0.4, 0.0) * w
+	var sh := rig.fk_shoulder(out, 1)
+	var dir := (sh - head).normalized()
+	var at := head + dir * FollowPoses.AT_HEAD
+	if at.distance_to(sh) > reach:
+		at = sh - dir * reach
+	var inv := r.basis.inverse()
+	var cock := sh + inv * Vector3(-0.12, 0.16, -0.16)
+	var hand: Vector3 = out.v[FighterPose.HAND_R]
+	if hit < 0.45:
+		hand = hand.lerp(cock, _smooth(hit / 0.45))
+	elif hit < 1.0:
+		var v := (hit - 0.45) / 0.55
+		hand = cock.lerp(at, v * v * (1.8 - 0.8 * v))
+	else:
+		hand = at.lerp(hand, _smooth((back - 0.15) / 0.85))
+	out.v[FighterPose.HAND_R] = hand
+	var pole := (inv * Vector3(-1.0, 0.35, -0.5)).normalized()
+	var pw := _smooth(hit / 0.45) * (1.0 - _smooth(back))
+	out.v[FighterPose.ELBOW_R] = (out.v[FighterPose.ELBOW_R] as Vector3).normalized().slerp(pole, pw)
 
 
 ## Where progress u lies in the technique phases `ph`: (index of the key it moves to, blend
@@ -2856,7 +2976,7 @@ func _standup(a: CombatAnimState, out: FighterPose, gt: float, block: float, fro
 		xf0 = _fin.xf
 		live0 = _fin.live
 	# The loser of a finished fight stays down.
-	if a.grapple_role == &"bottom" and (a.ko or a.tapped):
+	if a.grapple_role == &"bottom" and (a.ko or (a.tapped and a.lost > 0.5)):
 		out.assign(_kb)
 		live = live0
 		return _frame_left(_fin, 0.0) * xf0 if led else xf0
@@ -3036,11 +3156,12 @@ func _action(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) ->
 		&"stuffed":
 			return _lerp_key(out, xf, actions[id], _smooth(u / 0.22) * (1.0 - _smooth((u - 0.62) / 0.38)))
 		&"break":
-			var k: GKey = actions[&"break_control" if role == &"control" else &"break_held"]
-			return _lerp_key(out, xf, k, _smooth(u / 0.4) * (1.0 - _smooth((u - 0.7) / 0.3)))
+			clinch.act(a, actions[&"break_control" if role == &"control" else &"break_held"],
+					_smooth(u / 0.4) * (1.0 - _smooth((u - 0.7) / 0.3)), out, true)
+			return xf
 		&"trip":
-			var k: GKey = actions[&"trip_control" if role == &"control" else &"trip_held"]
-			return _lerp_key(out, xf, k, _smooth(u / 0.55))
+			clinch.act(a, actions[&"trip_control" if role == &"control" else &"trip_held"], _smooth(u / 0.55), out, false)
+			return xf
 		&"choke_sink", &"choking":
 			return xf  # see _choke()
 		&"getup":
@@ -3355,13 +3476,26 @@ func _strike(a: CombatAnimState, id: StringName, at: float, out: FighterPose, xf
 	var w := 1.0
 	if at < t_imp:
 		var u := at / t_imp
-		if u < STRIKE_WIND:
+		if id == &"short_punch":
+			w = _smooth(u / SHORT_OUT)
+			e = pow(maxf(u - SHORT_IN, 0.0) / (1.0 - SHORT_IN), 2.0)
+		elif u < STRIKE_WIND:
 			e = 0.0
 			w = _smooth(u / STRIKE_WIND)
 		else:
 			e = _drive((u - STRIKE_WIND) / (1.0 - STRIKE_WIND))
 	else:
-		w = 1.0 - _smooth(((at - t_imp) / t_rec - 0.15) / 0.85)
+		var u := (at - t_imp) / t_rec
+		w = 1.0 - _smooth((u - 0.15) / 0.85)
+		if id == &"short_punch":
+			# (The same way back, past his shoulder.)
+			w = 1.0 - _smooth((u - 0.25) / 0.75)
+			e = 1.0 - _smooth((u - 0.1) / 0.6)
+		elif id == &"c_elbow":
+			w = 1.0 - _smooth((u - 0.3) / 0.7)
+			e = 1.0 - 0.7 * _smooth((u - 0.12) / 0.7)
+	if state == &"clinch" and clinch.strike(a, id, w, e, out):
+		return xf
 	var hk: GKey = hold[state].get(role, hold[state].values()[0])
 	_kc.lerp_poses(wk.pose, ik.pose, e)
 	if ik.grip_on:
@@ -3438,7 +3572,7 @@ func ground_layers(a: CombatAnimState, p: FighterPose, gw: float, t: float, dt: 
 			p.v[FighterPose.WRIST_L + s] = (p.v[FighterPose.WRIST_L + s] as Vector3).lerp(Vector3.ZERO, c)
 	else:
 		# Cover-up: both gloves over the face.
-		var b := clampf(a.block, 0.0, 1.0) * gw
+		var b := clampf(a.block, 0.0, 1.0) * gw * (1.0 - subs.weight)
 		if b > 0.001:
 			for s in 2:
 				var sg := 1.0 if s == 0 else -1.0
@@ -3568,7 +3702,7 @@ func _bc_caps(xf: Transform3D) -> Array:
 		a[BC.SHIN_L + s] = xf * rig.knee_pos[s]
 		b[BC.SHIN_L + s] = xf * rig.ankle_pos[s]
 		a[BC.FOOT_L + s] = xf * rig.ankle_pos[s]
-		b[BC.FOOT_L + s] = xf * rig.toe_pos[s]
+		b[BC.FOOT_L + s] = xf * rig.ankle_pos[s].lerp(rig.toe_pos[s], BC.FOOT_LEN)
 	return [a, b]
 
 

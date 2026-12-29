@@ -1,0 +1,312 @@
+extends TestCase
+## The clinch in motion: pushing, the fence, turning off it, the fight for the grip
+## (docs/clinch_kaefig.md).
+
+const DT := 1.0 / 60.0
+
+
+class Duel:
+	var a: TestCombatant
+	var b: TestCombatant
+	var sys := CombatSystem.new()
+	var bounds := OctagonBounds.new(4.6)
+	var events: Array[CombatEvent] = []
+	## Longest way of a fighter in one step and the closest they came (m).
+	var jump := 0.0
+	var closest := INF
+	var farthest_out := INF
+
+	var g: GrappleSystem:
+		get:
+			return sys.grapple
+
+
+## a in the clinch as control at (x, z) facing +Z, b in front of it.
+func _clinch(x: float = 0.0, z: float = 0.0, a_id: StringName = &"striker", b_id: StringName = &"striker",
+		control: int = 0) -> Duel:
+	var f := Duel.new()
+	f.a = TestCombatant.new(a_id)
+	f.b = TestCombatant.new(b_id)
+	f.sys.reset(f.a, f.b, 1)
+	f.a.movement.reset(x, z, 0.0)
+	f.b.movement.reset(x, z + 0.7, PI)
+	f.g.debug_enter(&"clinch", control, f.a, f.b)
+	_run(f, 0.6)
+	f.jump = 0.0
+	f.closest = INF
+	return f
+
+
+func _step(f: Duel) -> void:
+	f.sys.step(DT, f.a, f.b, f.bounds)
+	for c: TestCombatant in [f.a, f.b]:
+		var m := c.movement
+		f.jump = maxf(f.jump, Vector2(m.x - m.prev_x, m.z - m.prev_z).length())
+		f.farthest_out = minf(f.farthest_out, f.bounds.distance_to_fence(m.x, m.z))
+	f.closest = minf(f.closest, _dist(f))
+	for e in f.sys.events:
+		f.events.append(CombatEvent.new().copy_from(e))
+
+
+func _run(f: Duel, seconds: float) -> void:
+	for i in int(ceil(seconds / DT - 1e-6)):
+		_step(f)
+
+
+func _dist(f: Duel) -> float:
+	return Vector2(f.a.movement.x - f.b.movement.x, f.a.movement.z - f.b.movement.z).length()
+
+
+func _count(f: Duel, type: StringName, attacker: int) -> int:
+	var n := 0
+	for e in f.events:
+		if e.type == type and e.attacker == attacker:
+			n += 1
+	return n
+
+
+## a presses b against the +Z fence.
+func _pinned(a_id: StringName = &"striker", b_id: StringName = &"striker", control: int = 0) -> Duel:
+	var f := _clinch(0.0, 3.0, a_id, b_id, control)
+	f.a.commands.push = Vector2(0.0, 1.0)
+	_run(f, 2.0)
+	assert_eq(f.g.cage, 1, "b is pinned")
+	return f
+
+
+func test_without_a_push_nobody_moves() -> void:
+	var f := _clinch()
+	var x := f.a.movement.z
+	_run(f, 2.0)
+	assert_near(f.a.movement.z, x, 2e-3)
+	assert_near(f.a.movement.vz, 0.0, 1e-6)
+
+
+func test_pushing_drives_the_opponent_to_the_fence_and_pins_him() -> void:
+	var f := _clinch()
+	f.a.commands.push = Vector2(0.0, 1.0)
+	_run(f, 1.0)
+	assert_gt(f.a.movement.z, 0.4, "they move")
+	assert_gt(f.a.movement.vz, 0.5, "the feet know it")
+	assert_eq(f.g.cage, -1)
+	_run(f, 5.0)
+	assert_eq(f.g.cage, 1)
+	assert_eq(f.a.combat.g_cage, &"pressing")
+	assert_eq(f.b.combat.g_cage, &"pinned")
+	assert_eq(_count(f, &"cage", 0), 1, "announced once")
+	assert_near(f.bounds.distance_to_fence(f.b.movement.x, f.b.movement.z), GrappleData.CAGE_GAP, 0.01)
+	assert_near(absf(f.b.movement.yaw), PI, 0.02, "his back is on the fence")
+	assert_near(_dist(f), GrappleData.CLINCH_DISTANCE, 0.01)
+	assert_lt(f.jump, 0.03, "no jumps")
+
+
+func test_a_push_to_the_side_turns_the_pair_and_works_for_both_roles() -> void:
+	for control in 2:
+		for push: Vector2 in [Vector2(1.0, 0.0), Vector2(-0.7, 0.7), Vector2(0.4, 0.9)]:
+			var f := _clinch(0.0, 0.0, &"striker", &"striker", control)
+			f.a.commands.push = push
+			_run(f, 8.0)
+			assert_eq(f.g.cage, 1, "%s %s" % [control, push])
+			assert_lt(f.jump, 0.05)
+			assert_gt(f.closest, GrappleData.CLINCH_DISTANCE - 0.02)
+			assert_ge(f.farthest_out, GrappleData.CAGE_GAP - 1e-3)
+
+
+func test_equal_pushes_cancel_and_the_stronger_wrestler_wins() -> void:
+	var f := _clinch(0.0, 0.0, &"wrestler", &"striker", 1)
+	f.a.commands.push = Vector2(0.0, 1.0)
+	f.b.commands.push = Vector2(0.0, -1.0)
+	_run(f, 2.0)
+	assert_gt(f.a.movement.z, 0.15, "the wrestler moves the striker")
+	var e := _clinch(0.0, 0.0, &"striker", &"striker", 0)
+	e.a.commands.push = Vector2(0.0, 1.0)
+	_run(e, 2.0)
+	assert_gt(e.a.movement.z, f.a.movement.z, "against nobody it goes faster")
+
+
+func test_letting_go_lets_him_walk_off_the_fence() -> void:
+	var f := _pinned()
+	f.b.commands.push = Vector2(0.0, -1.0)
+	_run(f, 1.5)
+	assert_eq(f.g.cage, 1, "held there while a leans in as hard")
+	f.a.commands.push = Vector2.ZERO
+	_run(f, 1.5)
+	assert_eq(f.g.cage, -1)
+	assert_eq(f.b.combat.g_cage, &"")
+
+
+func test_turn_swaps_the_places_at_the_fence() -> void:
+	for dir: StringName in [&"left", &"right"]:
+		for control in 2:
+			var f := _pinned(&"striker", &"striker", control)
+			f.g.force_roll = 0.0
+			f.jump = 0.0
+			f.closest = INF
+			f.b.commands.grapple = &"advance"
+			f.b.commands.grapple_dir = dir
+			f.b.commands.push = Vector2(0.0, 1.0)
+			_step(f)
+			assert_eq(f.b.combat.g_action, &"turn")
+			assert_eq(f.b.combat.g_dir, dir, "it can be read")
+			_run(f, 2.6)
+			assert_eq(_count(f, &"turn", 1), 1)
+			assert_eq(f.g.cage, 0, "now a is pinned (%s, control %d)" % [dir, control])
+			assert_eq(f.g.role_of(1), &"control")
+			assert_lt(f.jump, 0.06, "the pair swings round, nobody jumps")
+			assert_gt(f.closest, GrappleData.CLINCH_DISTANCE - 0.03)
+			assert_ge(f.farthest_out, GrappleData.CAGE_GAP - 1e-3)
+
+
+func test_turn_can_be_blocked_and_leaves_him_open() -> void:
+	var f := _pinned()
+	f.g.force_roll = 0.0
+	f.b.commands.grapple = &"advance"
+	f.b.commands.grapple_dir = &"left"
+	_run(f, 0.3)
+	f.a.commands.block = true
+	f.a.commands.deny = &"left"
+	_run(f, 0.3)
+	assert_eq(_count(f, &"denied", 0), 1)
+	assert_gt(f.g.recover_of(1), 0.0)
+	assert_gt(f.g.counter_of(0), 0.0, "timed")
+	assert_eq(f.g.cage, 1)
+	f.b.commands.grapple = &"takedown"
+	_step(f)
+	assert_eq(f.g.action_of(1), &"", "off balance")
+
+
+func test_held_fighter_takes_the_better_grip() -> void:
+	var f := _clinch()
+	f.g.force_roll = 0.0
+	f.a.commands.grapple = &"advance"
+	_step(f)
+	assert_eq(f.g.action_of(0), &"", "control has nothing to gain")
+	_run(f, 0.5)
+	var az := f.a.movement.z
+	f.b.commands.grapple = &"advance"
+	_run(f, 1.6)
+	assert_eq(f.g.role_of(1), &"control")
+	assert_eq(f.g.state, &"clinch")
+	assert_near(f.a.movement.z, az, 0.05, "they stay where they are")
+	assert_lt(f.jump, 0.03)
+
+
+func test_fence_changes_strikes_trips_and_breaks() -> void:
+	var dmg := {}
+	for who in 2:
+		for at_cage: bool in [false, true]:
+			var f := _pinned() if at_cage else _clinch()
+			var att := f.a if who == 0 else f.b
+			f.a.combat.stamina = 100.0
+			f.b.combat.stamina = 100.0
+			f.events.clear()
+			att.commands.strike = &"jab"
+			_run(f, 0.5)
+			for e in f.events:
+				if e.type == &"hit":
+					dmg[[who, at_cage]] = e.damage
+	assert_near(dmg[[0, true]] / dmg[[0, false]], GrappleData.PRESS_STRIKE_MUL, 0.01)
+	assert_near(dmg[[1, true]] / dmg[[1, false]], GrappleData.PINNED_STRIKE_MUL, 0.01)
+	var chance := {}
+	for id: StringName in [&"takedown", &"clinch"]:
+		for who in 2:
+			for at_cage: bool in [false, true]:
+				var f := _pinned() if at_cage else _clinch()
+				f.a.combat.stamina = 100.0
+				f.b.combat.stamina = 100.0
+				f.g.force_roll = 0.99
+				(f.a if who == 0 else f.b).commands.grapple = id
+				_run(f, 0.4)
+				chance[[id, who, at_cage]] = f.g.last_chance
+	assert_gt(chance[[&"takedown", 0, true]], chance[[&"takedown", 0, false]] + 0.08)
+	assert_lt(chance[[&"takedown", 1, true]], chance[[&"takedown", 1, false]] - 0.1)
+	assert_lt(chance[[&"clinch", 1, true]], chance[[&"clinch", 1, false]] - 0.15)
+
+
+func test_leaning_wears_down_but_empties_nobody() -> void:
+	var f := _pinned()
+	f.a.combat.stamina = 60.0
+	f.b.combat.stamina = 60.0
+	_run(f, 4.0)
+	assert_lt(f.a.combat.stamina, 57.0)
+	assert_lt(f.b.combat.stamina, f.a.combat.stamina, "the pinned one pays more")
+	f.a.combat.stamina = 26.0
+	f.b.combat.stamina = 12.0
+	_run(f, 3.0)
+	assert_ge(f.a.combat.stamina, StaminaSystem.LIGHT_FLOOR - 1e-6)
+	assert_ge(f.b.combat.stamina, 12.0 - 1e-6)
+
+
+func test_break_and_trip_at_the_fence_have_room() -> void:
+	var f := _pinned()
+	f.g.force_roll = 0.0
+	f.jump = 0.0
+	f.b.commands.grapple = &"clinch"
+	_run(f, 0.5)
+	assert_eq(f.g.state, &"")
+	assert_eq(f.g.cage, -1)
+	assert_lt(f.jump, 0.3)
+	assert_ge(f.farthest_out, FighterMovement.BODY_RADIUS - 1e-3)
+	var t := _pinned()
+	t.g.force_roll = 0.0
+	t.jump = 0.0
+	t.a.commands.grapple = &"takedown"
+	_run(t, 0.6)
+	assert_eq(t.g.state, &"takedown")
+	_run(t, 0.7)
+	assert_true(t.g.on_ground())
+	assert_lt(t.jump, 0.04, "slides off the fence evenly")
+	assert_ge(t.bounds.distance_to_fence(t.b.movement.x, t.b.movement.z), GrappleData.ANCHOR_FENCE_MARGIN - 0.03)
+
+
+func test_referee_waits_for_nothing_to_happen() -> void:
+	var f := _pinned()
+	_run(f, GrappleData.CLINCH_IDLE_TIME - 2.0)
+	assert_eq(f.g.state, &"clinch")
+	f.a.commands.strike = &"body_kick"
+	_run(f, 4.0)
+	assert_eq(f.g.state, &"clinch", "a clean knee gives them more time")
+	_run(f, GrappleData.CLINCH_IDLE_TIME)
+	assert_eq(f.g.state, &"")
+	assert_eq(_count(f, &"clinch_break", -1), 1)
+
+
+func test_ai_presses_to_the_fence_and_the_pinned_one_turns_off_it() -> void:
+	var pinned := 0
+	var turned := 0
+	for seed in 20:
+		var d := AIDuel.new(&"wrestler", 1, &"bjj", 1, seed)
+		d.a.movement.reset(0.0, 2.6, 0.0)
+		d.b.movement.reset(0.0, 3.3, PI)
+		d.combat.grapple.debug_enter(&"clinch", 0, d.a, d.b)
+		for i in 1200:
+			d.step()
+			for e: CombatEvent in d.combat.events:
+				if e.type == &"cage" and e.attacker == 0:
+					pinned += 1
+				elif e.type == &"turn" and e.strike == &"cage":
+					turned += 1
+			if d.combat.grapple.state != &"clinch":
+				break
+	assert_gt(pinned, 5, "the wrestler gets him to the fence")
+	assert_gt(turned, 0, "and now and then he turns the wrestler round")
+
+
+func test_the_same_strike_over_and_over_gets_weaker_in_the_clinch() -> void:
+	var f := _clinch()
+	var damage: Array[float] = []
+	for id: StringName in [&"body_kick", &"body_kick", &"body_kick", &"body_kick", &"jab", &"body_kick"]:
+		f.events.clear()
+		f.a.combat.stamina = 100.0
+		f.a.commands.strike = id
+		_step(f)
+		f.a.commands.strike = &""
+		_run(f, 0.65)
+		for e in f.events:
+			if e.type == &"hit" and e.attacker == 0:
+				damage.append(e.damage)
+	assert_eq(damage.size(), 6)
+	assert_near(damage[1], damage[0], 1e-3, "twice is free")
+	assert_lt(damage[2], damage[1], "the third is weaker")
+	assert_lt(damage[3], damage[2], "the fourth even more")
+	assert_near(damage[5], damage[0], 1e-3, "another strike in between makes it fresh again")

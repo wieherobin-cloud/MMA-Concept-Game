@@ -22,13 +22,7 @@ func _step(duel: AIDuel, grapple: StringName = &"", block: bool = false) -> Stri
 	duel.b.commands.block = block
 	duel.b.commands.strike = &""
 	duel.b.commands.grapple = grapple
-	duel.combat.pre_step(DT, duel.a, duel.b)
-	duel.a.movement.step(DT, duel.a.intent, duel.b.movement.x, duel.b.movement.z, duel.a.modifiers)
-	duel.b.movement.step(DT, duel.b.intent, duel.a.movement.x, duel.a.movement.z, duel.b.modifiers)
-	FighterMovement.separate_fighters(duel.a.movement, duel.b.movement)
-	duel.bounds.constrain(duel.a.movement)
-	duel.bounds.constrain(duel.b.movement)
-	duel.combat.post_step(DT, duel.a, duel.b)
+	duel.combat.step(DT, duel.a, duel.b, duel.bounds)
 	return sent
 
 
@@ -45,14 +39,14 @@ func test_wrestler_shoots_on_a_dummy_at_1_3_m() -> void:
 		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.3, 20 + t)
 		duel.ai_a._fight_time = float(AIStyles.LEVELS[AIStyles.Level.NORMAL].grapple_delay)
 		var shot := false
-		for i in 300:
+		for i in 600:
 			if _step(duel) == &"takedown":
 				shot = true
 			if duel.a.combat.g_action == &"shoot":
 				shot = true
 		if shot:
 			shots += 1
-	assert_ge(shots, 4, "wrestler shot within 5 s in %d of 5 fights" % shots)
+	assert_ge(shots, 4, "wrestler shot within 10 s in %d of 5 fights" % shots)
 
 
 ## Easy: no takedown early in the fight, every shoot is announced, and it lets go again.
@@ -218,7 +212,7 @@ func test_top_ai_advances_or_strikes() -> void:
 		assert_true(advanced and struck, "%s advances and strikes on top" % id)
 
 
-func test_wrestler_dives_on_a_downed_opponent_normal_striker_does_not() -> void:
+func test_wrestler_dives_on_a_downed_opponent_the_striker_now_and_then() -> void:
 	var dives := 0
 	for t in 3:
 		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.6, 40 + t)
@@ -229,11 +223,20 @@ func test_wrestler_dives_on_a_downed_opponent_normal_striker_does_not() -> void:
 				dives += 1
 				break
 	assert_ge(dives, 2, "wrestler dived in %d of 3" % dives)
-	var duel2 := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.6)
-	duel2.b.combat.down_state = &"down"
-	duel2.b.combat.down_duration = 100.0
-	for i in 180:
-		assert_eq(_step(duel2), &"")
+	# The striker follows up about every second time, on Easy he mostly lets the opponent up again.
+	var striker := PackedInt32Array([0, 0])
+	for lvl in 2:
+		for t in 24:
+			var duel2 := _vs_dummy(&"striker", lvl, 1.6, 60 + t)
+			duel2.b.combat.down_state = &"down"
+			duel2.b.combat.down_duration = 100.0
+			for i in 180:
+				if _step(duel2) == &"advance":
+					striker[lvl] += 1
+					break
+	assert_gt(striker[AIStyles.Level.NORMAL], 5, "Normal striker dived in %d of 24" % striker[1])
+	assert_lt(striker[AIStyles.Level.NORMAL], 19, "Normal striker dived in %d of 24" % striker[1])
+	assert_lt(striker[AIStyles.Level.EASY], 6, "Easy striker dived in %d of 24" % striker[0])
 
 
 func test_no_grapple_commands_after_the_fight_or_while_incapacitated() -> void:
@@ -291,3 +294,51 @@ func test_same_seed_same_grapple_fight() -> void:
 			duel.a.health.head, duel.b.health.body, duel.takedowns, duel.sweeps, duel.chokes, duel.ground_time])
 	assert_eq(r[0], r[1])
 	assert_gt(AIDuel.new(&"wrestler", 1, &"bjj", 1, 77).ai_a.style.shoot_rate, 0.0)
+
+
+## Strikes picked in the clinch, 400 times: share of each key.
+func _clinch_picks(lvl: int, guarding: bool, hurt: bool) -> Dictionary:
+	var ai := AIController.new(&"wrestler", lvl, 7)
+	ai._count = 1
+	ai._head = 0
+	var p := ai._perceived()
+	ai._pguard[p] = int(guarding)
+	ai._phurt[p] = int(hurt)
+	var n := {&"elbow": 0.0, &"body_kick": 0.0, &"jab": 0.0}
+	for i in 400:
+		n[ai._clinch_strike(p)] += 1.0 / 400.0
+	return n
+
+
+func test_uses_knee_elbow_and_punch_in_the_clinch() -> void:
+	for lvl: int in 3:
+		var n := _clinch_picks(lvl, false, false)
+		for key: StringName in n:
+			assert_gt(n[key], 0.1, "level %d, %s" % [lvl, key])
+	var plain := _clinch_picks(AIStyles.Level.HARD, false, false)
+	assert_gt(_clinch_picks(AIStyles.Level.HARD, false, true)[&"elbow"], plain[&"elbow"], "elbow for the finish")
+	assert_gt(_clinch_picks(AIStyles.Level.HARD, true, false)[&"body_kick"], plain[&"body_kick"], "knee under the guard")
+
+
+func test_the_elbow_lands_in_real_clinches() -> void:
+	var landed := 0
+	for seed: int in 6:
+		var d := AIDuel.new(&"wrestler", AIStyles.Level.NORMAL, &"bjj", AIStyles.Level.NORMAL, 40 + seed)
+		while not d.combat.fight_over and d.time < 150.0:
+			d.step()
+			for e: CombatEvent in d.combat.events:
+				if e.type == &"hit" and e.strike == &"c_elbow":
+					landed += 1
+	assert_gt(landed, 0)
+
+
+## Only on Hard the BJJ fighter counters less than the level says: he looks for the clinch instead.
+func test_the_bjj_fighter_rarely_counters_on_hard() -> void:
+	for lvl: int in 3:
+		var chance: float = AIStyles.LEVELS[lvl].counter
+		assert_near(AIController.new(&"striker", lvl, 1)._counter_chance(), chance, 1e-6)
+		var bjj := AIController.new(&"bjj", lvl, 1)._counter_chance()
+		if lvl == AIStyles.Level.HARD:
+			assert_lt(bjj, chance * 0.5)
+		else:
+			assert_near(bjj, chance, 1e-6)

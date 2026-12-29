@@ -85,14 +85,7 @@ func step() -> void:
 	if _ai.size() == 2:
 		_ai[0].step(DT, red, blue, bounds, red.intent, combat.fight_over)
 		_ai[1].step(DT, blue, red, bounds, blue.intent, combat.fight_over)
-	combat.pre_step(DT, red, blue)
-	red.fixed_update(DT, blue)
-	blue.fixed_update(DT, red)
-	for i in 2:
-		FighterMovement.separate_fighters(red.movement, blue.movement)
-		bounds.constrain(red.movement)
-		bounds.constrain(blue.movement)
-	combat.post_step(DT, red, blue)
+	combat.step(DT, red, blue, bounds)
 	_step += 1
 	red.render_update(1.0, DT)
 	blue.render_update(1.0, DT)

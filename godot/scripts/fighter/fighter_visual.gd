@@ -41,7 +41,8 @@ static func scene_path(archetype: StringName) -> String:
 	return "%s%s/%s.glb" % [CHAR_DIR, archetype, archetype]
 
 
-func setup(def: Dictionary) -> void:
+## `corner` &"red" / &"blue" colours the shorts and glove straps; without one they stay as painted.
+func setup(def: Dictionary, corner: StringName = &"") -> void:
 	var app: Dictionary = def.appearance
 	var archetype: StringName = StringName(String(def.get("id", &"striker")))
 	if not ARCHETYPES.has(archetype):
@@ -55,6 +56,7 @@ func setup(def: Dictionary) -> void:
 	skeleton = model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 
 	var materials := _materials(archetype, app)
+	_dress(materials["Gear"], archetype, corner, bool(def.get("second_look", false)))
 	for mi: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
 		for s in mi.mesh.get_surface_count():
 			mi.set_surface_override_material(s, materials[mi.mesh.surface_get_material(s).resource_name])
@@ -93,7 +95,8 @@ static func _hands_open(anim: CombatAnimState) -> bool:
 		return false
 	if anim.down_state != &"":
 		return true
-	return anim.grapple != &"" and not FIST_ACTIONS.has(anim.grapple_action)
+	return anim.grapple != &"" and not FIST_ACTIONS.has(anim.grapple_action) \
+			and not (anim.grapple == &"takedown" and anim.grapple_punch)
 
 
 # -----------------------------------------------------------------------------
@@ -116,6 +119,23 @@ static func _materials(archetype: StringName, app: Dictionary) -> Dictionary:
 	out["Hair"] = _shader_material("hair")
 	out["Hair"].set_shader_parameter("hair_color", app.hair)
 	return out
+
+
+## Main colour of the painted shorts and glove straps (linear, as in paintgear.mjs).
+const PAINT := {
+	&"striker": Vector3(0.46, 0.012, 0.022), &"wrestler": Vector3(0.010, 0.055, 0.42), &"bjj": Vector3(0.010, 0.19, 0.060),
+}
+const CORNER_COLOR := {&"red": Vector3(0.46, 0.012, 0.022), &"blue": Vector3(0.010, 0.055, 0.42)}
+
+
+## Shorts and glove straps in the colour of the corner; `second` = the second outfit.
+static func _dress(gear: ShaderMaterial, archetype: StringName, corner: StringName, second: bool) -> void:
+	if not CORNER_COLOR.has(corner):
+		return
+	gear.set_shader_parameter("paint_color", PAINT[archetype])
+	gear.set_shader_parameter("corner_color", CORNER_COLOR[corner])
+	gear.set_shader_parameter("recolor", 1.0)
+	gear.set_shader_parameter("second", 1.0 if second else 0.0)
 
 
 static func _shader_material(shader: String) -> ShaderMaterial:

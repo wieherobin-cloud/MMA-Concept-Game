@@ -34,14 +34,14 @@ static func outcome(sid: StringName, did: StringName, d: float, block: bool, bod
 
 
 func _init() -> void:
-	for leg in [true, false]:
+	for leg: bool in [true, false]:
 		HurtVolumes.legacy = leg
 		print("== %s volumes (rows: punch; columns: d = 0.6 0.7 0.8 0.9 1.0, open | guard)" % ("LEGACY" if leg else "BODY"))
 		for did in IDS:
 			print("  vs %s" % did)
 			for sid in PUNCHES:
 				var line := "    %-10s" % sid
-				for blk in [false, true]:
+				for blk: bool in [false, true]:
 					for di in range(6, 11):
 						line += " %-2s" % outcome(sid, did, di * 0.1, blk)
 					line += "  |"
