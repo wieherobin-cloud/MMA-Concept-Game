@@ -6,6 +6,27 @@ extends RefCounted
 
 const MAX_HEALTH := 100.0
 
+## Both corners picked the same fighter: the one in the blue corner is told apart by this hair
+## colour, the second outfit (FighterVisual) and a "Blue" in his nickname.
+const SECOND_HAIR := {
+	&"striker": Color("#9c8058"), &"wrestler": Color("#120d0a"), &"bjj": Color("#7a4a20"),
+}
+
+
+## The definition of the fighter `id` in a corner, against `opponent_id`.
+static func for_corner(id: StringName, corner: StringName, opponent_id: StringName) -> Dictionary:
+	var def: Dictionary = ARCHETYPES[id]
+	if corner != &"blue" or id != opponent_id:
+		return def
+	var out := def.duplicate(true)
+	# Mateo "Viper" Reyes -> "Blue Viper" Reyes: no longer than the plates are made for.
+	var full := String(def.name)
+	out.name = "\"Blue " + full.substr(full.find("\"") + 1)
+	out.appearance.hair = SECOND_HAIR[id]
+	out.second_look = true
+	return out
+
+
 ## Each entry: id, name, archetype, preferred_range (preferred striking/engagement
 ## distance in metres, spec 4.1), attributes, appearance (shoulder_width / bulk / height
 ## are multipliers on shoulder width, limb/torso thickness and overall height).

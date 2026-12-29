@@ -1,10 +1,11 @@
 class_name AIDuel
 extends RefCounted
 ## Headless AI-vs-AI fight with the same step order as Game._physics_process, without any
-## nodes or rendering. Used by the tests and by tests/ai_league.gd for balancing.
+## nodes or rendering. Used by the tests and by tests/ai_league.gd for balancing. By default one
+## endless round; with `rounds` set (run_rounds) the whole fight up to the judges' decision.
 
 const DT := 1.0 / 60.0
-const START_SEPARATION := 3.0
+const START_SEPARATION := FightManager.START_SEPARATION
 ## Points decisions: each second on top in a ground position is worth this many score points
 ## (score = 2 x (head + body) + legs), weighted by CONTROL_WEIGHT of the position.
 const CONTROL_POINTS := 0.5
@@ -39,8 +40,11 @@ var b: Combatant
 var ai_a: AIController
 var ai_b: AIController
 var combat := CombatSystem.new()
+## Rounds, clock and judges, or null for one endless round.
+var rounds: FightManager = null
 var bounds := OctagonBounds.new(Arena.CAGE_INRADIUS)
 var time := 0.0
+var _seed := 0
 ## Counted per attacker index: clean hits, blocked strikes, strikes thrown, knockdowns scored.
 var landed := PackedInt32Array([0, 0])
 var blocked := PackedInt32Array([0, 0])
@@ -71,6 +75,7 @@ func _init(id_a: StringName, level_a: int, id_b: StringName, level_b: int, seed:
 	b = Combatant.new(id_b)
 	ai_a = AIController.new(id_a, level_a, seed * 2 + 1)
 	ai_b = AIController.new(id_b, level_b, seed * 2 + 2)
+	_seed = seed
 	combat.reset(a, b, seed)
 	a.movement.reset(-START_SEPARATION / 2.0, 0.0, PI / 2.0)
 	b.movement.reset(START_SEPARATION / 2.0, 0.0, -PI / 2.0)
@@ -78,16 +83,27 @@ func _init(id_a: StringName, level_a: int, id_b: StringName, level_b: int, seed:
 
 func step() -> void:
 	time += DT
-	ai_a.step(DT, a, b, bounds, a.intent, combat.fight_over)
-	ai_b.step(DT, b, a, bounds, b.intent, combat.fight_over)
+	var stopped := combat.fight_over or not combat.in_play
+	ai_a.step(DT, a, b, bounds, a.intent, stopped)
+	ai_b.step(DT, b, a, bounds, b.intent, stopped)
+	if rounds:
+		rounds.pre_step(a, b)
 	combat.pre_step(DT, a, b)
-	a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
-	b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
+	if rounds:
+		rounds.move(DT, a, b)
+	else:
+		a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
+		b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
 	for i in 2:
 		FighterMovement.separate_fighters(a.movement, b.movement)
 		bounds.constrain(a.movement)
 		bounds.constrain(b.movement)
 	combat.post_step(DT, a, b)
+	if rounds:
+		rounds.step(DT, combat, a, b)
+		if rounds.event == FightManager.ROUND:
+			ai_a.reset(round_seed(_seed * 2 + 1, rounds.round_no))
+			ai_b.reset(round_seed(_seed * 2 + 2, rounds.round_no))
 	# A command that started a strike this step (elapsed == dt) counts as thrown.
 	if a.combat.strike != &"" and a.combat.prev_elapsed == 0.0:
 		thrown[0] += 1
@@ -135,6 +151,23 @@ func run(max_seconds: float) -> int:
 	while not combat.fight_over and time < max_seconds:
 		step()
 	return combat.winner if combat.fight_over else -1
+
+
+## The whole fight: `p_rounds` rounds with breaks (skipped as soon as possible) and a decision
+## at the end if nobody finishes it. Returns the winner, -1 for a draw.
+func run_rounds(p_rounds: int = FightManager.ROUNDS, p_seconds: float = FightManager.ROUND_SECONDS) -> int:
+	rounds = FightManager.new()
+	rounds.rounds = p_rounds
+	rounds.round_seconds = p_seconds
+	while not combat.fight_over:
+		step()
+		rounds.skip()
+	return combat.winner
+
+
+## Seed of an AI in a round: another one in each, the first round keeps the seed of the fight.
+static func round_seed(seed: int, round_no: int) -> int:
+	return seed + (round_no - 1) * 1000003
 
 
 ## Winner on points when there was no finish: more total health left (head and body count

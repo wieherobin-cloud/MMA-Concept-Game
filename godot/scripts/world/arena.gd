@@ -771,18 +771,22 @@ func _update_occlusion() -> void:
 		return
 	var focus: Vector3
 	var half_w := 2.2
+	var half_h := 1.5
 	if cam is CameraController:
 		var cc := cam as CameraController
 		focus = cc.focus_point()
 		half_w = cc.focus_half_width()
+		half_h = cc.focus_half_height()
 	else:
 		focus = cam.global_position - cam.global_basis.z * 7.0
 	var enabled := 1.0 if occlusion_fade_enabled else 0.0
 	_cage_mat.set_shader_parameter(&"occ_focus", focus)
 	_cage_mat.set_shader_parameter(&"occ_half_width", half_w)
+	_cage_mat.set_shader_parameter(&"occ_half_height", half_h)
 	_cage_mat.set_shader_parameter(&"occ_enabled", enabled)
 	_fence_mat.set_shader_parameter(&"occ_focus", focus)
 	_fence_mat.set_shader_parameter(&"occ_half_width", half_w)
+	_fence_mat.set_shader_parameter(&"occ_half_height", half_h)
 	_fence_mat.set_shader_parameter(&"occ_enabled", enabled)
 
 
