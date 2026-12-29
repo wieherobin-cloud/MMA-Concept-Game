@@ -102,8 +102,8 @@ func step() -> void:
 	if rounds:
 		rounds.step(DT, combat, a, b)
 		if rounds.event == FightManager.ROUND:
-			ai_a.reset(round_seed(_seed * 2 + 1, rounds.round_no))
-			ai_b.reset(round_seed(_seed * 2 + 2, rounds.round_no))
+			ai_a.next_round(round_seed(_seed * 2 + 1, rounds.round_no))
+			ai_b.next_round(round_seed(_seed * 2 + 2, rounds.round_no))
 	# A command that started a strike this step (elapsed == dt) counts as thrown.
 	if a.combat.strike != &"" and a.combat.prev_elapsed == 0.0:
 		thrown[0] += 1

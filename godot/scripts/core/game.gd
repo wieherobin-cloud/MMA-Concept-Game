@@ -527,9 +527,9 @@ func _on_round_event() -> void:
 			hud.show_break(rounds, red, blue, [_short_name(red), _short_name(blue)] as Array[String])
 			camera.reset()
 		FightManager.ROUND:
-			ai_blue.reset(AIDuel.round_seed(_fight_seed * 2, rounds.round_no))
+			ai_blue.next_round(AIDuel.round_seed(_fight_seed * 2, rounds.round_no))
 			if ai_red:
-				ai_red.reset(AIDuel.round_seed(_fight_seed * 2 + 1, rounds.round_no))
+				ai_red.next_round(AIDuel.round_seed(_fight_seed * 2 + 1, rounds.round_no))
 			hints.reset()
 			whiffs.reset()
 			hud.hide_break()

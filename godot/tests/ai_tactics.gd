@@ -41,6 +41,9 @@ class Bot:
 			&"block": c.block = true
 			&"jab": if d < 1.35: c.strike = &"jab"
 			&"mash": if d < 1.35 and t >= next: next = t + 0.12; c.strike = [&"jab",&"cross",&"lead_hook",&"rear_hook",&"uppercut",&"head_kick",&"body_kick",&"leg_kick",&"superman",&"elbow",&"front_kick",&"spin_kick"][rng.randi()%12]
+			&"onetwo":
+				if d < 1.25 and me.combat.stamina > 25 and me.combat.queued == &"" and (me.combat.strike == &"" or StrikeSystem.can_start_queued(me.combat)):
+					c.strike = &"jab" if combo_i % 2 == 0 else &"cross"; combo_i += 1
 			&"hook": if d < 1.15: c.strike = &"rear_hook"
 			&"superman", &"elbow", &"front_kick", &"spin_kick": if d < AIStyles.reach(kind, false): c.strike = kind
 			&"kick": if d < 1.4 and me.combat.stamina > 30: c.strike = &"head_kick"
