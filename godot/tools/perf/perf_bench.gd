@@ -64,10 +64,7 @@ func _timed_step(d: AIDuel, acc: PackedFloat64Array) -> void:
 	var t2 := Time.get_ticks_usec()
 	d.a.movement.step(DT, d.a.intent, d.b.movement.x, d.b.movement.z, d.a.modifiers)
 	d.b.movement.step(DT, d.b.intent, d.a.movement.x, d.a.movement.z, d.b.modifiers)
-	for i in 2:
-		FighterMovement.separate_fighters(d.a.movement, d.b.movement)
-		d.bounds.constrain(d.a.movement)
-		d.bounds.constrain(d.b.movement)
+	FighterMovement.keep_apart(d.a.movement, d.b.movement, d.bounds)
 	var t3 := Time.get_ticks_usec()
 	d.combat.post_step(DT, d.a, d.b)
 	var t4 := Time.get_ticks_usec()
@@ -108,7 +105,7 @@ func _bench_combat_standing() -> void:
 # Grapple: forced ground states, long ground fight
 
 func _bench_grapple() -> void:
-	for mode in [&"ai", &"stuck"]:
+	for mode: StringName in [&"ai", &"stuck"]:
 		for st: StringName in GROUND:
 			var best := INF
 			var best_acc := PackedFloat64Array()
@@ -313,13 +310,7 @@ func _bench_anim() -> void:
 					combat.grapple.debug_enter(st, 0, red, blue)
 				ai_r.step(DT, red, blue, bounds, red.intent, combat.fight_over)
 				ai_b.step(DT, blue, red, bounds, blue.intent, combat.fight_over)
-				combat.pre_step(DT, red, blue)
-				red.fixed_update(DT, blue)
-				blue.fixed_update(DT, red)
-				FighterMovement.separate_fighters(red.movement, blue.movement)
-				bounds.constrain(red.movement)
-				bounds.constrain(blue.movement)
-				combat.post_step(DT, red, blue)
+				combat.step(DT, red, blue, bounds)
 				# One render frame per physics step (60 FPS case).
 				for f: Fighter in [red, blue]:
 					var t0 := Time.get_ticks_usec()
@@ -407,7 +398,7 @@ func _bench_anim_parts() -> void:
 
 func _bench_menu() -> void:
 	var frames := 600
-	for mode in [&"none", &"title_open", &"hidden"]:
+	for mode: StringName in [&"none", &"title_open", &"hidden"]:
 		var m: MainMenu = null
 		if mode != &"none":
 			m = MainMenu.new()
@@ -494,13 +485,7 @@ func _bench_layers() -> void:
 				var t0 := Time.get_ticks_usec()
 				ai_r.step(DT, red, blue, bounds, red.intent, combat.fight_over)
 				ai_b.step(DT, blue, red, bounds, blue.intent, combat.fight_over)
-				combat.pre_step(DT, red, blue)
-				red.fixed_update(DT, blue)
-				blue.fixed_update(DT, red)
-				FighterMovement.separate_fighters(red.movement, blue.movement)
-				bounds.constrain(red.movement)
-				bounds.constrain(blue.movement)
-				combat.post_step(DT, red, blue)
+				combat.step(DT, red, blue, bounds)
 				var t1 := Time.get_ticks_usec()
 				proxy.evaluate(red, blue)
 				proxy.evaluate(blue, red)

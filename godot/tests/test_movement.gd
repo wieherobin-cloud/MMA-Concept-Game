@@ -99,6 +99,28 @@ func test_octagon_circumradius() -> void:
 	assert_near(OctagonBounds.new(4.6).circumradius(), 4.6 / cos(PI / 8.0), 1e-12)
 
 
+## The fence pushes the outer fighter back into the other one: one pass is not enough.
+func test_keep_apart_at_the_fence() -> void:
+	var bounds := OctagonBounds.new(4.6)
+	var gaps: Array[float] = []
+	for once: bool in [true, false]:
+		var a := FighterMovement.new()
+		var b := FighterMovement.new()
+		a.reset(0.0, 3.9, 0.0)
+		b.reset(0.0, 4.4, PI)
+		if once:
+			FighterMovement.separate_fighters(a, b)
+			bounds.constrain(a)
+			bounds.constrain(b)
+		else:
+			FighterMovement.keep_apart(a, b, bounds)
+		gaps.append(b.z - a.z)
+		assert_ge(bounds.distance_to_fence(b.x, b.z), FighterMovement.BODY_RADIUS - 1e-9, "inside the cage")
+	var full := FighterMovement.BODY_RADIUS * 2.0
+	assert_lt(gaps[0], full - 0.01, "one pass leaves them overlapping")
+	assert_lt(full - gaps[1], (full - gaps[0]) * 0.51, "the second pass halves the rest")
+
+
 # --- Fighter attributes ---------------------------------------------------------
 
 func test_three_archetypes_with_distinct_preferred_ranges() -> void:

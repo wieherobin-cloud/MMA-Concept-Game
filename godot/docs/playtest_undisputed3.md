@@ -34,12 +34,15 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **Besser:** Bei 0 Kopfgesundheit nur sehr anfällig sein. Das Ende braucht einen klaren harten
   Treffer oder einen Abbruch durch den Ringrichter. Dafür Konter und Kopfkicks mit echter
   Blitz-KO-Chance.
+- **Umgesetzt**, Regel und Messung in [`ko_auswertung.md`](ko_auswertung.md).
 
 ### 2. Keine Runden, keine Uhr, keine Punktrichter
 - **[Code]** Der Kampf läuft ohne Zeitlimit, der Ergebnisbildschirm schreibt immer „Round 1“.
 - Ohne Runden fehlen Rundenplan, Sichern einer Führung, Rettung durch die Glocke und Erholung in der Ecke.
 - **Besser:** 3 oder 5 Runden, sichtbare Uhr, Pause mit teilweiser Erholung, 10-9-Wertung mit drei
   Punktrichtern, Entscheidung als Kampfende. (In der Roadmap als Schritt 4.)
+- **Stand 28.12.2026:** umgesetzt mit drei Runden (3 oder 5 Minuten), Uhr, Pause, drei Punktrichtern und
+  Entscheidung, siehe [`fight_manager.gd`](../scripts/combat/fight_manager.gd). Offen sind Kämpfe über fünf Runden.
 
 ### 3. Clinch ohne eigenes Spiel
 - **[gespielt]** Die beobachteten Clinches endeten meist nach 0,6 bis 2 s in einem Takedown.
@@ -47,6 +50,7 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **[Code]** Der Käfig ist nur eine Grenze: Man kann niemanden dagegen drücken.
 - **Besser:** Thai-Clinch, Unterhaken einfach und doppelt, Griffkampf zwischen den Positionen,
   Gegner an den Käfig drücken, dort Takedown und Dirty Boxing, Würfe.
+- **Teilweise umgesetzt:** Schieben, Käfigdruck, Herausdrehen, Griffwechsel, siehe [`clinch_kaefig.md`](clinch_kaefig.md).
 
 ### 4. Nur eine Aufgabe, und sie zieht sich
 - **[Code]** Einzige Aufgabe ist der Rear-Naked Choke aus der Rückenkontrolle.
@@ -55,6 +59,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **Besser:** Armbar, Triangle, Kimura, Guillotine und Beinhebel, auch von unten und als Konter auf
   einen Takedown. Ein Duell, in dem beide aktiv lenken, mit Stufen: Griff, Druck, fast durch.
   4 bis 8 s reichen. (In der Roadmap als Schritt 3.)
+- **Teilweise umgesetzt:** Americana, Arm Triangle und Guillotine, sichtbares Abklopfen, siehe
+  [`aufgabegriffe.md`](aufgabegriffe.md). Noch offen: Dauer, Armbar, Triangle, Beinhebel.
 
 ### 5. Ausdauer bestraft zu wenig
 - **[gespielt]** Auf Easy gewann stures Cross-Haken-Hämmern in 29 s, davon etwa 18 s mit null
@@ -63,6 +69,8 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 - **[Code]** Die Ausdauer kommt schnell zurück, eine Langzeitermüdung gibt es nur über Körpertreffer.
 - **Besser:** Leer heißt leer: langsame, schwache Schläge, hängende Deckung, höhere KO-Gefahr.
   Zusätzlich sinkt die Maximalausdauer über den Kampf.
+- **Umgesetzt** bis auf die sinkende Maximalausdauer, Regel und Messung in
+  [`ausdauer_auswertung.md`](ausdauer_auswertung.md).
 
 ## B. Stand
 
@@ -102,13 +110,15 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
 
 20. **Kamera im Stand zu weit weg. [gespielt]** Die Kämpfer füllen nur etwa ein Drittel der Bildhöhe,
     viel Bild geht an leere Matte. Treffer und Gesichter gehen unter. Am Boden ist die Nähe gut.
+    **Behoben:** Im Stand füllt ein Kämpfer jetzt gut die Hälfte der Bildhöhe, die Bodenkamera ist gleich.
 21. **Kein Ringrichter. [Code]** Trennung, Abbruch und Aufstehen passieren ohne sichtbare Figur.
 22. **Keine Spuren des Kampfes. [Code]** Keine Cuts, Schwellungen, Blut oder zunehmender Schweiß.
     Nach 27 Treffern sieht der Kämpfer aus wie am Anfang.
 23. **Hosenfarbe widerspricht der Ecke. [gespielt]** Der blaue Wrestler in der roten Ecke gegen den roten
-    Striker in der blauen Ecke ist direkt verwirrend.
+    Striker in der blauen Ecke ist direkt verwirrend. **Behoben:** Die Hose hat immer die Eckfarbe.
 24. **Spiegelkampf nicht unterscheidbar. [gespielt]** Striker gegen Striker heißt zweimal gleicher Name und
-    gleiche rote Hose, und das ist die Voreinstellung. Zweitfarbe nötig.
+    gleiche rote Hose, und das ist die Voreinstellung. Zweitfarbe nötig. **Behoben:** Der Blaue hat dann andere Haare,
+    weiße Handschuhe, helle Streifen und heißt "Blue Viper".
 25. **Wiederholung fehlt. [Code]** Zeitlupe gibt es, aber kein Replay des KOs aus anderen Winkeln.
 26. **Kein Rahmenprogramm. [Code]** Einmarsch, Vorstellung, Blickduell, Kommentar und Urteilsverkündung fehlen.
 

@@ -9,8 +9,6 @@ class Duel:
 	var b: TestCombatant
 	var sys := CombatSystem.new()
 	var bounds := OctagonBounds.new(4.6)
-	var ia := MoveIntent.new()
-	var ib := MoveIntent.new()
 	var events: Array[CombatEvent] = []
 
 	var g: GrappleSystem:
@@ -30,16 +28,8 @@ func _duel(d: float, a_id: StringName = &"striker", b_id: StringName = &"striker
 	return f
 
 
-## Same step order as Game._physics_process.
 func _step(f: Duel) -> void:
-	f.sys.pre_step(DT, f.a, f.b)
-	f.a.movement.step(DT, f.ia, f.b.movement.x, f.b.movement.z, f.a.modifiers)
-	f.b.movement.step(DT, f.ib, f.a.movement.x, f.a.movement.z, f.b.modifiers)
-	for i in 2:
-		FighterMovement.separate_fighters(f.a.movement, f.b.movement)
-		f.bounds.constrain(f.a.movement)
-		f.bounds.constrain(f.b.movement)
-	f.sys.post_step(DT, f.a, f.b)
+	f.sys.step(DT, f.a, f.b, f.bounds)
 	for e in f.sys.events:
 		f.events.append(CombatEvent.new().copy_from(e))
 
@@ -149,7 +139,7 @@ func test_clinch_break_and_referee_break() -> void:
 	assert_near(_dist(f), GrappleData.BREAK_DISTANCE, 1e-6)
 	var r := _duel(0.9)
 	r.g.debug_enter(&"clinch", 1, r.a, r.b)
-	_run(r, GrappleData.CLINCH_MAX_TIME + 0.1)
+	_run(r, GrappleData.CLINCH_IDLE_TIME + 0.1)
 	assert_eq(r.g.state, &"")
 	assert_true(_has(r, &"clinch_break", -1), "referee separates them")
 
@@ -301,7 +291,7 @@ func test_escape_one_rung_down() -> void:
 	var gd := _ground(&"guard")
 	gd.b.commands.grapple = &"advance"
 	_step(gd)
-	assert_eq(gd.g.action_of(1), &"", "no escape from guard")
+	assert_eq(gd.g.action_of(1), &"choke_sink", "no escape from guard: the guillotine")
 
 
 func test_sweep_swaps_roles() -> void:
@@ -357,7 +347,7 @@ func test_ground_strikes_do_damage_and_cover_up_reduces_it() -> void:
 		assert_eq(e.strike, &"g_punch")
 		assert_eq(e.zone, &"head")
 		assert_close(e.damage, expected, 4)
-		assert_close(f.b.health.head, 100.0 - expected, 4)
+		assert_close(f.b.health.head, 100.0 - expected * GrappleData.HEAD_WEAR, 4)
 	assert_eq(f.b.combat.last_hit_zone, &"head", "hit reaction")
 
 	var c := _ground(&"mount")
@@ -435,7 +425,14 @@ func test_top_fighter_knocked_out_from_underneath_slumps_off() -> void:
 	f.a.health.head = 0.5
 	f.b.commands.strike = &"jab"
 	_run(f, 0.5)
-	assert_true(f.sys.fight_over, "an up-punch knocks out the empty top head")
+	assert_eq(_first(f, &"hit").strike, &"g_up_punch")
+	assert_false(f.sys.fight_over, "an up-punch is too light for a knockout, even on an empty head")
+	# So the knockout is set here, the way GrappleSystem and CombatSystem do it.
+	assert_eq(DamageSystem.on_clean_hit(f.a.combat, f.a.health, &"head", -1, 12.0, false, 100.0, true), &"ko")
+	f.g._finish_fight(1, &"ko")
+	f.sys.fight_over = true
+	f.sys.winner = f.g.winner
+	f.sys.method = f.g.method
 	assert_eq(f.sys.method, &"ko")
 	assert_eq(f.sys.winner, 1)
 	assert_true(f.a.combat.ko)
@@ -520,6 +517,23 @@ func test_hand_fighting_escapes_the_choke() -> void:
 	assert_ne(f.g.action_of(0), &"choke_sink", "choke cooldown")
 
 
+func test_tired_hands_loosen_a_choke_less() -> void:
+	var relief: Array[float] = []
+	for stamina: float in [100.0, 0.0]:
+		var f := _ground(&"back", 0, &"striker", &"striker")
+		f.a.commands.grapple = &"advance"
+		f.g.force_roll = 0.0
+		_run(f, GrappleSystem.sink_time(f.a.attributes) + DT)
+		assert_true(f.g.choke_active)
+		f.b.combat.stamina = stamina
+		f.g.choke = 0.5
+		f.b.commands.grapple = &"advance"
+		f.g.pre_step(DT, f.a, f.b)
+		relief.append(0.5 - f.g.choke)
+	assert_gt(relief[0], 0.0)
+	assert_near(relief[1], relief[0] * StaminaSystem.GRIP[3], 1e-4)
+
+
 func test_referee_stands_them_up_after_stalling() -> void:
 	var f := _ground(&"guard")
 	_run(f, GrappleData.STALL_TIME - 0.5)
@@ -563,7 +577,8 @@ func test_anchor_stays_inside_the_cage() -> void:
 	f.a.commands.grapple = &"clinch"
 	_run(f, 0.5)
 	assert_eq(f.g.state, &"clinch")
-	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.ANCHOR_FENCE_MARGIN - 1e-6)
+	# Standing they may be right at the fence; lying down needs more room.
+	assert_ge(f.bounds.distance_to_fence(f.g.anchor_x, f.g.anchor_z), GrappleData.CAGE_GAP - 1e-6)
 	var d := _duel(0.8, &"striker", &"striker", 1, 2.9, 2.9)
 	d.g.debug_enter(&"mount", 0, d.a, d.b)
 	_run(d, 1.0)
@@ -582,7 +597,7 @@ func _scripted(seed: int) -> String:
 		if i % 33 == 3:
 			f.b.commands.grapple = [&"advance", &"takedown", &"clinch"][(i / 33) % 3]
 		if f.g.state == &"":
-			f.ia.set_to(f.b.movement.x - f.a.movement.x, f.b.movement.z - f.a.movement.z)
+			f.a.intent.set_to(f.b.movement.x - f.a.movement.x, f.b.movement.z - f.a.movement.z)
 		_step(f)
 		if f.sys.fight_over:
 			break
@@ -701,16 +716,16 @@ func test_body_hurt_fighter_can_hand_fight_and_block_a_choke() -> void:
 	assert_gt(f.b.combat.guard, 0.9, "block held while doubled over")
 
 
-func test_covered_hits_can_still_knock_out_and_do_not_stop_the_stall_clock() -> void:
+func test_covered_hits_neither_knock_out_nor_stop_the_stall_clock() -> void:
 	var f := _ground(&"mount")
 	f.b.commands.block = true
 	_run(f, 0.2)
 	f.b.health.head = 0.5
-	f.a.commands.strike = &"jab"
-	_run(f, 0.5)
+	f.a.commands.strike = &"rear_hook"
+	_run(f, 0.8)
 	assert_true(_has(f, &"blocked"))
-	assert_true(_has(f, &"ko", 0), "empty head: KO even through the cover")
-	assert_true(f.sys.fight_over)
+	assert_eq(f.b.health.head, 0.0)
+	assert_false(f.sys.fight_over, "empty head, but the elbow landed on the cover")
 
 	var s := _ground(&"guard")
 	s.b.commands.block = true
