@@ -189,7 +189,7 @@ func _save(path: String, warm := 1) -> void:
 
 func _report() -> void:
 	print("situation   freezes  mean frames | tremble at the head, px at 1080p: median  p90  max | towards the camera mm | camera moves px per frame: median")
-	for sit in ["standing", "clinch", "takedown", "standup", "ground", "down", "finish"]:
+	for sit: String in ["standing", "clinch", "takedown", "standup", "ground", "down", "finish"]:
 		var rows := _rows.filter(func(r: Dictionary) -> bool: return r.situation == sit)
 		if rows.is_empty():
 			continue
