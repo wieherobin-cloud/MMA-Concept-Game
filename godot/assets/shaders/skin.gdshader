@@ -1,6 +1,6 @@
 shader_type spatial;
 // Skin of the own fighters: painted sheets (albedo, normal, occlusion / roughness) plus a
-// tiling pore detail for close-ups and sweat.
+// tiling pore detail for close-ups and sweat, and the marks of the fight (FightMarks).
 render_mode cull_back, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -13,6 +13,39 @@ uniform float detail_depth = 0.32;
 uniform float sweat : hint_range(0.0, 1.0) = 0.35;
 uniform float sss = 0.22;
 
+// Regions of the marks, one per channel: 1 in the middle, 0 at the edge (tools/marks/bake_marks.gd).
+uniform sampler2D marks_a_tex : hint_default_transparent, filter_linear_mipmap, repeat_disable;
+uniform sampler2D marks_b_tex : hint_default_transparent, filter_linear_mipmap, repeat_disable;
+// Redness and bruise per region; `marked` is off while there is nothing to draw.
+uniform bool marked = false;
+uniform vec4 red_a = vec4(0.0);
+uniform vec4 red_b = vec4(0.0);
+uniform vec4 bruise_a = vec4(0.0);
+uniform vec4 bruise_b = vec4(0.0);
+// How far the skin over a full bruise swells, per region (m); `swells` is on once there is one.
+uniform bool swells = false;
+uniform vec4 swell_a = vec4(0.0);
+uniform vec4 swell_b = vec4(0.0);
+
+// How much of a region shows at `amount`: it grows from the middle outwards, without a hard edge.
+float cover(vec4 region, vec4 amount) {
+	vec4 c = smoothstep(0.85 * (1.0 - amount), 0.85 * (1.0 - amount) + 0.80, region) * amount;
+	return 1.0 - (1.0 - c.x) * (1.0 - c.y) * (1.0 - c.z) * (1.0 - c.w);
+}
+
+// Height of the swelling (m), from a smooth level of the sheets: no wrinkles from their outline.
+float swollen(vec2 uv) {
+	vec4 a = textureLod(marks_a_tex, uv, 3.0);
+	vec4 b = textureLod(marks_b_tex, uv, 3.0);
+	return dot(smoothstep(0.0, 0.9, a), bruise_a * swell_a) + dot(smoothstep(0.0, 0.9, b), bruise_b * swell_b);
+}
+
+void vertex() {
+	if (swells) {
+		VERTEX += NORMAL * swollen(UV);
+	}
+}
+
 void fragment() {
 	vec4 a = texture(albedo_tex, UV);
 	vec3 orm = texture(orm_tex, UV).rgb;
@@ -22,8 +55,29 @@ void fragment() {
 	n.xy += (det.rg - 0.5) * detail_depth * near;
 	vec3 col = a.rgb * mix(1.0, mix(0.90, 1.04, det.b), near);
 	NORMAL_MAP = n;
-	float wet = sweat * smoothstep(0.35, 0.75, texture(detail_tex, UV * 3.1).b * 0.5 + texture(detail_tex, UV * 7.7 + 0.31).b * 0.5 + 0.18);
+	float patches = texture(detail_tex, UV * 3.1).b * 0.5 + texture(detail_tex, UV * 7.7 + 0.31).b * 0.5;
+	float wet = sweat * smoothstep(0.35, 0.75, patches + 0.18);
 	float r = clamp(orm.g - wet * 0.17, 0.24, 0.95);
+	if (marked) {
+		vec4 ma = texture(marks_a_tex, UV);
+		vec4 mb = texture(marks_b_tex, UV);
+		// Blood under the skin is never even.
+		float uneven = mix(0.70, 1.0, smoothstep(0.30, 0.75, patches));
+		float red = cover(ma, red_a) + cover(mb, red_b);
+		float blue = cover(ma, bruise_a) + cover(mb, bruise_b);
+		col *= mix(vec3(1.0), vec3(1.05, 0.56, 0.52), min(red, 1.0) * uneven);
+		col *= mix(vec3(1.0), vec3(0.52, 0.50, 0.70), min(blue, 1.0) * uneven);
+		if (swells) {
+			// The light falls on the swelling as on a bump (its slope from the neighbouring pixels).
+			float h = swollen(UV);
+			vec3 sx = dFdx(VERTEX);
+			vec3 sy = dFdy(VERTEX);
+			vec3 r1 = cross(sy, NORMAL);
+			vec3 r2 = cross(NORMAL, sx);
+			float d = dot(sx, r1);
+			NORMAL = normalize(abs(d) * NORMAL - sign(d) * (dFdx(h) * r1 + dFdy(h) * r2));
+		}
+	}
 	ALBEDO = col;
 	AO = orm.r;
 	AO_LIGHT_AFFECT = 0.35;
