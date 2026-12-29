@@ -65,6 +65,8 @@ var _push: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 ## Index of the fighter who tapped, -1 none.
 var tapped: int = -1
 var cage_inradius: float = GrappleData.CAGE_INRADIUS
+## False from the bell until the next round: the pair comes apart (stop_play, _step_pair).
+var in_play: bool = true
 ## Test hook, see the header.
 var force_roll: float = -1.0
 ## Clamped chance of the most recent roll (tests, debugging).
@@ -182,6 +184,7 @@ func reset(seed: int) -> void:
 	_leave_clinch()
 	_slide = false
 	tapped = -1
+	in_play = true
 	last_chance = 0.0
 	force_roll = -1.0
 	fight_over = false
@@ -314,6 +317,21 @@ func on_clean_standing_hit(i: int) -> void:
 	if state == &"" and is_shooting(i):
 		_clear_action(i)
 		_stuff(i, GrappleData.STUFFED_TIME, GrappleData.STUFFED_STAMINA)
+
+
+## The bell (CombatSystem.stop_play): both let go of what they are doing. _step_pair then breaks
+## the clinch and, on the ground, stands them up after BELL_STANDUP_DELAY s. A takedown in the
+## air comes down first, without the slam.
+func stop_play() -> void:
+	in_play = false
+	stall_time = 0.0
+	if choke_active:
+		choke_active = false
+		choke = 0.0
+	for i in 2:
+		_reset_duel(i)
+		if state != &"takedown" and _act[i] != &"" and not _act_done[i]:
+			_clear_action(i)
 
 
 ## Test / debug helper: put the pair straight into `new_state` with `new_top` on top
@@ -1180,7 +1198,7 @@ func _step_pair(dt: float) -> void:
 	if state == &"":
 		return
 	if state == &"clinch":
-		if state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 and not fight_over:
+		if (state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 or not in_play) and not fight_over:
 			_emit(&"clinch_break", -1, &"")
 			_separate()
 		return
@@ -1194,7 +1212,7 @@ func _step_pair(dt: float) -> void:
 					return
 		if state_time >= _takedown_len - 1e-9:
 			_set_state(_landing, top)
-			if _slam:
+			if _slam and in_play:
 				_apply_slam()
 		return
 	if state == &"standup":
@@ -1233,7 +1251,7 @@ func _step_pair(dt: float) -> void:
 	if _act[0] == &"choke_sink" or _act[1] == &"choke_sink":
 		return
 	stall_time += dt
-	if stall_time >= GrappleData.STALL_TIME - 1e-9:
+	if stall_time >= (GrappleData.STALL_TIME if in_play else GrappleData.BELL_STANDUP_DELAY) - 1e-9:
 		_emit(&"standup", -1, &"")
 		_begin_standup()
 

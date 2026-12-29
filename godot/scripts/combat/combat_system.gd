@@ -85,8 +85,10 @@ var follow := FollowUpSystem.new()
 var fight_over := false
 var winner := -1
 var method: StringName = &""
-## Seconds of fight time (stops when the fight ends).
+## Seconds of fight time (stops when the fight ends and between the rounds).
 var fight_time := 0.0
+## False from the bell until the next round (FightManager).
+var in_play := true
 
 
 func _init() -> void:
@@ -100,7 +102,7 @@ func _init() -> void:
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:
 	events.clear()
-	if not fight_over:
+	if not fight_over and in_play:
 		fight_time += dt
 	_sync_grapple_result()
 	_route_evade(a.commands, 1)
@@ -158,10 +160,32 @@ func reset(a: Variant, b: Variant, seed: int = 0) -> void:
 	_flip = false
 	method = &""
 	fight_time = 0.0
+	in_play = true
 	grapple.reset(seed)
 	follow.reset()
 	_reset_fighter(a)
 	_reset_fighter(b)
+
+
+## The bell: strikes that have not come out yet are broken off, one that is landing right now
+## still counts. The grapple comes apart (GrappleSystem.stop_play).
+func stop_play(sa: FighterCombatState, sb: FighterCombatState) -> void:
+	in_play = false
+	_stop_strike(sa)
+	_stop_strike(sb)
+	grapple.stop_play()
+
+
+func resume_play() -> void:
+	in_play = true
+	grapple.in_play = true
+
+
+func _stop_strike(s: FighterCombatState) -> void:
+	s.queued = &""
+	s.queued_evade = &""
+	if s.strike != &"" and s.phase == &"startup":
+		StrikeSystem.interrupt_strike(s)
 
 
 func _sync_grapple_result() -> void:
