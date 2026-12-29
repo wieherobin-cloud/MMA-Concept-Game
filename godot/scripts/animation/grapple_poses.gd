@@ -3491,6 +3491,9 @@ func _strike(a: CombatAnimState, id: StringName, at: float, out: FighterPose, xf
 			# (The same way back, past his shoulder.)
 			w = 1.0 - _smooth((u - 0.25) / 0.75)
 			e = 1.0 - _smooth((u - 0.1) / 0.6)
+		elif id == &"c_elbow":
+			w = 1.0 - _smooth((u - 0.3) / 0.7)
+			e = 1.0 - 0.7 * _smooth((u - 0.12) / 0.7)
 	if state == &"clinch" and clinch.strike(a, id, w, e, out):
 		return xf
 	var hk: GKey = hold[state].get(role, hold[state].values()[0])
