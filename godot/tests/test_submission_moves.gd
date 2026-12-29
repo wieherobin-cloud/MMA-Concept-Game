@@ -214,6 +214,58 @@ func test_no_neck_without_a_shot() -> void:
 	assert_eq(f.combat.grapple.action_of(0), &"")
 
 
+func test_hints_name_the_new_chances() -> void:
+	var f := _fight(&"armbar")
+	assert_eq(GrappleHints.hint(f.red.combat, f.blue.combat, false), &"top_mount")
+	f = _fight(&"triangle")
+	assert_eq(GrappleHints.hint(f.blue.combat, f.red.combat, false), &"guard")
+	assert_eq(GrappleHints.hint(f.red.combat, f.blue.combat, false), &"top_sub", "ankle lock")
+	f = _standing()
+	f.combat.grapple.force_roll = 0.99
+	f.blue.commands.grapple = &"takedown"
+	for i in 8:
+		f.step()
+	f.red.commands.grapple = &"takedown"
+	var seen := false
+	for i in 60:
+		f.step()
+		if f.combat.grapple.action_of(1) == &"stuffed":
+			seen = seen or GrappleHints.hint(f.red.combat, f.blue.combat, false) == &"neck"
+	assert_true(seen, "the neck is offered once the shooter is stuffed")
+	for id: StringName in [&"neck", &"top_mount", &"guard", &"top_sub"]:
+		assert_true(Hud.HINTS.has(id), String(id))
+
+
+## The AI defends against each of them, whoever is on top, and uses them itself.
+func test_ai_defends_and_attacks() -> void:
+	for id in IDS:
+		var by := 0 if GrappleData.MORE_SUBS[id].role == &"top" else 1
+		var tried := false
+		for seed in 6:
+			var d := AIDuel.new(&"bjj", AIStyles.Level.HARD, &"bjj", AIStyles.Level.HARD, seed)
+			var g := d.combat.grapple
+			g.force_roll = 0.0
+			g.debug_enter(GrappleData.sub_state(id), 0, d.a, d.b)
+			d.step()
+			g._lock(by, id)
+			var defends := false
+			for i in 40:
+				d.step()
+				defends = defends or (d.a if by == 1 else d.b).commands.block
+			assert_true(defends, "%s: the other one defends" % id)
+		for seed in 60:
+			var d := AIDuel.new(&"bjj", AIStyles.Level.HARD, &"bjj", AIStyles.Level.HARD, seed)
+			var g := d.combat.grapple
+			g.force_roll = 0.99
+			g.debug_enter(GrappleData.sub_state(id), 0, d.a, d.b)
+			for i in 180:
+				d.step()
+				tried = tried or (g.action_of(by) == &"choke_sink" and (d.a if by == 0 else d.b).combat.g_sub == id)
+			if tried:
+				break
+		assert_true(tried, "%s: the BJJ fighter goes for it" % id)
+
+
 func test_picture_armbar() -> void:
 	_pictures(&"armbar")
 

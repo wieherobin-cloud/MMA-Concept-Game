@@ -17,6 +17,8 @@ extends RefCounted
 const LET_GO := 0.5
 ## Way back out of a submission that has left the position.
 const LET_GO_FAR := 1.2
+## Time after the tap at which the loser on his back lowers his legs from the guard.
+const FEET_DOWN := GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.POST_FIGHT_UNTANGLE + 0.15
 const LOCKED_AT := 0.9
 ## The defender follows the attacker at most this fast (1/s): after an own move he may be late.
 const FOLLOW := 3.5
@@ -301,7 +303,10 @@ func apply(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> v
 		if _tap_w > 0.002:
 			_tap(out, xf, _state, role, t)
 		if role == &"top" and since > GrapplePoses.TAP_HOLD:
-			_sit_back(out, GrapplePoses._smooth((since - GrapplePoses.TAP_HOLD - 0.25) / 0.9))
+			_sit_back(out, GrapplePoses._smooth((since - GrapplePoses.TAP_HOLD - 0.25) / 0.9), _rest)
+		elif role == &"bottom" and _state == &"guard" and since > FEET_DOWN:
+			# The winner gets up from between his legs: he sets his feet down.
+			_sit_back(out, GrapplePoses._smooth((since - FEET_DOWN) / 0.8), _gp.hold[&"mount"][&"bottom"])
 
 
 func _add(a: CombatAnimState, out: FighterPose, st: StringName, role: StringName, mine: bool, t: float) -> void:
@@ -346,12 +351,12 @@ func _tap(out: FighterPose, xf: Transform3D, st: StringName, role: StringName, t
 	out.v[ch] = out.v[ch].lerp(xf.affine_inverse() * at, _tap_w)
 
 
-func _sit_back(out: FighterPose, w: float) -> void:
+func _sit_back(out: FighterPose, w: float, to: GrapplePoses.GKey) -> void:
 	if w <= 0.0:
 		return
 	_c.assign(out)
-	var x := Transform3D(_rest.root, Vector3.ZERO)
-	_gp._blend_poses(out, _c, x, _rest.pose, x, w)
+	var x := Transform3D(to.root, Vector3.ZERO)
+	_gp._blend_poses(out, _c, x, to.pose, x, w)
 
 
 func _since_tap(a: CombatAnimState, t: float) -> float:
