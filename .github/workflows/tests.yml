@@ -1,0 +1,95 @@
+# Runs every test on GitHub: for each pull request, for each change of main, and by hand
+# (Actions tab > Tests > Run workflow). The commands are the same as in README.md.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run that is still going.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.8-stable
+  # From SHA512-SUMS.txt of the release; change it together with GODOT_VERSION.
+  GODOT_SHA512: 3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
+
+jobs:
+  godot:
+    name: Godot ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Einzeltests
+            args: --script res://tests/test_runner.gd
+            total: '^[0-9]+ passed, [0-9]+ failed$'
+          - name: Spieldurchlauf
+            args: -- --smoke
+            total: '^[0-9]+/[0-9]+ smoke checks passed$'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get Godot
+        working-directory: ${{ runner.temp }}
+        run: |
+          file="Godot_v${GODOT_VERSION}_linux.x86_64"
+          curl -fsSL --retry 5 --retry-all-errors -o godot.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/${file}.zip"
+          echo "${GODOT_SHA512}  godot.zip" | sha512sum --check
+          unzip -q godot.zip
+          echo "GODOT=${RUNNER_TEMP}/${file}" >> "$GITHUB_ENV"
+
+      - name: Import the project
+        run: '"$GODOT" --headless --path godot --import'
+
+      - name: Run the tests
+        shell: bash
+        run: '"$GODOT" --headless --path godot ${{ matrix.args }} 2>&1 | tee "$RUNNER_TEMP/tests.log"'
+
+      # Shows the result on the run's page. Also fails when Godot stopped before the end or
+      # found no tests, which its exit code alone does not always tell.
+      - name: Result
+        if: always()
+        shell: bash
+        env:
+          TOTAL: ${{ matrix.total }}
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          touch "$log"
+          total=$(grep -E "$TOTAL" "$log" | tail -1 || true)
+          grep -E '^FAIL' "$log" > failures.txt || true
+          {
+            echo "### Godot ${{ matrix.name }}: ${total:-nicht zu Ende gelaufen}"
+            sed 's/^/- /' failures.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r line; do
+            echo "::error::${line//%/%25}"
+          done < failures.txt
+          if [[ -z "$total" || "$total" =~ ^0[\ /] ]]; then
+            echo "::error::Die Tests sind nicht zu Ende gelaufen oder es wurden keine gefunden."
+            exit 1
+          fi
+
+  browser:
+    name: Browser-Vorlage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
