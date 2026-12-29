@@ -93,7 +93,8 @@ static func _hands_open(anim: CombatAnimState) -> bool:
 		return false
 	if anim.down_state != &"":
 		return true
-	return anim.grapple != &"" and not FIST_ACTIONS.has(anim.grapple_action)
+	return anim.grapple != &"" and not FIST_ACTIONS.has(anim.grapple_action) \
+			and not (anim.grapple == &"takedown" and anim.grapple_punch)
 
 
 # -----------------------------------------------------------------------------
