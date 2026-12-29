@@ -231,7 +231,7 @@ func _line(name: String, of: Array, win: float) -> void:
 	for m in METHODS:
 		line += " %s %2.0f" % [m.left(3), _pct(of, "method", m)]
 	line += " | ends in round"
-	for k in [1, 2, 3]:
+	for k: int in [1, 2, 3]:
 		line += " %2.0f" % (100.0 * of.filter(func(r: Dictionary) -> bool: return int(r.round) == k and not (r.method in ["decision", "draw"])).size() / n)
 	print(line + " | rocked %.1f downs %.1f followed %2.0f%% ground %2.0f%% tap %4.1fs" % [_sum(of, "rocked") / n, _sum(of, "downs") / n,
 		100.0 * _sum(of, "followed") / maxf(1.0, _sum(of, "rocked")), 100.0 * _sum(of, "ground") / _sum(of, "time"),
