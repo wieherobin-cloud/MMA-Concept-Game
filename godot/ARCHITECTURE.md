@@ -601,7 +601,10 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 - **Momentum** (`StrikeSystem.momentum_for`): the forward speed at the start of a strike changes
   its damage, stamina cost, knockback and how far the feet carry on.
 - **Hit-stop** (`Game._start_hitstop`): pauses the simulation steps, not their results, so tests
-  and the AI league are unaffected; button edges are still read. Off in the benchmark.
+  and the AI league are unaffected; button edges are still read. Off in the benchmark. The
+  fighter who was hit trembles meanwhile (`Game.tremble`): sideways in the picture, first away
+  from the striker, more in a long freeze (a hard hit) and dying away. `tools/qa/qa_hitstop.tscn`
+  measures it in pixels on whole fights and takes pictures of a freeze.
 - **Anti-spam** (`StrikeSystem` REPEAT_* / STALE_*): the third identical strike in a row and
   every further one is weaker, slower, dearer and stuns less. Quick clean hits stun shorter each
   time (`CombatSystem.CHAIN_STUN`), except heavy hits and rocked fighters. The AI reads
