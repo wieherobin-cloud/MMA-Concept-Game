@@ -35,8 +35,10 @@ const HITSTOP_MIN := 1.0
 const HITSTOP_MAX := 7.0
 const HITSTOP_HURT := 7
 const HITSTOP_KNOCKDOWN := 9
-## Tremble of the fighter who was hit during the freeze (m).
-const HITSTOP_TREMBLE := 0.012
+## Tremble of the fighter who was hit during the freeze: metres per step of the freeze still to
+## come, so a hard hit (long freeze) shakes more and the tremble dies away; radians per second.
+const HITSTOP_TREMBLE := 0.0016
+const HITSTOP_TREMBLE_RATE := 110.0
 
 const PLAYER_STRIKES := {
 	&"strike_jab": &"jab", &"strike_cross": &"cross", &"strike_lead_hook": &"lead_hook",
@@ -105,6 +107,7 @@ var _hitstop_wait := 0
 ## Drawn at the exact impact state until the next simulation step runs.
 var _frozen := false
 var _hit_victim: Fighter = null
+var _tremble_time := 0.0
 var _render_time := 0.0
 var _crowd_hype := CROWD_IDLE
 var _benchmark: Benchmark
@@ -796,11 +799,26 @@ var _drawn_impact := false
 func _render_frozen(delta: float) -> void:
 	if not _drawn_impact:
 		_drawn_impact = true
+		_tremble_time = 0.0
 		red.render_update(1.0, delta)
 		blue.render_update(1.0, delta)
 		body_collision.resolve(red.visual, blue.visual, delta)
 	if is_instance_valid(_hit_victim):
-		_hit_victim.visual.position = Vector3(sin(_render_time * 110.0) * HITSTOP_TREMBLE, 0.0, 0.0)
+		var striker := blue if _hit_victim == red else red
+		var away := _hit_victim.position - striker.position
+		_hit_victim.visual.global_position = _hit_victim.global_position \
+				+ tremble(_hitstop, _tremble_time, camera.global_transform.basis.x, away)
+		# Real time: in the slow motion of a knockout it stays a tremble instead of a sway.
+		_tremble_time += delta / Engine.time_scale
+
+
+## Offset of the fighter who was hit: along the mat and sideways in the picture (towards the
+## camera nobody sees it), first away from the striker.
+static func tremble(steps_left: int, t: float, screen_right: Vector3, away: Vector3) -> Vector3:
+	var side := Vector3(screen_right.x, 0.0, screen_right.z).normalized()
+	if side.dot(away) < 0.0:
+		side = -side
+	return side * cos(t * HITSTOP_TREMBLE_RATE) * HITSTOP_TREMBLE * (steps_left + 1)
 
 
 func _process(delta: float) -> void:
