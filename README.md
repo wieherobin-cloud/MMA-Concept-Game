@@ -129,6 +129,7 @@ Without an opponent AI, the damage numbers are only checked against an opponent 
 - **Same input as a player:** the AI writes the same commands as a player's keys (movement, strikes, guard), so it follows every combat rule.
 - **Perception:** it sees what the opponent does late (0.45 / 0.26 / 0.16 s on Easy / Normal / Hard) and misjudges distance by up to 22 / 12 / 4 cm.
 - **Attack:** it keeps its distance, steps in and throws combinations weighted by its style, then steps back out. It goes for the finish when the opponent is rocked or doubled over.
+- **Situation and memory** ([`ai_mind.gd`](godot/scripts/ai/ai_mind.gd), measured in [`ki_ideen.md`](godot/docs/ki_ideen.md)): it favours combinations that fit the moment (fence, guard, hurt leg or body, tiredness, lead), throws more of what landed, avoids repeating itself and expects strikes the opponent keeps using. The memory fades and lasts over the round breaks.
 - **Defence:** it blocks strikes it sees coming or steps out of them, and steps out of leg kicks, which cannot be blocked. It counters blocked or missed strikes, backs off and covers up when hurt, keeps a stamina reserve and steers away from the fence.
 - **Styles:**
   - Striker: outside at 1.8 m, circles, jab-cross combinations, leg and head kicks.
