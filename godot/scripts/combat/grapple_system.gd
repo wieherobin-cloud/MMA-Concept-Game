@@ -715,7 +715,7 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 func _start_submission(i: int) -> void:
 	if choke_cooldown > 0.0 or i != choker():
 		return
-	_start_position(i, &"choke_sink", sink_time(_c[i].attributes))
+	_start_position(i, &"choke_sink", sink_time(_c[i].attributes) * float(GrappleData.SUBS[state].time))
 	var oc: CombatCommands = _c[1 - i].commands
 	_act_flag[i] = oc.block
 
@@ -990,7 +990,7 @@ func _resolve_action(i: int) -> void:
 			_emit(&"standup", i, &"")
 			_begin_standup()
 		&"choke_sink":
-			var ok8 := not fight_over and _roll(sink_chance(me.attributes, opp.attributes, _act_flag[i]))
+			var ok8 := not fight_over and _roll(sink_chance(me.attributes, opp.attributes, _act_flag[i]) + float(GrappleData.SUBS[state].sink))
 			_finish(i, ok8)
 			if ok8:
 				# A position action the other one started during the sink is lost.

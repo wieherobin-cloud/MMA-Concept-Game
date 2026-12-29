@@ -5,7 +5,8 @@ extends SceneTree
 ##       [--blue=wrestler] [--dist=0.8] [--at=-6,-3,0,3] [--view=side,front] [--size=420x420] [--tag=x]
 ## Cases: every strike id (add ":body" for body level, ":guard" against a guard), "slip_l",
 ## "slip_r", "duck", "lean" (against a cross, "duck" against a hook), "clinch", "ko", "faces"
-## (every face with fixed expressions), every scene of PopScenes (qa_pops.gd: "dive_120_m", ...).
+## (every face with fixed expressions), "sub_side_control", "sub_mount", "sub_guard", "sub_back" (the
+## submission of that position up to the tap; ":fight" = the other one defends, ":tap" = steps counted from the tap), every scene of PopScenes (qa_pops.gd: "dive_120_m", ...).
 ## `--at`: simulation steps relative to the contact (evades: too) or, for the others, from the
 ## start (PopScenes: the frame numbers qa_pops.gd prints).
 ## Writes build/qa/closeup_<case>[_<tag>].png: one row per view, one column per step.
@@ -22,6 +23,10 @@ const VIEWS := {
 	headb = [Vector3(0.1, 1.6, -1.7), Vector3(0.1, 1.45, 0.0), 26.0],
 	wide = [Vector3(0.8, 1.7, 3.6), Vector3(0.6, 0.6, 0.0), 42.0],
 	mat = [Vector3(0.6, 1.7, 4.0), Vector3(0.6, 0.5, 0.0), 44.0],
+	g1 = [Vector3(-1.6, 1.3, 2.0), Vector3(0.0, 0.25, 0.0), 34.0],
+	g2 = [Vector3(1.7, 1.2, 2.0), Vector3(0.0, 0.25, 0.0), 34.0],
+	g3 = [Vector3(-1.0, 1.3, -2.3), Vector3(0.0, 0.25, 0.0), 34.0],
+	g4 = [Vector3(0.05, 3.0, 0.0), Vector3(0.0, 0.2, 0.0), 34.0],
 	top = [Vector3(0.6, 4.6, 0.9), Vector3(0.6, 0.2, 0.0), 44.0],
 }
 ## Views that look at the point between the two heads (clinch, ground): direction to the camera in
@@ -175,12 +180,27 @@ func _case(name: String) -> void:
 	elif id == &"clinch":
 		_s.combat.grapple.force_roll = 0.0
 		_s.red.commands.grapple = &"clinch"
+	elif String(id).begins_with("sub_"):
+		var g := _s.combat.grapple
+		g.force_roll = 0.0
+		g.debug_enter(StringName(String(id).trim_prefix("sub_")), 0, _s.red, _s.blue)
+		_step(45)
+		var by := _s.red if g.choker() == 0 else _s.blue
+		by.commands.grapple = &"takedown" if g.choker() == 0 else &"advance"
+		if parts.has("tap"):
+			for n in 1200:
+				if _s.combat.fight_over:
+					break
+				_step()
+			print("tap at %.1f s" % _s.t)
 	elif id == &"ko":
 		_s.blue.health.head = 3.0
 		_s.red.commands.strike = &"cross"
 	var before := func(n: int) -> void:
 		if EVADES.has(String(id)) and n == maxi(hit_at - int(_arg.get("lead", "9")), 0):
 			_s.blue.commands.evade = id
+		if parts.has("fight") and n % 12 == 0 and _s.combat.grapple.choke_active:
+			(_s.blue if _s.combat.grapple.choker() == 0 else _s.red).commands.grapple = &"advance"
 	var file := await _film(name, at.map(func(k: int) -> int: return hit_at + k), before)
 	print("%s: steps %s, contact at %d, blue zone %s head %.0f body %.0f" % [file, at, hit_at, _s.blue.combat.last_hit_zone,
 			_s.blue.health.head, _s.blue.health.body])

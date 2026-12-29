@@ -268,12 +268,13 @@ const COVER_THRESHOLD := 0.5
 ## - role: who applies it; name: as shown at the end of the fight
 ## - sink: added to the chance to lock it (sink_chance)
 ## - rate: progress x this (the choke from the back is the reference)
+## - time: length of the reach x this
 ## - recover: off balance (s) when it does not lock or is broken: the price of the gamble
 const SUBS := {
-	&"back": { id = &"rnc", role = &"top", name = "Rear-naked choke", sink = 0.0, rate = 1.0, recover = 0.0 },
-	&"side_control": { id = &"americana", role = &"top", name = "Americana", sink = -0.15, rate = 1.3, recover = 0.6 },
-	&"mount": { id = &"arm_triangle", role = &"top", name = "Arm triangle", sink = -0.1, rate = 1.15, recover = 0.6 },
-	&"guard": { id = &"guillotine", role = &"bottom", name = "Guillotine", sink = -0.15, rate = 1.25, recover = 0.6 },
+	&"back": { id = &"rnc", role = &"top", name = "Rear-naked choke", sink = 0.0, rate = 1.0, time = 1.0, recover = 0.0 },
+	&"side_control": { id = &"americana", role = &"top", name = "Americana", sink = -0.15, rate = 1.3, time = 1.4, recover = 0.6 },
+	&"mount": { id = &"arm_triangle", role = &"top", name = "Arm triangle", sink = -0.1, rate = 1.15, time = 1.4, recover = 0.6 },
+	&"guard": { id = &"guillotine", role = &"bottom", name = "Guillotine", sink = -0.15, rate = 1.25, time = 1.4, recover = 0.6 },
 }
 
 # The numbers below started as the rear-naked choke's and hold for all of them.

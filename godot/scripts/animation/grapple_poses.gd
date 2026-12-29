@@ -123,6 +123,8 @@ var hold := {}
 var strikes := {}
 var actions := {}  # StringName -> GKey (standing actions, standup / takedown phases)
 var choke_key := GKey.new()
+## The submissions from side control, mount and the guard.
+var subs := SubmissionPoses.new()
 
 ## Output of the last evaluate(): live weight and the root (for ground_layers).
 var live := 1.0
@@ -279,6 +281,7 @@ func build(library: PoseLibrary, down_poses: DownPoses) -> void:
 	_build_grip_fix()
 	_build_td_follow()
 	_unlock_arms()
+	subs.build(self)
 	rig.apply(lib.stance)
 
 
@@ -2444,6 +2447,7 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 				live = lerpf(prev_live, cur_live, w)
 	xf = _action(a, out, xf, t)
 	xf = _choke(a, out, xf, t)
+	subs.apply(a, out, xf, t)
 	xf = _react(a, out, xf, t)
 	if _rel.t >= 0.0 and _rel.id == &"react":
 		# Pushed out of place by the partner's technique: recovers over whatever starts now
@@ -2927,7 +2931,7 @@ func _standup(a: CombatAnimState, out: FighterPose, gt: float, block: float, fro
 		xf0 = _fin.xf
 		live0 = _fin.live
 	# The loser of a finished fight stays down.
-	if a.grapple_role == &"bottom" and (a.ko or a.tapped):
+	if a.grapple_role == &"bottom" and (a.ko or (a.tapped and a.lost > 0.5)):
 		out.assign(_kb)
 		live = live0
 		return _frame_left(_fin, 0.0) * xf0 if led else xf0
@@ -3517,7 +3521,7 @@ func ground_layers(a: CombatAnimState, p: FighterPose, gw: float, t: float, dt: 
 			p.v[FighterPose.WRIST_L + s] = (p.v[FighterPose.WRIST_L + s] as Vector3).lerp(Vector3.ZERO, c)
 	else:
 		# Cover-up: both gloves over the face.
-		var b := clampf(a.block, 0.0, 1.0) * gw
+		var b := clampf(a.block, 0.0, 1.0) * gw * (1.0 - subs.weight)
 		if b > 0.001:
 			for s in 2:
 				var sg := 1.0 if s == 0 else -1.0
