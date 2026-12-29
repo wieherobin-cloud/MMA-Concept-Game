@@ -59,6 +59,30 @@ func _assert_smooth(p: PopProbe, name: String, pair: Array) -> void:
 	assert_lt(j.m, MAX_JOLT, "%s %s: %s jolts by %.1f cm in frame %d" % [name, pair, j.point, j.m * 100.0, j.frame])
 
 
+## Red is posed first, Blue second: both grip the partner's body as it was drawn last, not an older one.
+func test_both_grip_the_body_drawn_last() -> void:
+	var last := [PackedVector3Array(), PackedVector3Array()]
+	var old := [0, 0]
+	var seen := {n = 0}
+	_play("cage_control_left_press", PAIRS[0], func(sc: PopProbe.Scene, k: int, _r: BodyCollision.Body, _b: BodyCollision.Body) -> void:
+		var both := [sc.red, sc.blue]
+		for i in 2:
+			var f: Fighter = both[i]
+			if k > SETTLED and f.combat.g_state == &"clinch":
+				seen.n += 1
+				var sees := f._anim_state.opp_body
+				for j in HurtProxy.COUNT:
+					if not sees[j].is_equal_approx(last[1 - i][j]):
+						old[i] += 1
+						break
+		for i in 2:
+			var now := PackedVector3Array()
+			(both[i] as Fighter).visual.rig.body_points(now)
+			last[i] = now)
+	assert_gt(seen.n, 200)
+	assert_eq(old, [0, 0], "frames in which red, blue grips an older body")
+
+
 ## Every scene at the fence: back on it, nothing through it, hands on the partner, no jumps.
 func _check_fence(pair: Array) -> void:
 	for role in ROLES:
