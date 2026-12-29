@@ -470,19 +470,7 @@ func _physics_process(dt: float) -> void:
 	red.commands.push = _clinch_push(0, red, basis, ai_red == null)
 	blue.commands.push = _clinch_push(1, blue, basis, p2_manual)
 
-	# Between the rounds nobody takes commands.
-	rounds.pre_step(red, blue)
-	# Combat before movement: strike state machines, stamina, guard, movement modifiers.
-	combat.pre_step(dt, red, blue)
-
-	rounds.move(dt, red, blue)
-	for i in 2:
-		FighterMovement.separate_fighters(red.movement, blue.movement)
-		arena.bounds.constrain(red.movement)
-		arena.bounds.constrain(blue.movement)
-
-	# Combat after movement: hit detection against this step's final positions.
-	combat.post_step(dt, red, blue)
+	combat.step(dt, red, blue, arena.bounds, rounds)
 	_audio_pos[0] = red.position
 	_audio_pos[1] = blue.position
 	stats.sample(red.combat, blue.combat)

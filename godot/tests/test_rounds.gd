@@ -6,8 +6,8 @@ const DT := 1.0 / 60.0
 const GROUND: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount", &"back"]
 
 
-## Two fighters without AI, same step order as Game._physics_process. They stand still unless
-## a test writes into `ia` / `ib` or the commands.
+## Two fighters without AI. They stand still unless a test writes into `ia` / `ib` or the
+## commands.
 class Bout:
 	extends RefCounted
 	var a: AIDuel.Combatant
@@ -32,14 +32,7 @@ class Bout:
 	func step() -> void:
 		a.intent.set_to(ia.x, ia.y)
 		b.intent.set_to(ib.x, ib.y)
-		rounds.pre_step(a, b)
-		sys.pre_step(DT, a, b)
-		rounds.move(DT, a, b)
-		for i in 2:
-			FighterMovement.separate_fighters(a.movement, b.movement)
-			bounds.constrain(a.movement)
-			bounds.constrain(b.movement)
-		sys.post_step(DT, a, b)
+		sys.step(DT, a, b, bounds, rounds)
 		rounds.step(DT, sys, a, b)
 		for e in sys.events:
 			log.append(e.type)

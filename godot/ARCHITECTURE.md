@@ -70,6 +70,7 @@ class_name FighterMovement extends RefCounted
 #   reset(x, z, yaw), step(dt, intent: MoveIntent, target_x, target_z, mods: MoveModifiers)
 #   local_forward_speed() -> float, local_right_speed() -> float, speed() -> float
 #   static separate_fighters(a: FighterMovement, b: FighterMovement) -> void
+#   static keep_apart(a, b, bounds: OctagonBounds) -> void   # separation + cage, twice
 class_name OctagonBounds extends RefCounted
 #   _init(inradius: float); circumradius() -> float
 #   constrain(m: FighterMovement, radius := FighterMovement.BODY_RADIUS) -> void
@@ -92,6 +93,8 @@ class_name FighterCombatState extends RefCounted
 #   busy() -> bool, get_anim_state(out: CombatAnimState, alpha: float) -> void
 class_name CombatSystem extends RefCounted
 #   events: Array[CombatEvent] (pooled, valid until the next pre_step)
+#   step(dt, a, b, bounds, rounds: FightManager = null) -> void   # one whole fight step: pre_step,
+#                                # movement, keep_apart, post_step. Game, tests and tools call this
 #   pre_step(dt, a, b) -> void   # before movement; writes a.modifiers / b.modifiers
 #   post_step(dt, a, b) -> void  # after movement + separation + cage constraint
 #   reset(a, b) -> void
@@ -181,7 +184,7 @@ Rounds and judges. `Game` and `AIDuel.run_rounds()` drive the same `FightManager
 ```gdscript
 class_name FightManager extends RefCounted  # phases &"round" -> &"bell" -> &"break" -> &"round" ... &"over"
 #   per step: pre_step(a, b) before CombatSystem.pre_step, move(dt, a, b) instead of the two
-#   movement steps, step(dt, combat, a, b) after CombatSystem.post_step
+#   movement steps (both inside CombatSystem.step), step(dt, combat, a, b) after it
 #   event: &"bell" / &"break" / &"round" / &"decision" in the step it happens, else &""
 #   rounds := 3, round_seconds := 180, break_seconds := 60 (set before reset())
 #   phase, round_no, round_time, clock(), clock_text(s), live(), last_round(), fade(), skip(), saved

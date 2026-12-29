@@ -9,6 +9,7 @@ class Fight:
 	var a: TestCombatant
 	var b: TestCombatant
 	var sys := CombatSystem.new()
+	var bounds := OctagonBounds.new()
 
 
 ## a at (0,0) facing +Z, b at (0,d) facing a (yaw PI) unless `b_yaw` is given.
@@ -30,14 +31,7 @@ func _step(f: Fight) -> Array[CombatEvent]:
 
 ## One fixed step with movement (lunges, knockback).
 func _step_moving(f: Fight) -> void:
-	f.sys.pre_step(DT, f.a, f.b)
-	var still := MoveIntent.new()
-	var ma: FighterMovement = f.a.movement
-	var mb: FighterMovement = f.b.movement
-	ma.step(DT, still, mb.x, mb.z, f.a.modifiers)
-	mb.step(DT, still, ma.x, ma.z, f.b.modifiers)
-	FighterMovement.separate_fighters(ma, mb)
-	f.sys.post_step(DT, f.a, f.b)
+	f.sys.step(DT, f.a, f.b, f.bounds)
 
 
 ## Run steps, collecting copies of all events.
