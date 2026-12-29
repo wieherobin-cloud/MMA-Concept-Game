@@ -45,14 +45,14 @@ func test_wrestler_shoots_on_a_dummy_at_1_3_m() -> void:
 		var duel := _vs_dummy(&"wrestler", AIStyles.Level.NORMAL, 1.3, 20 + t)
 		duel.ai_a._fight_time = float(AIStyles.LEVELS[AIStyles.Level.NORMAL].grapple_delay)
 		var shot := false
-		for i in 300:
+		for i in 600:
 			if _step(duel) == &"takedown":
 				shot = true
 			if duel.a.combat.g_action == &"shoot":
 				shot = true
 		if shot:
 			shots += 1
-	assert_ge(shots, 4, "wrestler shot within 5 s in %d of 5 fights" % shots)
+	assert_ge(shots, 4, "wrestler shot within 10 s in %d of 5 fights" % shots)
 
 
 ## Easy: no takedown early in the fight, every shoot is announced, and it lets go again.

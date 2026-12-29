@@ -69,11 +69,11 @@ const TEMPO_SLOW := 0.3
 const TEMPO_FAST := 1.3
 ## An opponent who has not struck for QUIET_AFTER s is attacked more, up to x QUIET_ATTACK after
 ## twice that time: whoever only waits is not left in peace.
-const QUIET_AFTER := 3.0
+const QUIET_AFTER := 4.0
 const QUIET_ATTACK := 2.5
 ## From this stamina down to its reserve it attacks less and less, to TIRED_ATTACK of the time.
-const BREATHER := 70.0
-const TIRED_ATTACK := 0.25
+const BREATHER := 85.0
+const TIRED_ATTACK := 0.1
 ## With an empty head bar: added to the chance to keep the guard up / taken off the attack chance
 ## (x the level's retreat_hurt).
 const WORN_GUARD := 0.5

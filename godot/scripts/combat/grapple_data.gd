@@ -259,6 +259,9 @@ const POSITION_STRIKE_MUL := {
 	&"guard": 0.5, &"half_guard": 0.65, &"side_control": 0.8, &"mount": 1.05, &"back": 0.75, &"clinch": 1.0,
 }
 const STRIKE_COST := 3.0
+## Head health lost per damage of a clinch or ground strike, like CombatSystem.HEAD_WEAR on the feet: the
+## daze and the referee's stoppage come from the full damage.
+const HEAD_WEAR := 0.5
 ## A good guard (guard and half guard) smothers ground and pound: strikes from the top are
 ## x (GUARD_DEF_BASE - GUARD_DEF_MUL x att(bottom submission_defense)), at most 1.
 const GUARD_DEF_BASE := 1.2

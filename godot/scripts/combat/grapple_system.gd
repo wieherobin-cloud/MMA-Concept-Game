@@ -1133,7 +1133,7 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	var h: HealthZones = dfd.health
 	var body_before := h.body
 	if zone == &"head":
-		h.head = maxf(0.0, h.head - damage)
+		h.head = maxf(0.0, h.head - damage * GrappleData.HEAD_WEAR)
 	else:
 		h.body = maxf(0.0, h.body - damage)
 	StaminaSystem.drain(ds, stamina_damage, full_damage)

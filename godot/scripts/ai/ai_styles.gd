@@ -116,7 +116,7 @@ const STYLES := {
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
 			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {} },
 		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0 },
-		outside = 1.8, pressure = false, circle = 0.7, aggression = 1.15, aggression_hard = 1.9,
+		outside = 1.8, pressure = false, circle = 0.7, aggression = 1.15, aggression_hard = 1.6,
 		guard_mul = 1.0, block_mul = 1.0, evade_mul = 1.4, stamina_reserve = 18.0,
 		combos = [
 			{ w = 3.0, s = [&"jab"], b = [false] },
@@ -144,10 +144,10 @@ const STYLES := {
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,
-			gnp = 1.0, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 0.85, choke_min = 35.0, finish_back = 12.0,
+			gnp = 1.4, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.0, choke_min = 35.0, finish_back = 12.0,
 			subs = { &"side_control": 0.35, &"mount": 0.3 } },
 		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, sub = 0.2, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0 },
-		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.6, aggression_hard = 0.45,
+		outside = 1.25, pressure = true, circle = 0.2, aggression = 0.7, aggression_hard = 0.65,
 		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 18.0,
 		combos = [
 			{ w = 1.5, s = [&"jab"], b = [false] },

@@ -357,7 +357,7 @@ func test_ground_strikes_do_damage_and_cover_up_reduces_it() -> void:
 		assert_eq(e.strike, &"g_punch")
 		assert_eq(e.zone, &"head")
 		assert_close(e.damage, expected, 4)
-		assert_close(f.b.health.head, 100.0 - expected, 4)
+		assert_close(f.b.health.head, 100.0 - expected * GrappleData.HEAD_WEAR, 4)
 	assert_eq(f.b.combat.last_hit_zone, &"head", "hit reaction")
 
 	var c := _ground(&"mount")

@@ -95,12 +95,13 @@ func test_hard_defends_more_than_easy() -> void:
 
 
 func test_no_strikes_at_a_downed_opponent_or_after_the_fight() -> void:
-	# Without a dive (a striker who dives strikes on the ground legitimately); dives are tested in
-	# test_ai_grapple.gd.
+	# When it has decided neither to dive nor to follow up (tested in test_ai_grapple.gd and
+	# test_follow_up.gd).
 	var duel := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.0)
 	duel.b.combat.down_state = &"down"
 	duel.b.combat.down_duration = 100.0
 	duel.ai_a._dive_rolled = true
+	duel.ai_a.mat._rolled = true  # and lets him up again
 	for i in 120:
 		_step_dummy(duel)
 		assert_eq(duel.a.commands.strike, &"")
