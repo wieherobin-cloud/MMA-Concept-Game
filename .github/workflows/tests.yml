@@ -5,7 +5,7 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-acor2o]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,15 @@ jobs:
             total: '^[0-9]+/[0-9]+ smoke checks passed$'
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Merge the open pull requests (trial run only)
+        run: |
+          git config user.name trial && git config user.email trial@example.invalid
+          for b in lhyuj8-elbow b4x53h z4529b; do
+            git merge --no-edit "origin/claude/project-thread-$b"
+          done
 
       - name: Get Godot
         working-directory: ${{ runner.temp }}
