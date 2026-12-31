@@ -236,6 +236,23 @@ func test_hints_name_the_new_chances() -> void:
 		assert_true(Hud.HINTS.has(id), String(id))
 
 
+## Against a trip in the clinch the call to sprawl goes away once he does it.
+func test_sprawl_hint_in_the_clinch() -> void:
+	var f := _standing()
+	f.combat.grapple.debug_enter(&"clinch", 1, f.red, f.blue)
+	for i in 30:
+		f.step()
+	f.blue.commands.grapple = &"takedown"
+	f.step()
+	assert_eq(f.combat.grapple.action_of(1), &"trip")
+	assert_eq(GrappleHints.hint(f.red.combat, f.blue.combat, false), &"sprawl")
+	f.red.commands.grapple = &"takedown"
+	f.step()
+	assert_eq(f.combat.grapple.action_of(0), &"sprawl")
+	assert_eq(f.combat.grapple.action_of(1), &"trip")
+	assert_eq(GrappleHints.hint(f.red.combat, f.blue.combat, false), &"")
+
+
 ## The AI defends against each of them, whoever is on top, and uses them itself.
 func test_ai_defends_and_attacks() -> void:
 	for id in IDS:
@@ -307,3 +324,110 @@ static func hold_gap(id: StringName, v: FighterVisual, o: FighterVisual) -> floa
 		&"ankle_lock":
 			return GL.fore_gap(v, 1, o, &"shin_l")
 	return GL.fore_gap(v, 1, o, &"neck")
+
+
+## Broken out of the hold and gone at once, while the other one is still on his way out of it.
+func test_escaping_right_after_the_break_has_no_jumps() -> void:
+	for id: StringName in [&"armbar", &"triangle", &"ankle_lock", &"americana", &"arm_triangle", &"guillotine"]:
+		for pair: Array in PAIRS:
+			for wait: int in [0, 20]:
+				for move: StringName in [&"advance", &"standup"]:
+					var f := _fight(id, pair[0], pair[1])
+					var by := _lock(f, id)
+					var g := f.combat.grapple
+					var o := _who(f, 1 - by)
+					g.choke = 0.001
+					o.commands.grapple = &"advance"
+					var n := 0
+					var worst := _Flow.new(f)
+					while g.choke_active and n < 60:
+						worst.step()
+						n += 1
+					assert_false(g.choke_active, "%s: broken" % id)
+					for i in 130:
+						if i >= wait and g.state == GrappleData.sub_state(id) and g.action_of(1 - by) == &"":
+							o.commands.grapple = move
+						worst.step()
+					worst.check(self, "%s %s-%s %s after %d" % [id, pair[0], pair[1], move, wait])
+
+
+## The bell while the hold is on: both let go and get up.
+func test_bell_during_a_submission_has_no_jumps() -> void:
+	for id: StringName in [&"armbar", &"triangle", &"ankle_lock", &"americana", &"arm_triangle", &"guillotine"]:
+		for pair: Array in PAIRS:
+			for choke: float in [0.3, 0.9]:
+				var f := _fight(id, pair[0], pair[1])
+				_lock(f, id)
+				f.combat.grapple.choke = choke
+				for i in 10:
+					f.step()
+				f.combat.stop_play(f.red.combat, f.blue.combat)
+				var worst := _Flow.new(f)
+				for i in 200:
+					worst.step()
+				worst.check(self, "%s %s-%s bell at %.1f" % [id, pair[0], pair[1], choke])
+
+
+## The same without a submission: both get up from every position.
+func test_bell_on_the_ground_has_no_jumps() -> void:
+	for st: StringName in [&"guard", &"half_guard", &"side_control", &"mount", &"back"]:
+		for pair: Array in PAIRS:
+			var f := _standing(pair[0], pair[1])
+			f.combat.grapple.debug_enter(st, 0, f.red, f.blue)
+			for i in 90:
+				f.step()
+			f.combat.stop_play(f.red.combat, f.blue.combat)
+			var worst := _Flow.new(f)
+			for i in 200:
+				worst.step()
+			worst.check(self, "%s %s-%s bell" % [st, pair[0], pair[1]])
+
+
+## Locked for half a second; returns who holds it.
+static func _lock(f: Manual, id: StringName) -> int:
+	var by := 0
+	if GrappleData.MORE_SUBS.has(id):
+		by = _reach(f, id)
+	else:
+		by = 0 if GrappleData.sub_role(GrappleData.sub_state(id)) == &"top" else 1
+		_who(f, by).commands.grapple = &"takedown" if by == 0 else &"advance"
+		f.step()
+		while f.combat.grapple.action_of(by) == &"choke_sink" and not f.combat.grapple.choke_active:
+			f.step()
+	for i in 30:
+		f.step()
+	return by
+
+
+## Largest way of a joint within one step (both fighters, in the world).
+class _Flow:
+	var f: Manual
+	var most := 0.0
+	var at := ""
+	var _last: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
+	var _n := 0
+
+	func _init(fight: Manual) -> void:
+		f = fight
+		_measure()
+
+	func step() -> void:
+		f.step()
+		_n += 1
+		_measure()
+
+	func _measure() -> void:
+		for i in 2:
+			var who := f.red if i == 0 else f.blue
+			var bones := GL.flow_bones(who.visual)
+			var now := PackedVector3Array()
+			for k in bones.size():
+				now.append(who.transform * GL.bone_w(who.visual, bones[k]).origin)
+				if not _last[i].is_empty() and now[k].distance_to(_last[i][k]) > most:
+					most = now[k].distance_to(_last[i][k])
+					at = "%s step %d %s" % ["red" if i == 0 else "blue", _n, who.visual.skeleton.get_bone_name(bones[k])]
+			_last[i] = now
+
+	func check(t: TestCase, n: String) -> void:
+		print("    %-46s flow %.3f (%s)" % [n, most, at])
+		t.assert_lt(most, Subs.FLOW_MAX, "%s: jump %s" % [n, at])
