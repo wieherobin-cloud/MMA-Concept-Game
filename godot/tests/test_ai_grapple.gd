@@ -347,3 +347,27 @@ func test_the_bjj_fighter_rarely_counters_on_hard() -> void:
 			assert_lt(bjj, chance * 0.5)
 		else:
 			assert_near(bjj, chance, 1e-6)
+
+
+## Share of the opponent's transitions the top fighter holds in the right direction.
+func _held(id: StringName, lvl: int) -> float:
+	var ai := AIController.new(id, lvl, 7)
+	var duel := _vs_dummy(id, lvl, 0.8)
+	var cmd := CombatCommands.new()
+	var top: Dictionary = ai.style.top
+	ai._pgdir[0] = GrappleData.LEFT
+	var held := 0
+	for i in 2000:
+		ai._judged_time = -1.0
+		cmd.deny = &""
+		if ai._block_transition(cmd, duel.a.combat, 0, top.deny_hard if lvl == AIStyles.Level.HARD else top.deny):
+			held += int(cmd.deny == GrappleData.LEFT)
+	return held / 2000.0
+
+
+func test_the_wrestler_holds_the_top_position_best_of_all() -> void:
+	for lvl: int in 3:
+		assert_gt(_held(&"wrestler", lvl), _held(&"striker", lvl) + 0.01, "level %d" % lvl)
+	var normal := _held(&"wrestler", AIStyles.Level.NORMAL)
+	assert_gt(normal, _held(&"bjj", AIStyles.Level.NORMAL) * 1.3)
+	assert_lt(normal, 0.65, "but he can still be swept")
