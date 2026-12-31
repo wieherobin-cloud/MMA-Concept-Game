@@ -75,6 +75,15 @@ Nach dem Zuschnappen bleibt 1 s zum Reagieren, dann wird das Duell immer schnell
 Ausdauer, die beide zahlen. So fällt die Entscheidung in 4 bis 8 s, ohne dass eine Seite stärker wird. Wer sich gar nicht
 wehrt, klopft bei den ersten Griffen nach gut 3 s ab.
 
+Gemessen in 648 ganzen Kämpfen KI gegen KI (`tests/balance_report.gd`, ai=24, seed=150000), vorher → jetzt: vom Zuschnappen
+bis zum Abklopfen im Schnitt 14,8 → 6,8 s, zwischen 4 und 8 s liegen 3 → 86 % (Rest fast immer knapp darüber, höchstens 9,2 s).
+
+| | Ende durch Aufgabe | Striker gewinnt | Wrestler gewinnt | BJJ gewinnt |
+|---|---|---|---|---|
+| Easy | 9 → 7 % | 85 → 85 % | 31 → 32 % | 33 → 32 % |
+| Normal | 16 → 15 % | 54 → 56 % | 39 → 37 % | 57 → 57 % |
+| Hard | 12 → 12 % | 44 → 45 % | 58 → 52 % | 48 → 53 % |
+
 ## Messung der vier neuen Griffe
 
 432 Kämpfe KI gegen KI, gleiche Startwerte, vorher (Stand mit PR 17, 19, 20, 21) → jetzt:
