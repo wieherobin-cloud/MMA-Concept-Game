@@ -11,13 +11,10 @@ extends TestCase
 ##
 ## The limits cover the states in which the simulation tests strikes against volumes (both
 ## fighters standing, no grapple). Residuals that stay: the render-only gait phase (walk legs),
-## the rocked wobble and stumble (FighterAnimator._damage runs them on render time: the hips
-## lurch up to ~17 cm, so "rocked" and strikes thrown while rocked, "rocked_strike", get
-## their own wider limits until that phase comes from simulation time),
-## render history the simulation does not keep: a strike cut off by a hit (trades) fades out
-## over the animator's STRIKE_XFADE, and (most likely) its planted feet / hips stay offset (the
-## large hit_body / body_hurt samples are all body-kick trades), the carry-over of a reaction
-## interrupted by the next hit, and the heavy-hit stagger clip under a following strike.
+## render history the simulation does not keep: the carry-over of a reaction interrupted by the
+## next hit, and the heavy-hit stagger clip under a following strike. The rocked wobble runs on the
+## simulation's clock (FighterCombatState.rocked_time) and is baked as a loop; the wider limits
+## of "rocked" and "rocked_strike" are from before that.
 ## The reaction variant itself is sim-side (hit_seq) and baked per variant. The walk
 ## numbers vary by ~1-3 cm between runs (the rendered gait is not bit-reproducible).
 ## Shoot / stuffed: keyed by normalised action time (GrapplePoses u = time / length) plus the
@@ -215,3 +212,78 @@ func test_face_down_ko_uses_its_own_track() -> void:
 	for ai in HurtProxy.ARCH_IDS.size():
 		for k in 4:
 			assert_gt(b.count[ai * HurtProxy.TRACKS + HurtProxy.T_FACE_KO + k], 0, "face-down KO track %d baked" % k)
+
+
+# --- light hits, strikes cut off, a second hit -----------------------------------------------
+
+## Head of a standing striker after a clean cross of this strength, `age` seconds ago.
+func _head_after(strength: float, age: float) -> Vector3:
+	var c := TestCombatant.new(&"striker")
+	c.combat.last_hit_zone = &"head"
+	c.combat.last_hit_strike = &"cross"
+	c.combat.last_hit_strength = strength
+	c.combat.last_hit_age = age
+	var v := HurtVolumes.new()
+	v.update_combatant(c)
+	return v.head
+
+
+func test_a_light_hit_moves_the_volumes_as_far_as_the_body() -> void:
+	# HitReactions: 0.7 + 0.7 x strength. In proportion to the strength alone the volumes of a
+	# tired fighter's opponent stayed up to 24 cm behind the drawn head.
+	var still := _head_after(0.0, 5.0)
+	var light := _head_after(0.1, 0.1).distance_to(still)
+	var full := _head_after(0.4, 0.1).distance_to(still)
+	assert_gt(full, 0.05)
+	assert_near(light / full, 0.77 / 0.98, 0.02)
+	var hr := HitReactions.new()
+	for zone in 3:
+		var a := HurtProxy.HIT_AMP[zone]
+		hr._str = 0.3
+		assert_near(HurtProxy.hit_weight(zone, 0.5, 0.3), 0.5 * hr._amp(a.x, a.y) / (a.x + a.y * 0.5), 1e-4)
+
+
+func test_a_strike_cut_off_fades_out() -> void:
+	var c := TestCombatant.new(&"striker")
+	var o := TestCombatant.new(&"wrestler")
+	c.movement.reset(0.0, 0.0, 0.0)
+	o.movement.reset(0.0, 1.1, PI)
+	var still := HurtVolumes.new()
+	still.update_combatant(c, o)
+	StrikeSystem.start_strike(c.combat, &"body_kick", false)
+	c.combat.elapsed = 0.3 * c.combat.time_scale
+	var before := HurtVolumes.new()
+	before.update_combatant(c, o)
+	StrikeSystem.interrupt_strike(c.combat)
+	var after := HurtVolumes.new()
+	after.update_combatant(c, o)
+	var ankle := HurtProxy.P_ANKLE_R
+	var way := before.p[ankle].distance_to(still.p[ankle])
+	assert_gt(way, 0.4, "the leg is up")
+	assert_lt(after.p[ankle].distance_to(before.p[ankle]), 0.3 * way, "it does not drop in one step")
+	c.combat.cut_age = 0.5
+	after.update_combatant(c, o)
+	assert_lt(after.p[ankle].distance_to(still.p[ankle]), 0.001, "half a second later he stands")
+
+
+func test_a_second_hit_leaves_him_doubled_over_on_the_same_side() -> void:
+	var c := TestCombatant.new(&"striker")
+	var s := c.combat
+	s.last_hit_zone = &"body"
+	s.last_hit_strike = &"body_kick"
+	s.last_hit_strength = 0.65
+	s.last_hit_side = 0.6
+	DamageSystem._double_up(s)
+	s.body_hurt = DamageSystem.BODY_HURT_TIME - 0.7
+	s.last_hit_age = 0.7
+	var v := HurtVolumes.new()
+	v.update_combatant(c)
+	var head := v.head
+	# A jab from the other side.
+	s.last_hit_zone = &"head"
+	s.last_hit_strike = &"jab"
+	s.last_hit_strength = 0.2
+	s.last_hit_side = -0.6
+	s.last_hit_age = 0.0
+	v.update_combatant(c)
+	assert_lt(v.head.distance_to(head), 0.05)

@@ -172,14 +172,7 @@ func _physics_process(dt: float) -> void:
 		return
 	_t = _step * dt
 	_script(red, blue)
-	combat.pre_step(dt, red, blue)
-	red.fixed_update(dt, blue)
-	blue.fixed_update(dt, red)
-	for i in 2:
-		FighterMovement.separate_fighters(red.movement, blue.movement)
-		bounds.constrain(red.movement)
-		bounds.constrain(blue.movement)
-	combat.post_step(dt, red, blue)
+	combat.step(dt, red, blue, bounds)
 	_step += 1
 	_schedule_shots()
 

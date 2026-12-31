@@ -41,6 +41,9 @@ class Bot:
 			&"block": c.block = true
 			&"jab": if d < 1.35: c.strike = &"jab"
 			&"mash": if d < 1.35 and t >= next: next = t + 0.12; c.strike = [&"jab",&"cross",&"lead_hook",&"rear_hook",&"uppercut",&"head_kick",&"body_kick",&"leg_kick",&"superman",&"elbow",&"front_kick",&"spin_kick"][rng.randi()%12]
+			&"onetwo":
+				if d < 1.25 and me.combat.stamina > 25 and me.combat.queued == &"" and (me.combat.strike == &"" or StrikeSystem.can_start_queued(me.combat)):
+					c.strike = &"jab" if combo_i % 2 == 0 else &"cross"; combo_i += 1
 			&"hook": if d < 1.15: c.strike = &"rear_hook"
 			&"superman", &"elbow", &"front_kick", &"spin_kick": if d < AIStyles.reach(kind, false): c.strike = kind
 			&"kick": if d < 1.4 and me.combat.stamina > 30: c.strike = &"head_kick"
@@ -76,8 +79,8 @@ class Bot:
 func _init() -> void:
 	var want := OS.get_cmdline_user_args()
 	var arch := StringName(want[0])
-	for lv in [int(want[1])]:
-		for k in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
+	for lv: int in [int(want[1])]:
+		for k: StringName in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
 			var w := 0; var ko := 0; var tt := 0.0; var land := 0; var opl := 0; var ev := 0; var thr := 0
 			for s in N:
 				var D := AIDuel.new(arch, lv, arch, lv, 100 + s)
@@ -88,12 +91,7 @@ func _init() -> void:
 					var d := Vector2(a.movement.x-b.movement.x, a.movement.z-b.movement.z).length()
 					bot.step(a, b, d, D.combat.grapple)
 					D.ai_b.step(DT, b, a, D.bounds, b.intent, D.combat.fight_over)
-					D.combat.pre_step(DT, a, b)
-					a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
-					b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
-					for i in 2:
-						FighterMovement.separate_fighters(a.movement, b.movement); D.bounds.constrain(a.movement); D.bounds.constrain(b.movement)
-					D.combat.post_step(DT, a, b)
+					D.combat.step(DT, a, b, D.bounds)
 					if a.combat.strike != &"" and a.combat.prev_elapsed == 0.0: thr += 1
 					for e: CombatEvent in D.combat.events:
 						if e.type == &"hit": if e.attacker == 0: land += 1 

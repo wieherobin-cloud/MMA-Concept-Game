@@ -18,13 +18,7 @@ func _step_dummy(duel: AIDuel, block: bool = false, strike: StringName = &"") ->
 	duel.b.intent.set_to(0.0, 0.0)
 	duel.b.commands.block = block
 	duel.b.commands.strike = strike
-	duel.combat.pre_step(DT, duel.a, duel.b)
-	duel.a.movement.step(DT, duel.a.intent, duel.b.movement.x, duel.b.movement.z, duel.a.modifiers)
-	duel.b.movement.step(DT, duel.b.intent, duel.a.movement.x, duel.a.movement.z, duel.b.modifiers)
-	FighterMovement.separate_fighters(duel.a.movement, duel.b.movement)
-	duel.bounds.constrain(duel.a.movement)
-	duel.bounds.constrain(duel.b.movement)
-	duel.combat.post_step(DT, duel.a, duel.b)
+	duel.combat.step(DT, duel.a, duel.b, duel.bounds)
 	for e in duel.combat.events:
 		if e.type == &"hit" and e.attacker == 0:
 			duel.landed[0] += 1
@@ -40,11 +34,16 @@ func test_same_seed_same_fight() -> void:
 
 
 func test_closes_distance_and_lands_on_a_passive_opponent() -> void:
+	# Several fights: a wrestler may well spend one of them in the clinch or on the ground.
 	for id: StringName in [&"striker", &"wrestler", &"bjj"]:
-		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0)
-		for i in 600:
-			_step_dummy(duel)
-		assert_gt(duel.landed[0], 3, "%s lands strikes within 10 s" % id)
+		var landed := 0
+		for seed in range(3, 9):
+			var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 3.0, seed)
+			for i in 600:
+				_step_dummy(duel)
+			assert_gt(duel.landed[0], 0, "%s, seed %d" % [id, seed])
+			landed += duel.landed[0]
+		assert_gt(landed, 6 * 3, "%s lands strikes within 10 s" % id)
 
 
 func test_keeps_its_outside_distance_when_not_attacking() -> void:
@@ -90,11 +89,13 @@ func test_hard_defends_more_than_easy() -> void:
 
 
 func test_no_strikes_at_a_downed_opponent_or_after_the_fight() -> void:
-	# Normal: since Phase 5 a Hard striker may dive on a downed opponent (and then strike on
-	# the ground legitimately); dives are tested in test_ai_grapple.gd.
+	# When it has decided neither to dive nor to follow up (tested in test_ai_grapple.gd and
+	# test_follow_up.gd).
 	var duel := _vs_dummy(&"striker", AIStyles.Level.NORMAL, 1.0)
 	duel.b.combat.down_state = &"down"
 	duel.b.combat.down_duration = 100.0
+	duel.ai_a._dive_rolled = true
+	duel.ai_a.mat._rolled = true  # and lets him up again
 	for i in 120:
 		_step_dummy(duel)
 		assert_eq(duel.a.commands.strike, &"")
@@ -138,3 +139,34 @@ func test_hard_beats_easy() -> void:
 		if w == 0:
 			wins += 1
 	assert_ge(wins, 7, "hard won %d of 10" % wins)
+
+
+func test_gets_its_breath_back_instead_of_standing_there_empty() -> void:
+	# Hard used to drain itself behind its guard against an opponent who stays in range.
+	var duel := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 1.4)
+	duel.a.combat.stamina = 5.0
+	var best := 0.0
+	for i in 480:
+		_step_dummy(duel)
+		best = maxf(best, duel.a.combat.stamina)
+	assert_gt(best, 35.0, "back to %.0f stamina within 8 s" % best)
+
+
+func test_hard_saves_its_breath_and_normal_does_not() -> void:
+	# Longest combination picked with this much stamina, over many picks.
+	for case: Array in [[AIStyles.Level.HARD, 90.0, 4], [AIStyles.Level.HARD, 60.0, 2], [AIStyles.Level.HARD, 40.0, 1],
+			[AIStyles.Level.NORMAL, 40.0, 3]]:
+		var ai := AIController.new(&"striker", case[0], 5)
+		var longest := 0
+		for i in 80:
+			ai._pick_combo(false, case[1])
+			longest = maxi(longest, ai._combo_len)
+		assert_eq(longest, case[2], "level %d at %.0f stamina" % [case[0], case[1]])
+
+
+func test_hard_takes_a_breather_sooner() -> void:
+	for lvl: int in [AIStyles.Level.NORMAL, AIStyles.Level.HARD]:
+		var duel := _vs_dummy(&"striker", lvl, 2.5)
+		duel.a.combat.stamina = 30.0
+		_step_dummy(duel)
+		assert_eq(duel.ai_a._breathing, lvl == AIStyles.Level.HARD, "level %d" % lvl)
