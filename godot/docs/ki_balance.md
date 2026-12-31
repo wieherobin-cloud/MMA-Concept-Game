@@ -50,8 +50,8 @@ Regeln, für Spieler und KI gleich:
 
 | Regel | vorher | jetzt | Name im Code |
 |---|---|---|---|
-| Kopfbalken-Verlust je Schaden, Schläge im Stand | 0,5 | 0,35 | `CombatSystem.HEAD_WEAR` |
-| dasselbe im Clinch und am Boden | 1,0 | 0,5 | `GrappleData.HEAD_WEAR` |
+| Kopfbalken-Verlust je Schaden, Schläge im Stand | 0,5 | 0,35 (heute 0,25, siehe [`kampfdauer.md`](kampfdauer.md)) | `CombatSystem.HEAD_WEAR` |
+| dasselbe im Clinch und am Boden | 1,0 | 0,5 (heute 0,35) | `GrappleData.HEAD_WEAR` |
 | Kleinste Chance, sich aus einer Position zu befreien | 10 % | 30 % | `ESCAPE_MIN` |
 | Tempo des Würgens / Wirkung je Gegendruck / Kosten | 0,13 / 0,03 / 2 | 0,18 / 0,042 / 2,8 | `CHOKE_RATE`, `HAND_FIGHT_*` |
 | Anfangsstand, wenn der Griff sitzt | 15 % | 22 % | `CHOKE_START` |

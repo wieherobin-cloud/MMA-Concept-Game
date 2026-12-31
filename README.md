@@ -182,7 +182,7 @@ archetype matchups need a new `ai_league.gd` run.
 - **Break:** a panel shows the round's score, what each fighter did in it, and the condition of both. Half of the missing stamina comes back (more or less, depending on recovery); daze wears off, damage and knockdowns stay. Enter or ✕ starts the next round early, with the same recovery.
 - **Judges:** three of them score every round 10-9 by effective striking (the damage of clean hits, not their number), effective grappling (takedowns, but not following a downed opponent to the mat, better positions, reversals, time on top while working), knockdowns and submission attempts. A one-sided round with real damage is 10-8. The judges weigh striking and grappling a little differently, so close fights can end in a split decision or a draw.
 - **End of the fight:** KO, TKO, submission, or after round 3 the decision.
-- **AI against AI** (108 fights over three rounds): on Easy about a third goes to the judges. On Normal and Hard every fight ended before, most of them in round 1; the pace of the damage is part of the open balance work.
+- **AI against AI** (216 to 288 fights per level over three rounds): about a quarter goes to the judges on Normal and Hard, 60 % on Easy. Numbers: [`kampfdauer.md`](godot/docs/kampfdauer.md).
 - `tools/qa/qa_rounds.tscn` takes pictures of all of it (`--fixed-fps 60 ... -- --qa=flow`, options in the file).
 
 Tests: [`test_rounds.gd`](godot/tests/test_rounds.gd) (clock, bell, break, a whole fight to the decision), [`test_scorecard.gd`](godot/tests/test_scorecard.gd) (judges) and [`test_hud_rounds.gd`](godot/tests/test_hud_rounds.gd) (display).
