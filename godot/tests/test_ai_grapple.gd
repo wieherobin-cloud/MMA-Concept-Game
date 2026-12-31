@@ -257,7 +257,7 @@ func test_no_grapple_commands_after_the_fight_or_while_incapacitated() -> void:
 		assert_eq(_step(duel2), &"")
 		assert_eq(duel2.a.commands.strike, &"")
 	# Doubled over (incapacitated), standing and on the ground, top and bottom.
-	for top in [0, 1]:
+	for top: int in [0, 1]:
 		var duel3 := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 0.8)
 		duel3.combat.grapple.debug_enter(&"half_guard", top, duel3.a, duel3.b)
 		for i in 120:

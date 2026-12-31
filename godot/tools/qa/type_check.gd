@@ -9,7 +9,7 @@ extends SceneTree
 const LEVEL := "debug/gdscript/warnings/untyped_declaration"
 const DIRS: Array[String] = ["res://scripts", "res://tests", "res://tools"]
 ## Their loops get types with the open work on the AI balance.
-const LATER: Array[String] = ["res://tests/ai_tactics.gd", "res://tests/test_ai_grapple.gd"]
+const LATER: Array[String] = []
 
 
 class Collector extends Logger:
