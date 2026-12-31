@@ -46,6 +46,8 @@ var anchor_yaw: float = 0.0
 var choke: float = 0.0
 var prev_choke: float = 0.0
 var choke_active: bool = false
+## Seconds since it locked.
+var choke_time: float = 0.0
 ## The submission that was locked last (GrappleData.SUBS id) and who applied it (-1 none).
 var sub: StringName = &""
 var sub_by: int = -1
@@ -496,6 +498,11 @@ static func sink_time(me: Dictionary) -> float:
 			* (GrappleData.SINK_TIME_BASE - GrappleData.SINK_TIME_MUL * att(me, &"submission_attack"))
 
 
+## How quick the duel is `t` seconds after the lock (GrappleData.SUB_PACE_*).
+static func sub_pace(t: float) -> float:
+	return clampf(1.0 + (t - GrappleData.SUB_PACE_HOLD) * GrappleData.SUB_PACE_RISE, 1.0, GrappleData.SUB_PACE_MAX)
+
+
 ## Choke progress per second.
 static func choke_rate(me: Dictionary, opp_stamina_frac: float, bottom_blocks: bool) -> float:
 	var r := GrappleData.CHOKE_RATE \
@@ -797,10 +804,11 @@ func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool
 	if choke_active:
 		if g == &"advance" and i != choker():
 			# Hand fighting: tired hands pull less, for a player and an AI alike.
-			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF * float(_sub().rate)
+			var pace := sub_pace(choke_time)
+			choke = maxf(0.0, choke - GrappleData.HAND_FIGHT_RELIEF * float(_sub().rate) * pace
 					* StaminaSystem.curve(StaminaSystem.GRIP, s.stamina)
 					* (GrappleData.HAND_FIGHT_BASE + att(me.attributes, &"submission_defense")))
-			_spend(s, GrappleData.HAND_FIGHT_COST)
+			_spend(s, GrappleData.HAND_FIGHT_COST * pace)
 			_start(i, &"hand_fight", GrappleData.HAND_FIGHT_TIME, _dt)
 		return
 	if _act[i] != &"" or _recover[i] > 0.0:
@@ -1151,6 +1159,7 @@ func _lock(i: int, id: StringName) -> void:
 		_clear_action(bi)
 	choke_active = true
 	choke = GrappleData.CHOKE_START
+	choke_time = 0.0
 	sub = id
 	sub_by = i
 	stall_time = 0.0
@@ -1317,11 +1326,13 @@ func _step_pair(dt: float) -> void:
 		var ts: FighterCombatState = _c[t].combat
 		var bs2: FighterCombatState = _c[1 - t].combat
 		var bc: CombatCommands = _c[1 - t].commands
+		var pace := sub_pace(choke_time)
+		choke_time += dt
 		# Hand fighting (pre_step) may already have broken it this step.
 		if choke > 0.0:
 			choke += choke_rate(_c[t].attributes, bs2.stamina / maxf(1.0, bs2.max_stamina), bc.block) \
-					* float(_sub().rate) * StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * dt
-			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * dt)
+					* float(_sub().rate) * StaminaSystem.curve(StaminaSystem.GRIP, ts.stamina) * pace * dt
+			ts.stamina = maxf(0.0, ts.stamina - GrappleData.CHOKE_TOP_DRAIN * pace * dt)
 			ts.regen_delay = StaminaSystem.REGEN_DELAY
 		if choke >= 1.0:
 			choke = 1.0

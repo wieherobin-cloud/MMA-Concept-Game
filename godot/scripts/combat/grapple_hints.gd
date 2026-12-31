@@ -43,7 +43,9 @@ static func hint(s: FighterCombatState, os: FighterCombatState, telling: bool) -
 	if s.ko or os.ko:
 		return &""
 	if telling or os.g_action == &"shoot" or os.g_action == &"trip":
-		return &"neck" if s.g_action == &"sprawl" and s.g_state == &"" else &"sprawl"
+		if s.g_action == &"sprawl":
+			return &"neck" if s.g_state == &"" else &""  # in the clinch he already does what it takes
+		return &"sprawl"
 	match s.g_state:
 		&"":
 			if os.g_action == &"stuffed" and (s.g_action == &"" or s.g_action == &"sprawl"):

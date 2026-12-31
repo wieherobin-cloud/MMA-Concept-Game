@@ -322,16 +322,19 @@ func test_uses_knee_elbow_and_punch_in_the_clinch() -> void:
 	assert_gt(_clinch_picks(AIStyles.Level.HARD, true, false)[&"body_kick"], plain[&"body_kick"], "knee under the guard")
 
 
+## (It does so in about every third fight.)
 func test_the_elbow_lands_in_real_clinches() -> void:
 	var landed := 0
-	for seed: int in 6:
+	for seed: int in 24:
+		if landed > 1:
+			break
 		var d := AIDuel.new(&"wrestler", AIStyles.Level.NORMAL, &"bjj", AIStyles.Level.NORMAL, 40 + seed)
 		while not d.combat.fight_over and d.time < 150.0:
 			d.step()
 			for e: CombatEvent in d.combat.events:
 				if e.type == &"hit" and e.strike == &"c_elbow":
 					landed += 1
-	assert_gt(landed, 0)
+	assert_gt(landed, 1)
 
 
 ## Only on Hard the BJJ fighter counters less than the level says: he looks for the clinch instead.

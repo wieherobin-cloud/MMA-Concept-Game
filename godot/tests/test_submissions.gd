@@ -247,6 +247,34 @@ static func look(t: TestCase, f: HurtScenarios, by: int, n: String, fights: bool
 	t.assert_lt(gap, 0.03, "%s: the hold is off the body" % n)
 
 
+## The duel gets quicker with the time, for both sides alike; nobody taps before he could react.
+func test_decided_in_four_to_eight_seconds() -> void:
+	assert_eq(GrappleSystem.sub_pace(0.0), 1.0)
+	assert_eq(GrappleSystem.sub_pace(GrappleData.SUB_PACE_HOLD), 1.0)
+	assert_gt(GrappleSystem.sub_pace(4.0), GrappleSystem.sub_pace(2.0))
+	assert_eq(GrappleSystem.sub_pace(60.0), GrappleData.SUB_PACE_MAX)
+	for st in STATES:
+		for fights: bool in [false, true]:
+			var f := _fight(st)
+			var g := f.combat.grapple
+			var by := _reach(f)
+			assert_true(g.choke_active, "%s: locked" % st)
+			var n := 0
+			while g.choke_active and not f.combat.fight_over and n < 1200:
+				if fights:
+					# Holds block and presses about once a second.
+					_who(f, 1 - by).commands.block = true
+					if n % 60 == 30:
+						_who(f, 1 - by).commands.grapple = &"advance"
+				f.step()
+				n += 1
+			var t := n * DT
+			print("    %-14s %s: tap after %.1f s" % [st, "defended" if fights else "undefended", t])
+			assert_eq(f.combat.grapple.tapped, 1 - by, "%s: taps" % st)
+			assert_gt(t, 2.5, "%s: time to react" % st)
+			assert_lt(t, 8.0, "%s: does not drag on" % st)
+
+
 ## Distance of the holding arm from what it holds (0 = touching).
 static func _hold_gap(st: StringName, v: FighterVisual, o: FighterVisual) -> float:
 	match st:

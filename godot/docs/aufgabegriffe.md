@@ -63,6 +63,18 @@ Ihre Haltungen stehen in `scripts/animation/submission_keys.gd`:
 Nach dem Abklopfen löst der Sieger erst die Beine und steht 0,7 s später auf als sonst. Der Verlierer stellt nach einem
 Beinhebel die Füße auf die Matte.
 
+Lässt einer los oder wird er gelöst, darf ihn das Nächste (Herausdrehen, Gong) nicht herumreißen: 0,9 s lang bewegen sich
+Knie, Füße, Ellbogen und Hände höchstens 7,5 cm pro Bild und schwingen um das Gelenk statt hindurch
+(`SubmissionPoses.leaving`, `FighterAnimator._ease_limbs`). Beim Aufstehen aus der Rückenlage setzt er sich erst auf und
+dreht sich danach zum anderen. Bilder: `tools/qa/qa_closeup.gd` mit `--case=sub_mount:armbar:break` und `:bell`.
+
+## Tempo des Duells
+
+Nach dem Zuschnappen bleibt 1 s zum Reagieren, dann wird das Duell immer schneller, bis zum Dreifachen nach 5 s
+(`SUB_PACE_…` in `grapple_data.gd`). Das gilt für alles zugleich: den Fortschritt, die Wirkung jedes Gegendrucks und die
+Ausdauer, die beide zahlen. So fällt die Entscheidung in 4 bis 8 s, ohne dass eine Seite stärker wird. Wer sich gar nicht
+wehrt, klopft bei den ersten Griffen nach gut 3 s ab.
+
 ## Messung der vier neuen Griffe
 
 432 Kämpfe KI gegen KI, gleiche Startwerte, vorher (Stand mit PR 17, 19, 20, 21) → jetzt:

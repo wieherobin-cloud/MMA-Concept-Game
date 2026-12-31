@@ -330,6 +330,12 @@ const CHOKE_ATTACK_BASE := 0.5
 const CHOKE_ATTACK_MUL := 0.6
 const CHOKE_STAMINA_BASE := 1.3
 const CHOKE_STAMINA_MUL := 0.6
+## The duel gets quicker the longer the hold is on: after a moment to react (HOLD s) everything in it, the
+## progress, what a press takes back and what both pay for it, grows by RISE per second up to MAX times.
+## So it is decided in 4 to 8 s, while the balance of the two sides stays as it was.
+const SUB_PACE_HOLD := 1.0
+const SUB_PACE_RISE := 0.5
+const SUB_PACE_MAX := 3.0
 ## Choke rate multiplier while the bottom holds block (hand fighting).
 const CHOKE_BLOCK_MUL := 0.7
 ## Each hand-fighting press: choke -= 0.042 x (0.4 + att(submission_defense)) x StaminaSystem.GRIP,

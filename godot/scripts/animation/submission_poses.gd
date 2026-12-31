@@ -15,6 +15,9 @@ extends RefCounted
 ## a squeeze of 1 to 3 cm. Pictures: tools/qa/qa_closeup.gd --case=sub_side_control (sub_mount, sub_guard).
 
 const LET_GO := 0.5
+## After letting go, for this long whatever comes next (an escape, the bell) may not throw a limb about
+## (FighterAnimator._ease_limbs).
+const CALM := 0.9
 ## Way back out of a submission that has left the position.
 const LET_GO_FAR := 1.2
 ## Time after the tap at which the loser on his back lowers his legs from the guard.
@@ -174,6 +177,7 @@ var pulled := false
 ## Its keys: role -> [[time share, GKey], ..., the lock in the guard].
 var pull := {}
 var _tap_w := 0.0
+var _out_t := -INF
 var _a := FighterPose.new()
 var _b := FighterPose.new()
 var _c := FighterPose.new()
@@ -251,6 +255,11 @@ static func _own(st: StringName, role: StringName, p: Vector3) -> Vector3:
 	return GrapplePoses.bottom_to_top(st, p) if role == &"top" else p
 
 
+## He has just let go of a submission, or has just been let go.
+func leaving(t: float) -> bool:
+	return t - _out_t < CALM
+
+
 ## Adds the submission of the current hold to `out` (root xf).
 func apply(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> void:
 	var dt := clampf(t - _t, 0.0, 0.1)
@@ -258,6 +267,8 @@ func apply(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> v
 	var wanted := a.sub
 	var mine := a.sub_mine
 	if a.grapple != _state:
+		if weight > 0.0:
+			_out_t = t
 		# The standing guillotine comes down with the lock on (GrapplePoses._pull_down).
 		weight = 1.0 if _state == &"takedown" and pulled and a.grapple == &"guard" else 0.0
 		_state = a.grapple
@@ -292,6 +303,8 @@ func apply(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> v
 		else:
 			_id = wanted
 			_mine = mine
+	if goal <= 0.0 and weight > 0.0:
+		_out_t = t
 	weight = move_toward(weight, goal, dt * (FOLLOW if goal > weight else back))
 	_tap_w += ((1.0 if holding and not _mine else 0.0) - _tap_w) * (1.0 - exp(-TAP_RATE * dt))
 	if not _sides.has(_id):

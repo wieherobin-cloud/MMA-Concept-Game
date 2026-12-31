@@ -30,6 +30,10 @@ const SWAP_BLEND_TIME := 0.45
 const TAKEDOWN_TIME := 0.9
 const DIVE_TIME := 0.5
 const STANDUP_TIME := 0.8
+## Getting up from the back: sitting, on the knee and turned to the other one at these shares of it.
+const RISE_SIT := 0.45
+const RISE_KNEE := 0.75
+const RISE_TURN := 0.8
 const HAND_FIGHT_TIME := 0.3
 ## Ground / clinch strikes: [windup (= impact time), recovery] in seconds.
 const STRIKES := {
@@ -3070,20 +3074,22 @@ func _standup(a: CombatAnimState, out: FighterPose, gt: float, block: float, fro
 		live = w2
 		return Transform3D.IDENTITY
 	var sit: GKey = actions[&"sit_post"]
-	if u < 0.35:
-		var w := _smooth(u / 0.35)
+	# He sits up first and turns towards the other one until he is on the knee: both at once threw the
+	# head and the arms round.
+	var turn := _frame_left(_fin, _smooth(u / RISE_TURN)) if led else Transform3D.IDENTITY
+	if u < RISE_SIT:
+		var w := _smooth(u / RISE_SIT)
 		out.lerp_poses(_kb, sit.pose, w)
 		live = 0.0
-		var x2 := blend_xf(xf0, Transform3D.IDENTITY, w)
-		return _frame_left(_fin, w) * x2 if led else x2
-	if u < 0.7:
-		out.lerp_poses(sit.pose, rise.pose, _smooth((u - 0.35) / 0.35))
+		return turn * blend_xf(xf0, Transform3D.IDENTITY, w)
+	if u < RISE_KNEE:
+		out.lerp_poses(sit.pose, rise.pose, _smooth((u - RISE_SIT) / (RISE_KNEE - RISE_SIT)))
 		live = 0.0
-		return Transform3D.IDENTITY
-	var w3 := _smooth((u - 0.7) / 0.3)
+		return turn
+	var w3 := _smooth((u - RISE_KNEE) / (1.0 - RISE_KNEE))
 	out.lerp_poses(rise.pose, standing.pose, w3)
 	live = w3
-	return Transform3D.IDENTITY
+	return turn
 
 
 ## Time to let go of a choke (s), and the part of the sink after which it is locked.
