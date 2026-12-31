@@ -38,11 +38,14 @@ const RECOVERY := 0.5
 
 ## After the bell: a moment to let go, then LEAVE_TIME s of walking off once both are free.
 const LET_GO := 0.35
-const LEAVE_TIME := 1.9
-const WALK_PACE := 0.55
+const LEAVE_TIME := 2.5
+const WALK_PACE := 0.48
+## They turn at ease (rad/s) and set off once they look roughly where they go.
+const TURN_RATE := 3.4
 const LEAVE_WAY := 3.0
 const LEAVE_MIN := 1.2
 const LEAVE_RADIUS := 3.6
+const FENCE_RADIUS := 4.0
 const ARRIVED := 0.2
 ## After the last round they stay near each other for the decision.
 const DECISION_GAP := 2.3
@@ -199,7 +202,10 @@ func _hold(i: int, me: Variant) -> void:
 	var m: FighterMovement = me.movement
 	var way := _goal[i] - Vector2(m.x, m.z)
 	if way.length() > ARRIVED:
-		way = way.normalized() * WALK_PACE
+		way = way.normalized()
+		if not last_round():
+			way *= smoothstep(-0.2, 0.7, way.dot(Vector2(sin(m.yaw), cos(m.yaw))))
+		way *= WALK_PACE
 		intent.set_to(way.x, way.y)
 
 
@@ -214,8 +220,10 @@ func _move(dt: float, i: int, me: Variant, opp: Variant) -> void:
 	elif phase == BELL and _walks[i] and not last_round():
 		var way := _goal[i] - Vector2(m.x, m.z)
 		if way.length() > ARRIVED:
-			tx = _goal[i].x
-			tz = _goal[i].y
+			var turn := FighterMovement.wrap_angle(atan2(way.x, way.y) - m.yaw)
+			var to := m.yaw + clampf(turn, -TURN_RATE * dt, TURN_RATE * dt)
+			tx = m.x + sin(to)
+			tz = m.z + cos(to)
 	m.step(dt, me.intent, tx, tz, me.modifiers)
 
 
@@ -242,8 +250,8 @@ func _step_bell(dt: float, combat: CombatSystem, a: Variant, b: Variant) -> void
 	bell_time += dt
 	_breathe(0, a, 0.0)
 	_breathe(1, b, 0.0)
-	if not last_round() and (combat.grapple.state == &"" or combat.grapple.state == &"standup"):
-		# Their hands come down on the way (the animator takes its time over it).
+	if combat.grapple.state == &"" or combat.grapple.state == &"standup":
+		# Their hands come down (the animator takes its time over it).
 		(a.combat as FighterCombatState).resting = true
 		(b.combat as FighterCombatState).resting = true
 	if bell_time >= LET_GO - 1e-6:
@@ -281,7 +289,8 @@ func _let_go(i: int, combat: CombatSystem, me: Variant, opp: Variant) -> void:
 	if _goal[i].distance_to(at) < LEAVE_MIN:
 		# With the fence behind him he walks along it.
 		var along := at.orthogonal().normalized()
-		_goal[i] = (at + along * (LEAVE_WAY if along.dot(off) >= 0.0 else -LEAVE_WAY)).limit_length(LEAVE_RADIUS)
+		_goal[i] = (at + along * (LEAVE_WAY if along.dot(off) >= 0.0 else -LEAVE_WAY)) \
+				.limit_length(clampf(at.length(), LEAVE_RADIUS, FENCE_RADIUS))
 
 
 func _start_break(a: Variant, b: Variant) -> void:
