@@ -215,6 +215,8 @@ func test_fence_changes_strikes_trips_and_breaks() -> void:
 				f.a.combat.stamina = 100.0
 				f.b.combat.stamina = 100.0
 				f.g.force_roll = 0.99
+				f.a.commands.push = Vector2.ZERO  # (pressing, a would go for the legs)
+				_step(f)
 				(f.a if who == 0 else f.b).commands.grapple = id
 				_run(f, 0.4)
 				chance[[id, who, at_cage]] = f.g.last_chance
@@ -250,6 +252,8 @@ func test_break_and_trip_at_the_fence_have_room() -> void:
 	var t := _pinned()
 	t.g.force_roll = 0.0
 	t.jump = 0.0
+	t.a.commands.push = Vector2.ZERO  # (pressing, a would go for the legs)
+	_step(t)
 	t.a.commands.grapple = &"takedown"
 	_run(t, 0.6)
 	assert_eq(t.g.state, &"takedown")
@@ -310,3 +314,121 @@ func test_the_same_strike_over_and_over_gets_weaker_in_the_clinch() -> void:
 	assert_lt(damage[2], damage[1], "the third is weaker")
 	assert_lt(damage[3], damage[2], "the fourth even more")
 	assert_near(damage[5], damage[0], 1e-3, "another strike in between makes it fresh again")
+
+
+# --- Leg attack at the fence --------------------------------------------------------------
+
+## a goes for b's legs (`dir`) at the fence.
+func _legs(f: Duel, dir: StringName = &"left") -> void:
+	f.jump = 0.0
+	f.farthest_out = INF
+	f.a.commands.grapple = &"takedown"
+	f.a.commands.grapple_dir = dir
+	_step(f)
+	assert_eq(f.a.combat.g_action, &"legs")
+
+
+func test_pressing_him_the_takedown_button_goes_for_the_legs() -> void:
+	for control in 2:
+		for dir: StringName in [&"left", &"right"]:
+			var f := _pinned(&"striker", &"striker", control)
+			f.g.force_roll = 0.0
+			_legs(f, dir)
+			assert_eq(f.a.combat.g_dir, dir, "it can be read")
+			assert_true(f.a.combat.g_open)
+			_run(f, f.a.combat.g_action_len - 0.1)
+			assert_eq(f.g.cage, 1, "he holds him at the fence")
+			_run(f, 0.15)
+			assert_eq(_count(f, &"takedown", 0), 1)
+			assert_eq(f.a.combat.g_legs, 1 if dir == &"left" else -1)
+			assert_eq(f.g.state, &"takedown")
+			_run(f, GrappleData.LEGS_FALL_TIME)
+			assert_eq(f.g.state, &"guard")
+			assert_eq(f.g.role_of(0), &"top")
+			assert_eq(f.a.combat.g_legs, 0)
+			assert_lt(f.jump, 0.05, "pulled off the fence, nobody jumps")
+			assert_ge(f.farthest_out, GrappleData.CAGE_GAP - 1e-3)
+			# The feet are pulled to that side (a looks along +Z: his left is +X).
+			var feet := sin(f.b.movement.yaw) * (1.0 if dir == &"left" else -1.0)
+			assert_gt(feet, 0.5, "%s: %.2f" % [dir, f.b.movement.yaw])
+
+
+func test_without_pressing_it_stays_the_trip() -> void:
+	var f := _pinned()
+	f.a.commands.push = Vector2.ZERO
+	_run(f, 0.1)
+	f.a.commands.grapple = &"takedown"
+	_step(f)
+	assert_eq(f.a.combat.g_action, &"trip")
+	var e := _clinch()
+	e.a.commands.push = Vector2(0.0, 1.0)
+	_run(e, 0.2)
+	e.a.commands.grapple = &"takedown"
+	_step(e)
+	assert_eq(e.a.combat.g_action, &"trip", "in the open")
+
+
+func test_leg_attack_is_blocked_with_its_direction() -> void:
+	for guess: StringName in [&"left", &"right"]:
+		var f := _pinned()
+		f.g.force_roll = 0.0
+		_legs(f)
+		_run(f, 0.3)
+		f.b.commands.block = true
+		f.b.commands.deny = guess
+		_run(f, 0.3)
+		if guess == &"right":
+			assert_eq(_count(f, &"denied", 1), 0, "the wrong side")
+			continue
+		assert_eq(_count(f, &"denied", 1), 1)
+		assert_eq(f.g.cage, 1)
+		assert_gt(f.g.recover_of(0), 0.0)
+		assert_gt(f.g.counter_of(1), 0.0, "now he can turn him")
+
+
+func test_held_by_the_legs_he_can_only_block_and_hit() -> void:
+	for key: StringName in [&"advance", &"clinch", &"takedown"]:
+		var f := _pinned()
+		f.g.force_roll = 0.0
+		_legs(f)
+		_run(f, 0.2)
+		f.b.commands.grapple = key
+		f.b.commands.push = Vector2(0.0, -1.0)
+		_run(f, 0.2)
+		assert_eq(f.b.combat.g_action, &"", String(key))
+		assert_eq(f.g.cage, 1)
+	for key: StringName in [&"jab", &"elbow", &"leg_kick"]:
+		var f := _pinned()
+		_legs(f)
+		_run(f, 0.2)
+		var before := f.a.health.head
+		f.b.commands.strike = key
+		_step(f)
+		assert_eq(f.b.combat.g_action, &"c_elbow" if key == &"elbow" else &"short_punch", String(key))
+		_run(f, 0.4)
+		assert_lt(f.a.health.head, before, "it lands on his head")
+
+
+func test_pressing_the_button_again_does_not_reach_for_a_submission() -> void:
+	var f := _pinned()
+	f.g.force_roll = 0.0
+	_legs(f)
+	_run(f, 0.3)
+	f.a.commands.grapple = &"takedown"
+	_run(f, 2.6)
+	assert_eq(f.g.state, &"guard")
+	assert_eq(f.a.combat.g_action, &"")
+
+
+func test_a_better_wrestler_takes_the_legs_more_often() -> void:
+	var c := {}
+	for pair: Array in [[&"wrestler", &"striker"], [&"striker", &"striker"], [&"striker", &"wrestler"]]:
+		var f := _pinned(pair[0], pair[1])
+		_legs(f)
+		_run(f, 1.2)
+		c[pair] = f.g.last_chance
+	var v: Array = c.values()
+	assert_gt(v[0], v[1] + 0.1)
+	assert_gt(v[1], v[2] + 0.1)
+	assert_gt(v[1], 0.4)
+	assert_lt(v[1], 0.75)

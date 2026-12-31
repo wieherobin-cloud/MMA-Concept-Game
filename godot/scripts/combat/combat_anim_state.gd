@@ -120,6 +120,8 @@ var clinch_push: float = 0.0
 var grapple_landing: StringName = &""
 ## The dive comes with a punch.
 var grapple_punch := false
+## Takedown after a leg attack at the fence: side the legs are pulled to (attacker's left 1, right -1), or 0.
+var grapple_legs := 0
 ## Length (s) of the &"standup" state; 0 = GrapplePoses.STANDUP_TIME.
 var standup_len: float = 0.0
 ## 0..1 rear-naked choke progress (both fighters see it), 0 when there is no choke.

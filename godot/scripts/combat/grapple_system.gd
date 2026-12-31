@@ -102,6 +102,9 @@ var _dive_punch := false
 var _slam: bool = false
 ## The takedown began at the fence: the pair slides off it evenly to have room to fall.
 var _slide: bool = false
+## The takedown state comes from a leg attack at the fence: the side the legs are pulled to, seen from
+## the one who does it (1 left, -1 right), 0 otherwise.
+var _legs := 0
 var _post_fight: float = 0.0
 ## Loser frozen in its last grapple pose after a finish on the ground (-1 none).
 var _frozen: int = -1
@@ -773,6 +776,10 @@ func _clinch_command(i: int, g: StringName, strike: StringName, dir: StringName,
 		_keep_press(i, g, dir)
 		return
 	var s: FighterCombatState = _c[i].combat
+	if g != &"" and _on_the_legs(1 - i):
+		# Held by both legs he can only block or hit him.
+		_keep_press(i, g, dir)
+		return
 	if g == &"clinch":
 		if _break_cd[i] > 0.0:
 			return
@@ -784,6 +791,10 @@ func _clinch_command(i: int, g: StringName, strike: StringName, dir: StringName,
 			_act_flag[1 - i] = true
 			_emit(&"sprawl", 1 - i, &"")
 			return
+		if _leans_in(i) and (_act[1 - i] == &"" or GrappleData.STRIKES.has(_act[1 - i])):
+			_start_transition(i, &"legs", dir, follow_up)
+			_spend(s, GrappleData.LEGS_COST)
+			return
 		_start(i, &"trip", GrappleData.TRIP_TIME, _dt)
 		_spend(s, GrappleData.TRIP_COST)
 	elif g == &"advance":
@@ -791,7 +802,14 @@ func _clinch_command(i: int, g: StringName, strike: StringName, dir: StringName,
 		if i == cage or i != top:
 			_start_transition(i, &"turn", dir, follow_up)
 	elif g == &"" and strike != &"":
-		_start_strike(i, GrappleData.map_strike(state, role_of(i), strike))
+		var id := GrappleData.map_strike(state, role_of(i), strike)
+		# (His legs are held: no knee.)
+		_start_strike(i, &"short_punch" if id == &"knee" and _on_the_legs(1 - i) else id)
+
+
+## Fighter i has the other one by the legs at the fence.
+func _on_the_legs(i: int) -> bool:
+	return state == &"clinch" and _act[i] == &"legs" and not _act_done[i]
 
 
 func _ground_command(i: int, g: StringName, strike: StringName, body_level: bool, dir: StringName,
@@ -916,6 +934,8 @@ func _transition_chance(i: int) -> float:
 			c = getup_chance(me, opp)
 		&"turn":
 			c = turn_chance(me, opp, i == cage and _leans_in(1 - i))
+		&"legs":
+			c = _raw_takedown_chance(i) + GrappleData.LEGS_BONUS
 	if _act_wrong[i]:
 		c += GrappleData.WRONG_SIDE_BONUS
 	if _act_busy[i]:
@@ -1128,6 +1148,12 @@ func _resolve_action(i: int) -> void:
 			_finish(i, ok9)
 			if ok9:
 				_turn(i)
+		&"legs":
+			var ok10 := _act_through[i]
+			_finish(i, ok10)
+			if ok10:
+				_buf[i] = &""
+				_begin_takedown(i, 1 if _act_dir[i] == GrappleData.LEFT else -1)
 		&"standup":
 			_finish(i, true)
 			_emit(&"standup", i, &"")
@@ -1168,12 +1194,15 @@ func _lock(i: int, id: StringName) -> void:
 
 
 func _takedown_chance(i: int) -> float:
+	return _raw_takedown_chance(i) * StaminaSystem.curve(StaminaSystem.BURST, _c[i].combat.stamina)
+
+
+func _raw_takedown_chance(i: int) -> float:
 	var s: FighterCombatState = _c[i].combat
 	var os: FighterCombatState = _c[1 - i].combat
 	var opp_hurt := os.rocked or os.body_hurt > 0.0
 	return takedown_chance(_c[i].attributes, _c[1 - i].attributes, opp_hurt,
-			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina)) \
-			* StaminaSystem.curve(StaminaSystem.BURST, s.stamina)
+			os.stamina / maxf(1.0, os.max_stamina), s.stamina / maxf(1.0, s.max_stamina))
 
 
 func _resolve_strike(i: int, id: StringName) -> void:
@@ -1294,7 +1323,8 @@ func _step_pair(dt: float) -> void:
 	if state == &"":
 		return
 	if state == &"clinch":
-		if (state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 or not in_play) and not fight_over:
+		var long := state_time >= GrappleData.CLINCH_MAX_TIME - 1e-9 and not _on_the_legs(0) and not _on_the_legs(1)
+		if (long or not in_play) and not fight_over:
 			_emit(&"clinch_break", -1, &"")
 			_separate()
 		return
@@ -1460,7 +1490,8 @@ func _release_loser(l: int, winner_at: Vector2) -> void:
 	s.down_duration = INF
 
 
-func _begin_takedown(t: int) -> void:
+## `legs`: after a leg attack at the fence, the side the legs are pulled to (see _legs).
+func _begin_takedown(t: int, legs := 0) -> void:
 	var wrestling: float = _c[t].attributes.wrestling
 	var guard_skill: float = _c[1 - t].attributes.ground_control
 	var landing := &"half_guard" if wrestling - guard_skill >= GrappleData.HALF_GUARD_MARGIN else &"guard"
@@ -1469,6 +1500,12 @@ func _begin_takedown(t: int) -> void:
 	_enter_grapple(&"takedown", t, 1 - t)
 	_slide = tight
 	_takedown_len = GrappleData.TAKEDOWN_TIME
+	if legs != 0:
+		# The feet go to that side, the head the other way along the fence.
+		_legs = legs
+		_slide = true
+		_takedown_len = GrappleData.LEGS_FALL_TIME
+		anchor_yaw = FighterMovement.wrap_angle(anchor_yaw - GrappleData.LEGS_ROUND * legs)
 	_landing = landing
 	_slam = true
 	_emit(&"takedown", t, landing)
@@ -1578,7 +1615,7 @@ func _push_of(i: int) -> Vector2:
 	var s: FighterCombatState = _c[i].combat
 	var id := _act[i] if not _act_done[i] else &""
 	if cmd.push == Vector2.ZERO or fight_over or _swing != 0.0 or _recover[i] > 0.0 or _deny[i] != &"" \
-			or DamageSystem.incapacitated(s) or (id != &"" and not GrappleData.STRIKES.has(id)):
+			or DamageSystem.incapacitated(s) or (id != &"" and not GrappleData.STRIKES.has(id)) or _on_the_legs(1 - i):
 		return Vector2.ZERO
 	return cmd.push.limit_length(1.0) * push_strength(_c[i].attributes, s.stamina, i == top) \
 			* (GrappleData.PUSH_STRIKING if id != &"" else 1.0)
@@ -1592,7 +1629,7 @@ func _leans_in(i: int) -> bool:
 func _step_clinch(dt: float) -> void:
 	if state != &"clinch":
 		return
-	stall_time += dt
+	stall_time = 0.0 if _on_the_legs(0) or _on_the_legs(1) else stall_time + dt
 	_move_clinch(dt)
 	if stall_time >= GrappleData.CLINCH_IDLE_TIME - 1e-9 and not fight_over:
 		_emit(&"clinch_break", -1, &"")
@@ -1760,6 +1797,7 @@ func _enter_grapple(new_state: StringName, new_top: int, bottom: int) -> void:
 		s.queued = &""
 	anchor_yaw = FighterMovement.wrap_angle(_pyaw[bottom])
 	_slide = false
+	_legs = 0
 	_set_anchor((_px[0] + _px[1]) * 0.5, (_pz[0] + _pz[1]) * 0.5)
 	if new_state == &"clinch":
 		# Standing they need no room to lie down: right where they are.
@@ -1968,6 +2006,7 @@ func _sync(i: int, s: FighterCombatState, dt: float) -> void:
 		var fm: FighterMovement = _c[i].movement
 		s.g_push = clampf(_push[i].dot(Vector2(sin(fm.yaw), cos(fm.yaw))), -1.0, 1.0)
 	s.g_landing = _landing if state == &"takedown" else &""
+	s.g_legs = _legs if state == &"takedown" else 0
 	if state == &"":
 		s.g_punch = false
 	elif _act[i] == &"dive":
