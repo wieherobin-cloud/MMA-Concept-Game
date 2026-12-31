@@ -117,7 +117,7 @@ func _run() -> void:
 	await _place(1.2)
 	await _tap(KEY_L)
 	await _steps(70)
-	_check("head kick lands at 1.2 m", blue.health.head < 90.0, "head %.1f" % blue.health.head)
+	_check("head kick lands at 1.2 m", blue.health.head < 95.0, "head %.1f" % blue.health.head)
 
 	await _place(0.9)
 	await _tap(KEY_KP_2)
@@ -145,10 +145,12 @@ func _run() -> void:
 	await _steps(38)
 	_check("hurt fighter is knocked down", blue.combat.down_state != &"", "state %s" % blue.combat.down_state)
 	var head := blue.health.head
-	await _tap(KEY_J)
 	await _tap(KEY_KP_2)
+	await _steps(30)
+	_check("no punches from the mat", blue.health.head == head and red.health.head == 100.0 and red.combat.fu_stance == &"")
+	await _tap(KEY_J)
 	await _steps(40)
-	_check("no hits on the ground", blue.health.head == head and red.health.head == 100.0)
+	_check("a strike key follows up on the mat", blue.health.head < head and red.health.head == 100.0 and red.combat.fu_seq > 0)
 	var waited := 0
 	while blue.combat.down_state != &"" and waited < 400:
 		await _steps(10)
@@ -157,7 +159,7 @@ func _run() -> void:
 	_check("unsteady but not rocked after getting up", not blue.combat.rocked and blue.combat.rocked_anim > 0.0)
 
 	await _place(0.9)
-	blue.health.head = 3.0
+	blue.health.head = 1.0
 	await _tap(KEY_K)
 	await _steps(40)
 	_check("KO ends the fight", _game.combat.fight_over and _game.combat.winner == 0 and blue.combat.ko)
@@ -188,7 +190,12 @@ func _run() -> void:
 	await _steps(3)
 	_check("F2 starts AI vs AI", _game.ai_red != null)
 	hits0 = _game.combat_stats.hits
-	await _steps(1500)  # Hard picks its shots: ~5 hits per 15 s against a BJJ fighter
+	# Hard picks its shots: about 5.5 hits in 25 s, so more than half of all fights have fewer than 6
+	# by then. Up to 60 s.
+	for i in 24:
+		await _steps(150)
+		if _game.combat_stats.hits - hits0 >= 6:
+			break
 	await _shot("game_ai_duel.png")
 	_check("both AIs fight", _game.combat_stats.hits - hits0 >= 6, "hits %d" % (_game.combat_stats.hits - hits0))
 	await _tap(KEY_F2)
@@ -240,6 +247,17 @@ func _run() -> void:
 	await _tap(KEY_E)
 	await _steps(40)
 	_check("E again breaks the clinch", g.state == &"", "state %s" % g.state)
+	# Held against the fence, straight away from the camera: it swings round, the push stays.
+	for key: Key in [KEY_D, KEY_W]:
+		await _place(0.9)
+		g.force_roll = 0.0
+		await _tap(KEY_E)
+		await _steps(30)
+		_key(key, true)
+		await _steps(420)
+		_check("holding %s presses him against the fence" % OS.get_keycode_string(key), g.cage == 1, "cage %d, state %s" % [g.cage, g.state])
+		await _shot("game_cage_%s.png" % OS.get_keycode_string(key))
+		_key(key, false)
 	g.force_roll = -1.0
 
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])

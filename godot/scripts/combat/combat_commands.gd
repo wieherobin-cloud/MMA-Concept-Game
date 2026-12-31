@@ -20,6 +20,9 @@ var grapple_dir: StringName = &""
 ## Held on the ground together with `block`: blocks the opponent's transition in this
 ## direction (GrappleData.LEFT / RIGHT / UP / DOWN). &"" = none (the bottom covers up).
 var deny: StringName = &""
+## Held movement direction (world x, z; length 0..1): in the clinch the fighter pushes the pair
+## that way (GrappleSystem, docs/clinch_kaefig.md). Not used anywhere else.
+var push := Vector2.ZERO
 ## How explosively the fighter moves on the ground, 0.5..1 (players 1, the AI by its level):
 ## a transition takes 1 / pace as long.
 var grapple_pace: float = 1.0
