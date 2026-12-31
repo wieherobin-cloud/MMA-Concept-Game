@@ -41,7 +41,7 @@ class FakeEvent extends RefCounted:
 const STRIKES: Array[StringName] = [&"jab", &"cross", &"lead_hook", &"rear_hook", &"uppercut",
 	&"leg_kick", &"body_kick", &"head_kick"]
 const GROUND_STRIKES: Array[StringName] = [&"g_punch", &"g_elbow", &"g_body", &"knee",
-	&"g_up_punch", &"short_punch"]
+	&"g_up_punch", &"short_punch", &"c_elbow"]
 ## [type, strike] grapple feed events, cycled.
 const GRAPPLE_EVENTS := [[&"takedown", &"half_guard"], [&"position", &"mount"],
 	[&"sprawl", &""], [&"choke", &""], [&"sweep", &"half_guard"], [&"clinch", &""],

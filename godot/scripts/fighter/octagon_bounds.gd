@@ -3,6 +3,8 @@ extends RefCounted
 ## Regular octagon boundary with flat edges whose outward normals point at k x 45 deg
 ## (k = 0..7, angle measured like yaw: normal = (sin a, cos a)).
 
+const PRESS_TURN := 2.5
+
 var inradius: float
 var _nx := PackedFloat64Array()
 var _nz := PackedFloat64Array()
@@ -36,6 +38,19 @@ func constrain(m: FighterMovement, radius: float = FighterMovement.BODY_RADIUS) 
 			if vn > 0.0:
 				m.vx -= nx * vn
 				m.vz -= nz * vn
+
+
+## Outward normal of the fence panel to press an opponent at (px, pz) against when facing
+## (fx, fz): near, and as straight ahead as possible (half a turn counts like PRESS_TURN m).
+func press_direction(px: float, pz: float, fx: float, fz: float) -> Vector2:
+	var best := INF
+	var out := Vector2.ZERO
+	for i in 8:
+		var c := inradius - (px * _nx[i] + pz * _nz[i]) + PRESS_TURN * 0.5 * (1.0 - (fx * _nx[i] + fz * _nz[i]))
+		if c < best:
+			best = c
+			out = Vector2(_nx[i], _nz[i])
+	return out
 
 
 ## Distance from a point to the nearest fence edge (positive inside).

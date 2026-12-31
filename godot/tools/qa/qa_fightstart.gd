@@ -9,7 +9,7 @@ func _menu_run() -> void:
 	await _wait(1.0)
 	menu._fight_button.pressed.emit()
 	var t0 := Time.get_ticks_msec()
-	for at in [1.6, 1.9, 2.0, 2.1, 2.3, 2.6, 3.0, 3.5]:
+	for at: float in [1.6, 1.9, 2.0, 2.1, 2.3, 2.6, 3.0, 3.5]:
 		var left: float = at - (Time.get_ticks_msec() - t0) / 1000.0
 		if left > 0.0:
 			await _wait(left)
