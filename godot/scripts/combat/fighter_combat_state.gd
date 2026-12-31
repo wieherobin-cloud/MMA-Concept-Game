@@ -30,12 +30,24 @@ var elapsed: float = 0.0
 var prev_elapsed: float = 0.0
 ## Phase duration multiplier fixed at strike start (attribute speed x fatigue).
 var time_scale: float = 1.0
+## Force left in it, fixed at its start as well (StaminaSystem.POWER).
+var power: float = 1.0
 ## The current strike already connected (hit or blocked); each strike hits at most once.
 var has_hit: bool = false
 ## Share of the active phase after which it connected (end of that step), -1 = not yet, and
 ## whether it was blocked: for the animation and the hurt proxy (StrikeContact).
 var contact_share: float = -1.0
 var hit_guard: bool = false
+## The strike before it as it was when it was cut off (by a hit, by the next strike) or ended, and
+## the seconds since: the body needs a moment to leave it (HurtProxy).
+var cut_strike: StringName = &""
+var cut_level: StringName = &"head"
+var cut_elapsed: float = 0.0
+var cut_scale: float = 1.0
+var cut_hit: bool = false
+var cut_share: float = -1.0
+var cut_guard: bool = false
+var cut_age: float = 0.0
 ## A head strike touched the torso but not (yet) the head. Resolved as a reduced &"body" hit
 ## at the end of the active phase unless the head is hit first.
 var fallback_pending: bool = false
@@ -108,6 +120,8 @@ var last_hit_seq: int = 0
 var last_hit_leg: int = -1
 ## That clean body hit was a liver shot (DamageSystem body-shot stun, liver tier).
 var last_hit_liver: bool = false
+## How squarely the last clean head strike landed, 0..1 (HitDetection.head_flush).
+var last_hit_flush: float = 0.0
 
 # --- Phase 3 damage state (DamageSystem) ---------------------------------------
 ## Short-term head trauma; see DamageSystem.
@@ -118,6 +132,10 @@ var daze_delay: float = 0.0
 var body_hurt: float = 0.0
 ## Seconds after a body hurt during which it cannot happen again.
 var body_hurt_cooldown: float = 0.0
+## Hurt side (0 liver, 1 right, 2 left) and reaction variant of that shot (HurtProxy), -1 = none yet.
+var body_hurt_side: int = -1
+var body_hurt_var: int = 0
+var body_hurt_by: int = 0
 ## Seconds left of a body-shot stun (DamageSystem.on_clean_hit): cannot strike or block, slowed.
 var stun: float = 0.0
 ## Length of the current / last stun (s), for the animation.
@@ -127,6 +145,14 @@ var stun_cooldown: float = 0.0
 ## Stun rolls made so far (part of the deterministic roll hash).
 var stun_rolls: int = 0
 var knockdowns: int = 0
+## Seconds left after getting up in which nothing knocks him down again.
+var getup_guard: float = 0.0
+## Head health reached 0 (and he was rocked for it).
+var head_out: bool = false
+## Clean head hits in a row on the empty head without an answer from him, on the feet
+## (DamageSystem, the referee), and the seconds left until the count runs out.
+var unanswered: int = 0
+var unanswered_left: float = 0.0
 ## &"" standing, &"falling", &"down", &"getting_up".
 var down_state: StringName = &""
 var down_timer: float = 0.0
@@ -135,6 +161,24 @@ var prev_down_timer: float = 0.0
 var down_duration: float = 0.0
 var fall_kind: StringName = &"back"
 var fall_side: float = 0.0
+## Zone of the hit that put him down (it decides how he lies; last_hit_zone moves on with later hits).
+var last_down_zone: StringName = &""
+# --- Striking a downed fighter (FollowUpSystem) -------------------------------------------
+## &"" none, &"over" bent over him, &"astride", &"off" getting off him.
+var fu_stance: StringName = &""
+## Running follow-up (FollowUpData.MOVES) or &"", its time, impact, length, arm / leg (0 left, 1
+## right), target zone, whether the impact is past, and a count that changes with every new move.
+var fu_strike: StringName = &""
+var fu_time: float = 0.0
+var prev_fu_time: float = 0.0
+var fu_windup: float = 0.0
+var fu_len: float = 0.0
+var fu_side: int = 0
+var fu_zone: StringName = &"head"
+var fu_landed: bool = false
+var fu_seq: int = 0
+## Where he will stand: x, yaw, z.
+var fu_spot: Vector3 = Vector3.ZERO
 var ko: bool = false
 ## A leg that has already given way once.
 var leg_out_l: bool = false
@@ -144,14 +188,24 @@ var won: bool = false
 var celebrate_timer: float = 0.0
 ## Lost the fight (render only, never read by the simulation): CombatAnimState.lost.
 var lost: bool = false
+## The fight is not on (render only): from the bell to the next round and after the last bell he
+## walks and stands at ease (CombatAnimState.at_ease).
+var resting: bool = false
 ## Animation values refreshed every step by DamageSystem.step (need health).
 ## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
 var rocked: bool = false
 var rocked_anim: float = 0.0
+## Seconds since the wobble (rocked_anim) began, and where in its round (HurtProxy.ROCK_LOOP) it
+## did: the drawn body and the hurt volumes sway together.
+var rocked_time: float = 0.0
+var prev_rocked_time: float = 0.0
+var rocked_from: float = 0.0
 var limp_anim: float = 0.0
 var limp_leg: int = 0
-## Phase 5: clean hits in a row on the ground at the knockdown threshold (DamageSystem).
+## Phase 5: clean hits in a row on the ground while helpless (DamageSystem), and the seconds
+## left until the count runs out.
 var ground_hurt: int = 0
+var ground_hurt_left: float = 0.0
 
 # --- Phase 5 grapple view (written by GrappleSystem.post_step, read by get_anim_state) ---
 ## Pair-level GrappleSystem values copied per fighter, with previous-step copies of the
@@ -175,10 +229,25 @@ var g_open: bool = false
 var g_deny: StringName = &""
 var g_counter: float = 0.0
 var g_recover: float = 0.0
+## Clinch at the fence: &"pressing", &"pinned" (his back is on it) or &"" (away from the fence).
+var g_cage: StringName = &""
+## What is left of the swing round after a turn off the fence (1..0, + turns to the left), and how hard
+## he pushes forward in the clinch (-1..1).
+var g_swing: float = 0.0
+var prev_g_swing: float = 0.0
+var g_push: float = 0.0
 var g_landing: StringName = &""
+## Takedown: the dive comes with a punch.
+var g_punch: bool = false
+## Takedown after a leg attack at the fence: the side the legs are pulled to, seen from the attacker
+## (1 left, -1 right), else 0.
+var g_legs: int = 0
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
 var g_tapped: bool = false
+## The submission that is on or being reached for (GrappleData id, his own first), and whether he applies it.
+var g_sub: StringName = &""
+var g_sub_mine: bool = false
 
 
 func _init(p_attributes: Dictionary) -> void:
@@ -186,6 +255,7 @@ func _init(p_attributes: Dictionary) -> void:
 
 
 func reset() -> void:
+	max_stamina = StaminaSystem.MAX
 	stamina = max_stamina
 	strike = &""
 	def = NO_DEF
@@ -194,9 +264,18 @@ func reset() -> void:
 	elapsed = 0.0
 	prev_elapsed = 0.0
 	time_scale = 1.0
+	power = 1.0
 	has_hit = false
 	contact_share = -1.0
 	hit_guard = false
+	cut_strike = &""
+	cut_level = &"head"
+	cut_elapsed = 0.0
+	cut_scale = 1.0
+	cut_hit = false
+	cut_share = -1.0
+	cut_guard = false
+	cut_age = 0.0
 	fallback_pending = false
 	queued = &""
 	queued_body_level = false
@@ -237,6 +316,7 @@ func reset() -> void:
 	last_hit_leg = -1
 	last_hit_seq = 0
 	last_hit_liver = false
+	last_hit_flush = 0.0
 	stun = 0.0
 	stun_len = 0.0
 	stun_cooldown = 0.0
@@ -245,24 +325,42 @@ func reset() -> void:
 	daze_delay = 0.0
 	body_hurt = 0.0
 	body_hurt_cooldown = 0.0
+	body_hurt_side = -1
+	body_hurt_var = 0
+	body_hurt_by = 0
 	knockdowns = 0
+	getup_guard = 0.0
+	head_out = false
+	unanswered = 0
+	unanswered_left = 0.0
 	down_state = &""
 	down_timer = 0.0
 	prev_down_timer = 0.0
 	down_duration = 0.0
 	fall_kind = &"back"
 	fall_side = 0.0
+	last_down_zone = &""
+	fu_stance = &""
+	fu_strike = &""
+	fu_time = 0.0
+	prev_fu_time = 0.0
+	fu_landed = false
 	ko = false
 	leg_out_l = false
 	leg_out_r = false
 	won = false
 	celebrate_timer = 0.0
 	lost = false
+	resting = false
 	rocked = false
 	rocked_anim = 0.0
+	rocked_time = 0.0
+	prev_rocked_time = 0.0
+	rocked_from = 0.0
 	limp_anim = 0.0
 	limp_leg = 0
 	ground_hurt = 0
+	ground_hurt_left = 0.0
 	g_state = &""
 	g_role = &""
 	g_time = 0.0
@@ -279,10 +377,38 @@ func reset() -> void:
 	g_deny = &""
 	g_counter = 0.0
 	g_recover = 0.0
+	g_cage = &""
+	g_swing = 0.0
+	prev_g_swing = 0.0
+	g_push = 0.0
 	g_landing = &""
+	g_punch = false
+	g_legs = 0
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
+	g_sub = &""
+	g_sub_mine = false
+
+
+## A minute in the corner (FightManager): strikes, stuns, daze and guard are over. Stamina, the
+## knockdowns so far and legs that have given way stay as they are.
+func new_round() -> void:
+	var keep_max := max_stamina
+	var keep_stamina := stamina
+	var keep_knockdowns := knockdowns
+	var keep_leg_l := leg_out_l
+	var keep_leg_r := leg_out_r
+	var keep_seq := last_hit_seq
+	var keep_rolls := stun_rolls
+	reset()
+	max_stamina = keep_max
+	stamina = keep_stamina
+	knockdowns = keep_knockdowns
+	leg_out_l = keep_leg_l
+	leg_out_r = keep_leg_r
+	last_hit_seq = keep_seq
+	stun_rolls = keep_rolls
 
 
 ## Guard weight 0..1.
@@ -294,6 +420,11 @@ func block_weight() -> float:
 func busy() -> bool:
 	return strike != &"" or hitstun > 0.0 or blockstun > 0.0 or body_hurt > 0.0 or stun > 0.0 \
 			or down_state != &""
+
+
+## Zone of the hit that put him down.
+func down_zone() -> StringName:
+	return last_down_zone if last_down_zone != &"" else last_hit_zone
 
 
 ## Detail of the hit just recorded in last_hit_* (CombatSystem; standing strikes only).
@@ -347,12 +478,23 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.stun = clampf(stun / 0.12, 0.0, 1.0)
 	out.stun_time = stun_len - stun if stun > 0.0 else 0.0
 	out.rocked = rocked_anim
+	out.rocked_time = rocked_from + lerpf(prev_rocked_time, rocked_time, alpha) if rocked_anim > 0.0 else -1.0
 	out.body_hurt = clampf(body_hurt / 0.3, 0.0, 1.0)
 	out.limp = limp_anim
 	out.limp_leg = limp_leg
 	out.down_state = down_state
 	out.down_time = prev_down_timer + (down_timer - prev_down_timer) * alpha if down_state != &"" else 0.0
 	out.ko = ko
+	out.down_zone = down_zone()
+	out.fu_stance = fu_stance
+	out.fu_strike = fu_strike
+	out.fu_time = prev_fu_time + (fu_time - prev_fu_time) * alpha
+	out.fu_windup = fu_windup
+	out.fu_len = fu_len
+	out.fu_side = fu_side
+	out.fu_zone = fu_zone
+	out.fu_seq = fu_seq
+	out.fu_spot = fu_spot
 	out.fall_kind = fall_kind
 	out.fall_side = fall_side
 	out.grapple = g_state
@@ -365,10 +507,19 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 			if g_action != &"" else 0.0
 	out.grapple_action_len = g_action_len
 	out.grapple_action_ok = g_action_ok
+	out.grapple_dir = g_dir
+	out.grapple_deny = g_deny
+	out.clinch_cage = g_cage
+	out.clinch_swing = prev_g_swing + (g_swing - prev_g_swing) * alpha if prev_g_swing != 0.0 else g_swing
+	out.clinch_push = g_push
 	out.grapple_landing = g_landing
+	out.grapple_punch = g_punch
+	out.grapple_legs = g_legs
 	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
+	out.sub = g_sub
+	out.sub_mine = g_sub_mine
 	if g_role == &"bottom" and GrappleData.is_ground_state(g_state):
 		out.ground_hurt = 1.0 if ko else maxf(clampf(rocked_anim, 0.0, 1.0),
 				clampf(float(ground_hurt) / float(DamageSystem.GROUND_TKO_HITS - 1), 0.0, 1.0))
@@ -376,3 +527,4 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 		out.ground_hurt = 0.0
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0
 	out.lost = 1.0 if lost else 0.0
+	out.at_ease = 1.0 if lost or resting else 0.0

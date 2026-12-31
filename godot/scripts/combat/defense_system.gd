@@ -7,14 +7,18 @@ extends RefCounted
 ## - A strike is blocked if, at impact, guard weight >= BLOCK_THRESHOLD, the defender is not
 ##   throwing a strike, the zone is head or body (leg kicks are never blocked by the guard),
 ##   and the attacker is within +-BLOCK_ARC_DEG of the defender's facing.
-## - Blocked: health damage x CHIP_MUL, defender stamina -(base damage x BLOCK_STAMINA_MUL),
-##   blockstun instead of hitstun, no counter bonus.
+## - Blocked: health damage x CHIP, defender stamina -(damage x BLOCK_STAMINA_MUL, see
+##   StaminaSystem.drain), blockstun instead of hitstun, no counter bonus.
+## - Out of breath the arms sink (GUARD_CAP) and more gets through (CHIP); it stays a guard.
 
 const GUARD_UP_TIME := 0.08
 const GUARD_DOWN_TIME := 0.1
 const BLOCK_THRESHOLD := 0.5
 const BLOCK_ARC_DEG := 75.0
-const CHIP_MUL := 0.15
+## Damage that gets through, and highest guard weight, at 50, 25, 10 and 0 stamina
+## (StaminaSystem.curve).
+const CHIP: Array[float] = [0.15, 0.15, 0.25, 0.35]
+const GUARD_CAP: Array[float] = [1.0, 1.0, 0.9, 0.75]
 const BLOCK_STAMINA_MUL := 0.6
 ## Movement speed multiplier at full guard (lerped by guard weight).
 const GUARD_MOVE_MUL := 0.75

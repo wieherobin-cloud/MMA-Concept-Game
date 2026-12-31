@@ -178,14 +178,7 @@ func run_loop(seq: StringName, fix: bool) -> Dictionary:
 	for step in n:
 		L._t = step * DT
 		L._script(red, blue)
-		L.combat.pre_step(DT, red, blue)
-		red.fixed_update(DT, blue)
-		blue.fixed_update(DT, red)
-		for i in 2:
-			FighterMovement.separate_fighters(red.movement, blue.movement)
-			L.bounds.constrain(red.movement)
-			L.bounds.constrain(blue.movement)
-		L.combat.post_step(DT, red, blue)
+		L.combat.step(DT, red, blue, L.bounds)
 		L._step += 1
 		red.render_update(1.0, DT)
 		blue.render_update(1.0, DT)
@@ -427,7 +420,7 @@ func test_body_collision_report() -> void:
 
 ## Held states (no fast pose change): the correction must remove the overlap.
 static func _is_held(k: String) -> bool:
-	for s in [" stance", " walk", " celebrate", " block", " hit:head", " hit:body", " hit:legs", "(ko)"]:
+	for s: String in [" stance", " walk", " celebrate", " block", " hit:head", " hit:body", " hit:legs", "(ko)"]:
 		if k.find(s) >= 0:
 			return true
 	return false

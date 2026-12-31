@@ -98,9 +98,9 @@ func step(dt: float, intent: MoveIntent, target_x: float, target_z: float, mods:
 	var back_speed: float
 	var lat_speed: float
 	if intent.fast:
-		fwd_speed = FAST_SPEED
-		back_speed = FAST_SPEED * (BACKWARD_SPEED / FORWARD_SPEED)
-		lat_speed = FAST_SPEED * (LATERAL_SPEED / FORWARD_SPEED)
+		fwd_speed = lerpf(FORWARD_SPEED, FAST_SPEED, mods.sprint)
+		back_speed = fwd_speed * (BACKWARD_SPEED / FORWARD_SPEED)
+		lat_speed = fwd_speed * (LATERAL_SPEED / FORWARD_SPEED)
 	else:
 		fwd_speed = FORWARD_SPEED
 		back_speed = BACKWARD_SPEED
@@ -120,7 +120,7 @@ func step(dt: float, intent: MoveIntent, target_x: float, target_z: float, mods:
 		var target_speed := sqrt(tvx * tvx + tvz * tvz)
 		var cur_speed := sqrt(vx * vx + vz * vz)
 		var speeding_up := target_speed >= cur_speed and tvx * vx + tvz * vz >= 0.0
-		var rate := (ACCELERATION if speeding_up else DECELERATION) * mods.accel_mul
+		var rate := ACCELERATION * mods.accel_mul if speeding_up else DECELERATION
 		var max_delta := rate * dt
 		if dv_len <= max_delta:
 			vx = tvx
@@ -162,3 +162,12 @@ static func separate_fighters(a: FighterMovement, b: FighterMovement, min_dist: 
 		a.vz += nz * imp
 		b.vx -= nx * imp
 		b.vz -= nz * imp
+
+
+## Both fighters out of each other and inside the cage. Twice, because the fence can push one
+## of them back into the other.
+static func keep_apart(a: FighterMovement, b: FighterMovement, bounds: OctagonBounds) -> void:
+	for i in 2:
+		separate_fighters(a, b)
+		bounds.constrain(a)
+		bounds.constrain(b)

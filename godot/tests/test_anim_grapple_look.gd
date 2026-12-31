@@ -237,7 +237,8 @@ static func bc_parts(name: StringName) -> PackedInt32Array:
 			return PackedInt32Array([BC.FORE_R])
 		&"glove":
 			return PackedInt32Array([BC.GLOVE_L, BC.GLOVE_R])
-	return PackedInt32Array()
+	var i := BC.NAMES.find(name)
+	return PackedInt32Array([i]) if i >= 0 else PackedInt32Array()
 
 
 ## Surface gap (m, negative = inside) between capsule `i` of `hand` and the part `name` of
@@ -738,7 +739,7 @@ static func flow_bones(v: FighterVisual) -> PackedInt32Array:
 	for b in v.skeleton.get_bone_count():
 		var n := v.skeleton.get_bone_name(b).to_lower()
 		var skip := false
-		for w in ["leaf", "thumb", "index", "middle", "ring", "pinky", "ball"]:
+		for w: String in ["leaf", "thumb", "index", "middle", "ring", "pinky", "ball"]:
 			if n.contains(w):
 				skip = true
 		if not skip and b != v.rig.b_root:
