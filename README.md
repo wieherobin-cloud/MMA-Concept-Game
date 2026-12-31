@@ -17,11 +17,12 @@ godot --headless --path godot --script res://tests/test_runner.gd         # unit
 godot --headless --path godot -- --smoke                                  # plays the whole game through key events
 godot --path godot -- --benchmark                                         # FPS per preset, writes godot/build/
 godot --path godot -- --demo                                              # AI vs AI (also F2 / Share in the game)
-godot --path godot -- --round-seconds=20                                  # short rounds, to see breaks and the decision quickly
+godot --path godot -- --round-seconds=20                                  # short rounds, to see breaks and the decision quickly (--rounds=5: five of them)
 godot --path godot -- --nomenu --hitboxes                                 # shows the hurt volumes (F4 toggles them in the game)
 godot --path godot -- --nomenu --no-body-collision                        # raw animation without the body collision correction
 godot --headless --path godot --script res://tests/ai_league.gd -- fights=N   # AI-vs-AI balance report (N fights per pairing)
 godot --headless --path godot --script res://tests/ko_report.gd -- fights=N   # what ends the fights (KO, TKO, submission), and by which strike
+godot --headless --path godot --script res://tests/rounds_report.gd -- rounds=5  # stamina, damage and judges round by round
 godot --headless --path godot --script res://tests/stamina_report.gd -- fights=N   # what an empty tank costs: hammering against pacing, AI against AI
 godot --headless --path godot --script res://scripts/audio/render_audio.gd    # writes every synthesized sound to godot/build/audio/*.wav
 ```
@@ -169,7 +170,7 @@ archetype matchups need a new `ai_league.gd` run.
 
 **Phase 6 – menus** ([`scripts/ui/menu/`](godot/scripts/ui/menu/)):
 - **Title** over a live AI-vs-AI demo: Fight, AI vs AI, Settings, Controls, Quit.
-- **Fighter select:** a fighter per corner with an attribute chart, the blue corner's control (AI Easy, Normal or Hard, or Player 2) and the round length (3 or 5 minutes, remembered).
+- **Fighter select:** a fighter per corner with an attribute chart, the blue corner's control (AI Easy, Normal or Hard, or Player 2) and the rounds (3 or 5 of them, 3 or 5 minutes each, remembered).
 - **Settings:** graphics quality (saved by `GameSettings`), window mode, vsync and master volume (saved in `user://menu_settings.cfg`).
 - **Controls:** keyboard for both players, the PS4 pad and the global keys.
 - **Pause** (Esc / Options during a fight): resume, rematch, fighter select, settings, controls, main menu. The fight is paused while it is open.
@@ -181,8 +182,8 @@ archetype matchups need a new `ai_league.gd` run.
 - **Bell:** it ends whatever is running without a cut. A strike that is landing still counts, one that has not come out yet is broken off (also at a fighter on the mat), a choke is let go, the fighters come apart or get up, and a fighter who is down gets up in peace ("Saved by the bell"). Then both walk off to their corners.
 - **Break:** a panel shows the round's score, what each fighter did in it, and the condition of both. Half of the missing stamina comes back (more or less, depending on recovery); daze wears off, damage and knockdowns stay. Enter or ✕ starts the next round early, with the same recovery.
 - **Judges:** three of them score every round 10-9 by effective striking (the damage of clean hits, not their number), effective grappling (takedowns, but not following a downed opponent to the mat, better positions, reversals, time on top while working), knockdowns and submission attempts. A one-sided round with real damage is 10-8. The judges weigh striking and grappling a little differently, so close fights can end in a split decision or a draw.
-- **End of the fight:** KO, TKO, submission, or after round 3 the decision.
-- **AI against AI** (108 fights over three rounds): on Easy about a third goes to the judges. On Normal and Hard every fight ended before, most of them in round 1; the pace of the damage is part of the open balance work.
+- **End of the fight:** KO, TKO, submission, or after the last round the decision. Five rounds instead of three can be chosen in the fighter select, too.
+- **AI against AI** (108 fights over three rounds): on Easy about a third goes to the judges. On Normal and Hard every fight ended before, most of them in round 1; the pace of the damage is part of the open balance work. Over five rounds see [`fuenf_runden.md`](godot/docs/fuenf_runden.md) (German).
 - `tools/qa/qa_rounds.tscn` takes pictures of all of it (`--fixed-fps 60 ... -- --qa=flow`, options in the file).
 
 Tests: [`test_rounds.gd`](godot/tests/test_rounds.gd) (clock, bell, break, a whole fight to the decision), [`test_scorecard.gd`](godot/tests/test_scorecard.gd) (judges) and [`test_hud_rounds.gd`](godot/tests/test_hud_rounds.gd) (display).

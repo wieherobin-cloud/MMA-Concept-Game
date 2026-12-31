@@ -310,24 +310,36 @@ func test_results_after_a_decision() -> void:
 	_done(m)
 
 
-## ROUND LENGTH in the select screen: left of BACK, changed with ← and →, kept for next time.
-func test_round_length() -> void:
+## ROUNDS in the select screen: left of BACK, changed with ← and →, kept for next time.
+func test_rounds_option() -> void:
 	var m := _menu()
 	m.show_select()
 	_key(m, KEY_DOWN)
 	assert_eq((_focus(m) as Button).text, "BACK")
 	_key(m, KEY_LEFT)
 	assert_eq(_focus(m), m._opt_rounds)
-	assert_eq(m.settings.round_minutes, 3, "prototype setting")
-	_key(m, KEY_RIGHT)
-	assert_eq(m.settings.round_minutes, 5)
-	assert_eq(m._opt_rounds.value(), "5 min")
+	assert_eq(m.settings.fight(), Vector2i(FightManager.ROUNDS, 3), "three rounds of three minutes")
+	var shown := [m._opt_rounds.value()]
+	for k in 3:
+		_key(m, KEY_RIGHT)
+		shown.append(m._opt_rounds.value())
+	assert_eq(shown, ["3 × 3 min", "3 × 5 min", "5 × 3 min", "5 × 5 min"])
+	_key(m, KEY_LEFT)
+	assert_eq(m.settings.fight(), Vector2i(5, 3))
 	assert_eq(_focus(m), m._opt_rounds, "stays on the option")
 	var t := MenuSettings.new(CFG)
 	assert_true(t.load_settings(), "saved")
-	assert_eq(t.round_minutes, 5)
-	t.set_round_minutes(4)
-	assert_eq(t.round_minutes, 5, "only 3 or 5")
+	assert_eq(t.fight(), Vector2i(5, 3))
+	t.set_fight(Vector2i(4, 3))
+	t.set_fight(Vector2i(5, 4))
+	assert_eq(t.fight(), Vector2i(5, 3), "only 3 or 5 of either")
+	# A file from before the choice of the number of rounds.
+	var old := ConfigFile.new()
+	old.set_value("fight", "round_minutes", 5)
+	old.save(CFG)
+	t = MenuSettings.new(CFG)
+	t.load_settings()
+	assert_eq(t.fight(), Vector2i(3, 5))
 	_key(m, KEY_DOWN)
 	assert_eq((_focus(m) as Button).text, "BACK", "up and down lead away from it")
 	_key(m, KEY_LEFT)
