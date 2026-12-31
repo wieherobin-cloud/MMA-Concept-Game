@@ -89,6 +89,13 @@ static func all() -> Dictionary:
 		for play: String in CAGE_PLAYS:
 			o["cage_%s_%s" % [who, play]] = [4.6, 0.85, _at_fence, _cage_play.bind(role, play)]
 		o["clinch_%s_elbow" % who] = [2.6, 0.85, _in_clinch, _clinch_strike.bind(role, &"elbow")]
+	for how: String in DROPS:
+		for play: String in DROP_PLAYS:
+			# (Doubled over nobody goes for the legs.)
+			if how == "face" and play.begins_with("legs"):
+				continue
+			var cage := play.begins_with("p_") or play.begins_with("f_") or play.begins_with("legs") or play == "turn"
+			o["drop_%s_%s" % [how, play]] = [5.0 if cage else 4.2, 0.85, _at_fence if cage else _in_clinch, _drop_play.bind(how, play)]
 	for dir: StringName in [&"left", &"right"]:
 		o["grip_%s" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, false)]
 		o["grip_%s_blocked" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, true)]
@@ -312,3 +319,70 @@ static func _follow_dive(s: PopProbe.Scene, r: Fighter, b: Fighter, at: float, k
 		b.health.head = minf(b.health.head, 1.0)
 	if s.at(at):
 		s.strike(r, &"superman")
+
+
+## Falling straight out of the clinch: how (a knockdown, knocked out onto the back or face down) x what hits him: a strike of the one with the better grip or of the held one in the open
+## (o_, h_), of the one who presses or who is pressed at the fence (p_, f_), on the head of the one who is
+## at the legs, who trips, or who turns off the fence.
+const DROPS: Array[String] = ["down", "ko", "face"]
+const DROP_PLAYS: Array[String] = ["o_elbow", "o_jab", "o_leg_kick", "h_elbow", "h_jab", "p_elbow", "p_jab", "p_leg_kick",
+		"f_elbow", "f_jab", "legs_left_elbow", "legs_right_elbow", "legs_left_jab", "legs_right_jab", "trip", "turn"]
+
+
+static func _drop_play(s: PopProbe.Scene, r: Fighter, b: Fighter, how: String, play: String) -> void:
+	var cage := s.length > 4.5
+	var at := CAGE_AT if cage else 1.4
+	if s.at(0.3):
+		r.commands.grapple = &"clinch"
+	r.commands.push = Vector2(1.0, 0.0) if cage else Vector2.ZERO
+	b.commands.push = Vector2.ZERO
+	var blue := play.begins_with("h_") or play.begins_with("f_") or play.begins_with("legs") or play == "trip"
+	var key := play.get_slice("_", play.count("_")) if play != "trip" and play != "turn" else "elbow"
+	if how == "face" and s.at(at - 0.29) and s.combat.grapple.state == &"clinch":
+		(r if blue else b).combat.body_hurt = DamageSystem.BODY_HURT_TIME
+	if s.t > at - 0.2 and s.combat.grapple.state == &"clinch":
+		_shaken(s, b if blue else r, r if blue else b, {"jab": &"short_punch", "elbow": &"c_elbow", "kick": &"knee"}[key], how)
+	if play.begins_with("legs"):
+		if s.at(at):
+			r.commands.grapple = &"takedown"
+			r.commands.grapple_dir = StringName(play.get_slice("_", 1))
+		if s.at(at + 0.5):
+			s.strike(b, StringName(play.get_slice("_", 2)))
+	elif play == "trip":
+		if s.at(at):
+			s.combat.grapple.force_roll = 0.99
+			s.strike(b, &"elbow")
+		if s.at(at + 0.1):
+			r.commands.grapple = &"takedown"
+	elif play == "turn":
+		if s.at(at):
+			b.commands.grapple = &"advance"
+			b.commands.grapple_dir = &"left"
+		if s.at(at + 0.25):
+			s.strike(r, &"elbow")
+	elif s.at(at):
+		s.strike(b if blue else r, StringName(play.substr(2)))
+
+
+## The next clean hit of `hitter` drops him: as hard as it takes for that, whatever the strike.
+static func _shaken(s: PopProbe.Scene, hitter: Fighter, f: Fighter, id: StringName, how: String) -> void:
+	var c := f.combat
+	if c.down_state != &"" or c.lost:
+		return
+	var d: Dictionary = GrappleData.STRIKES[id]
+	var g := s.combat.grapple
+	var i := 0 if hitter == s.red else 1
+	var one := float(d.damage) * DefenseSystem.defence_factor(f.attributes, d.zone) \
+			* StaminaSystem.curve(StaminaSystem.POWER, hitter.combat.stamina) * StrikeSystem.stale_damage_factor(hitter.combat.stale)
+	if g.cage >= 0:
+		one *= GrappleData.PINNED_STRIKE_MUL if i == g.cage else GrappleData.PRESS_STRIKE_MUL
+	# (attribute_modifier is a straight line.)
+	var at0 := FighterAttributes.attribute_modifier(0.0)
+	var per := (FighterAttributes.attribute_modifier(100.0) - at0) / 100.0
+	hitter.attributes = hitter.attributes.duplicate()
+	hitter.attributes.punch_power = ((6.6 if how == "down" else 9.0) / one - at0) / per
+	c.getup_guard = 0.0
+	f.health.body = minf(f.health.body, 1.0)
+	var chin := DamageSystem.chin(c, f.health.head)
+	c.daze = DamageSystem.KNOCKDOWN * chin if how == "down" else DamageSystem.KO * chin
+	c.daze_delay = 1.0

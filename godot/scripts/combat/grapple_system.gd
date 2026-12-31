@@ -1298,14 +1298,33 @@ func _land_strike(i: int, d: Dictionary) -> void:
 	if state == &"clinch" and DamageSystem.is_down(ds):
 		# Knocked down out of the clinch: the Phase 3 fall takes over.
 		ds.fall_side = ds.last_hit_side
+		# On one knee at the other one's legs there is no way back over the heels: he goes down forward,
+		# to the side his head is on.
+		if _on_the_legs(j):
+			ds.fall_kind = &"front"
+			ds.fall_side = 0.6 if _act_dir[j] == GrappleData.LEFT else -0.6
+		var pinned := i == cage
 		_set_state(&"", -1)
 		dm.vx = 0.0
 		dm.vz = 0.0
+		_let_go(am, ds, pinned)
 	var e2 := _emit(result, i, d.id)
 	e2.copy_from(e)
 	e2.type = result
 	if result == &"ko" or result == &"tko":
 		_finish_fight(i, result)
+
+
+## Whoever knocked the other one down out of the clinch lets go and gets clear of him: half a step
+## back, and to the side when he goes down forward on his face (his head goes to the other side). With his
+## back to the fence there is only the side.
+func _let_go(m: FighterMovement, down: FighterCombatState, pinned: bool) -> void:
+	var way := Vector2(0.0, 0.0 if pinned else -1.0)
+	if down.fall_kind == &"front" and (pinned or down.ko):
+		way.x = 1.0 if down.fall_side >= 0.0 else -1.0
+	way = way.limit_length(1.0) * GrappleData.LET_GO
+	m.vx = sin(m.yaw) * way.y + cos(m.yaw) * way.x
+	m.vz = cos(m.yaw) * way.y - sin(m.yaw) * way.x
 
 
 func _impact_point(j: int, zone: StringName) -> Vector3:

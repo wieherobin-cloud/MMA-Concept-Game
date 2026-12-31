@@ -32,6 +32,8 @@ const CLINCH_IDLE_TIME := 12.0
 const CLINCH_MAX_TIME := 30.0
 ## Centre distance of the two fighters in the clinch.
 const CLINCH_DISTANCE := 0.6
+## Speed (m/s) with which the winner lets go of a man he knocked down out of the clinch.
+const LET_GO := 3.2
 
 # --- Clinch: pushing and the cage (docs/clinch_kaefig.md) --------------------------
 ## Speed (m/s) of the pair when one fighter of strength 1 pushes against nobody, and how fast it

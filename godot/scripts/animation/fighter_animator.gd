@@ -152,6 +152,11 @@ var _dn_fell := true
 var _dn_x := DOWN_XFADE
 var _dn_from := FighterPose.new()
 var _dn_from_world := Transform3D.IDENTITY
+## Knocked down out of a grapple he stood in (the clinch, a shot) or bent over the other one: the fall
+## starts from the pose drawn last, not from the stance.
+var _fall_held := false
+var _fall_from := FighterPose.new()
+const FALL_OFF_FENCE := 0.3
 var _from_down := false
 # Damage-state weights after a critically damped follow (x = value, y = velocity), so the
 # rocked / doubled-over / limp layers ease in and out instead of switching in one frame,
@@ -475,6 +480,10 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 			# variant, crossfaded from the last grapple pose (world root kept).
 			_dn_fell = anim.down_state == &"falling"
 			_dn_x = 0.0 if (_g_on and not _dn_fell) else DOWN_XFADE
+			_fall_held = _dn_fell and _g_last_ok and (_g_on or _fu_on or _g_fix_t < GRAPPLE_FIX_TIME)
+			if _fall_held:
+				_fall_from.assign(_g_last)
+				_upright(_fall_from, _g_node.affine_inverse() * _g_last_node * _g_last_root)
 			if _dn_x < DOWN_XFADE:
 				_dn_from.assign(_g_last)
 				_dn_from_world = _g_last_node * _g_last_root
@@ -489,7 +498,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		_g_fix_t = GRAPPLE_FIX_TIME
 		_was_down = true
 		_ease_on = false
-		_standing.assign(p)
+		_standing.assign(_fall_from if _fall_held and anim.down_state != &"getting_up" else p)
 		if (clip_layer_enabled or clip_ko_enabled) and clips.ready and anim.ko and anim.fall_kind != &"front" \
 				and _dn_fell:
 			# KO: Death01 (buckling knees, collapse with weight), then lying as the clip ends.
@@ -564,6 +573,7 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 	var g_on := anim != null and (anim.grapple != &"" or GrapplePoses.is_free_action(anim.grapple_action))
 	_keep_feet_in_reach(p, dt, g_on)
 	var low := false
+	var limbs := 4
 	if g_on:
 		_grapple(dt, p, anim)
 		_lost(dt, p, anim, true)
@@ -582,12 +592,14 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		if _g_fix_t < GRAPPLE_FIX_TIME:
 			_apply_fix(dt, p)
 			low = true
-		elif _ease_on and _ease_rest and anim != null and anim.at_ease > 0.0:
-			# The arms go on down after the bell: an elbow may still be on its way.
+		elif _ease_on and _ease_rest and anim != null and (anim.at_ease > 0.0 or anim.strike == &""):
+			# An elbow may still be on its way: after the bell the arms go on down, and out of a clinch it
+			# can have further to go than the hand. (The legs walk already.)
+			limbs = 4 if anim.at_ease > 0.0 else 2
 			low = true
 	if low:
 		_keep_goals_above_floor(p)
-		_ease_limbs(dt, p, anim)
+		_ease_limbs(dt, p, anim, limbs)
 		if g_on:
 			grapples.clinch.fence_arms(p)
 		rig.floor_on = true
@@ -1734,6 +1746,12 @@ static func _reroot(q: FighterPose, r: Transform3D) -> void:
 		q.v[ch] = (b * Basis.from_euler(q.v[ch], EULER_ORDER_YXZ)).get_euler(EULER_ORDER_YXZ)
 
 
+## The same for a whole pose that is still on its feet: the gaze turns along as well.
+static func _upright(q: FighterPose, r: Transform3D) -> void:
+	_reroot(q, r)
+	q.v[FighterPose.NECK_ROT] = (r.basis * Basis.from_euler(q.v[FighterPose.NECK_ROT], EULER_ORDER_YXZ)).get_euler(EULER_ORDER_YXZ)
+
+
 ## Hit layer: the HitReactions delta, the UAL2 stagger (heavy head hits) and the optional
 ## UAL1 recoil detail.
 func _hit(dt: float, p: FighterPose, cs: CombatAnimState) -> void:
@@ -2055,7 +2073,7 @@ var _ease_lag: Array[bool] = [false, false, false, false]
 var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 
 
-func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
+func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState, limbs := 4) -> void:
 	var rate := SWING_RATE_STRIKE if a != null and GrapplePoses.STRIKES.has(a.grapple_action) else SWING_RATE
 	var lim := rate * minf(dt, 1.0 / 30.0)
 	var calm := a != null and a.grapple != &"" and grapples.subs.leaving(_time)
@@ -2064,7 +2082,7 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	var chest := rig.fk_chest(p.v[FighterPose.HIP_POS], hip_rot, p.v[FighterPose.SPINE_ROT]).basis
 	var pelvis := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
 	_ease_rest = false
-	for i in 4:
+	for i in limbs:
 		var s := i & 1
 		var arm := i < 2
 		var b := chest if arm else pelvis
@@ -2224,6 +2242,9 @@ func _keep_in_cage(anim: CombatAnimState) -> void:
 			shift -= Vector2(nx, nz) * worst
 	if shift == Vector2.ZERO:
 		return
+	if _fall_held and anim.down_state == &"falling":
+		# (Out of the clinch his arms are round the other one, up to the fence: it moves him away bit by bit.)
+		shift *= _smooth(anim.down_time / FALL_OFF_FENCE)
 	# World offset -> model space (inverse yaw, height scale).
 	root_xf.origin += Vector3(shift.x * c - shift.y * s, 0.0, shift.x * s + shift.y * c) / h
 
