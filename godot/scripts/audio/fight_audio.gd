@@ -19,7 +19,7 @@ const CROWD_ONESHOTS := 3
 const SFX_BUS := &"SFX"
 const CROWD_BUS := &"Crowd"
 const HEAD_HEIGHT := 1.6
-const GRAPPLE_STRIKES := [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"short_punch"]
+const GRAPPLE_STRIKES := [&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"short_punch", &"c_elbow"]
 
 ## Off by default: synthesized grunts are the least convincing sound (listen to
 ## build/audio/grunt_*.wav). The striker's exhale is on.
@@ -211,9 +211,11 @@ func primary_sound(e: CombatEvent) -> StringName:
 			return &"body_fall"
 		&"takedown":
 			return &"slam"
+		&"cage":
+			return &"body_fall"
 		&"sweep":
 			return &"body_fall"
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"standup", &"choke", &"held":
+		&"clinch", &"clinch_break", &"sprawl", &"neck", &"stuffed", &"position", &"standup", &"choke", &"held", &"turn":
 			return &"scramble"
 		&"denied":
 			return &"block_glove"
@@ -238,6 +240,8 @@ static func impact_for(strike: StringName, zone: StringName, damage: float, coun
 
 
 static func _is_kick(strike: StringName) -> bool:
+	if FollowUpData.MOVES.has(strike):
+		return FollowUpData.MOVES[strike].kind == &"kick"
 	return StrikeData.STRIKES.has(strike) and StrikeData.STRIKES[strike].kind == &"kick"
 
 

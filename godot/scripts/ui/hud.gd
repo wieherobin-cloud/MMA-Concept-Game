@@ -1,6 +1,7 @@
 class_name Hud extends CanvasLayer
-## Broadcast-style fight HUD: fighter plates with per-zone health, stamina and guard,
-## pooled hit popups, controls help (F1), settings bar and the performance overlay.
+## Broadcast-style fight HUD: fighter plates with per-zone health, stamina and guard, round
+## and clock, the break between two rounds (RoundPanel), pooled hit popups, controls help (F1),
+## settings bar and the performance overlay.
 ##
 ## Built in code so every node is created once in `_ready()`. Per frame, Controls are only
 ## touched when a displayed (quantised) value changed; the damage trail and the popup fade
@@ -26,6 +27,10 @@ const POPUPS_PER_SIDE := 4
 const POPUP_ROWS := 3
 
 const PLATE_W := 600.0
+const NAME_SIZE := 38
+const ARCH_SIZE := 14
+## Width of a plate that is not name or archetype: the margins and the gap between the two.
+const PLATE_PAD := 60.0
 const MARGIN_X := 28.0
 const MARGIN_Y := 22.0
 const POPUP_TOP := 178.0
@@ -51,14 +56,18 @@ const STRIKE_NAMES := {
 	&"bodyKick": "BODY KICK", &"headKick": "HEAD KICK",
 	# Phase 5 ground / clinch strikes
 	&"g_punch": "G&P", &"g_elbow": "ELBOW", &"g_body": "BODY", &"g_up_punch": "UP PUNCH",
-	&"knee": "KNEE", &"short_punch": "SHORT",
+	&"knee": "KNEE", &"short_punch": "SHORT", &"c_elbow": "ELBOW",
+	# Striking the one who falls or lies there
+	&"fu_straight": "FOLLOW-UP", &"fu_hook": "FOLLOW-UP HOOK", &"fu_upper": "FOLLOW-UP UPPERCUT",
+	&"fu_hammer": "HAMMERFIST", &"fu_elbow": "DROPPING ELBOW", &"fu_kick": "KICK", &"fu_upkick": "UPKICK",
+	&"fu_dive": "DIVING PUNCH",
 }
 
-## Phase 5 grapple states as shown in the position label under the VS badge.
+## Phase 5 grapple states as shown in the position label under the clock.
 const GRAPPLE_STATE_NAMES := {
 	&"clinch": "CLINCH", &"takedown": "TAKEDOWN", &"guard": "GUARD", &"half_guard": "HALF GUARD",
 	&"side_control": "SIDE CONTROL", &"mount": "MOUNT", &"back": "BACK CONTROL",
-	&"standup": "STAND-UP",
+	&"standup": "STAND-UP", &"cage": "CAGE",
 }
 ## States whose label names the top corner ("MOUNT · RED TOP"); `back` gets "· RED" only.
 const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_control", &"mount"]
@@ -66,19 +75,23 @@ const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_c
 ## the new state (event `strike`) instead. `submission` is left to the FightBanner.
 const GRAPPLE_EVENT_NAMES := {
 	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
-	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
-	&"standup": "STAND-UP", &"choke": "CHOKE LOCKED", &"choke_escape": "CHOKE ESCAPE",
+	&"sprawl": "SPRAWL", &"neck": "GUILLOTINE", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
+	&"standup": "STAND-UP", &"choke": "SUBMISSION LOCKED", &"choke_escape": "SUBMISSION ESCAPE",
 	&"evaded": "SLIPPED", &"denied": "BLOCKED", &"held": "HELD",
+	&"cage": "ON THE CAGE", &"turn": "TURNED AROUND",
 }
 ## Position duel: name of the stopped transition (event `strike`) in front of "BLOCKED",
 ## "COUNTERED" (blocked in time) or "HELD".
 const GRAPPLE_MOVE_NAMES := {
-	&"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP",
+	&"submission": "SUBMISSION", &"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP", &"turn": "TURN",
 }
 ## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
 const CORNER_TAGS: Array[String] = ["RED", "BLUE", "REF"]
 const GRAPPLE_TOP := 74.0
+## The clock turns red and pulses for this long before the bell (s).
+const CLOCK_HOT := 10
+const CLOCK_HOT_COLOR := Color(1.0, 0.36, 0.32)
 const CHOKE_W := 360.0
 const HINT_BOTTOM := 92.0
 
@@ -97,8 +110,12 @@ const HELP_RED: Array[String] = [
 	"hold [Q] body shots   hold [Space] block",
 	"[C] slip   + direction: duck / lean back",
 	"[E] clinch   [F] takedown / sprawl",
+	"he is down: strike keys follow up   [P] / [G] dive",
+	"clinch: move = push to the cage   [G] turn / better grip",
 	"ground: [G] + [A] [D] pass / escape   ([G] fight hands)",
 	"ground: hold [Space] + direction: block his move",
+	"submission: on top [F] ([F] + [D] armbar)   guard bottom [G] ([G] + [D] triangle)",
+	"he shoots and is stopped: [G] standing guillotine",
 ]
 const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
@@ -123,18 +140,30 @@ const HELP_PAD: Array[String] = [
 	"[R-STICK] flick ↑ clinch   ↓ takedown / sprawl",
 	"[R-STICK] flick ← → duck / lean back",
 	"hold [R2] + [R-STICK] flick: slip any way",
+	"he is down: strikes follow up   [R1] + {tri} diving punch",
+	"clinch: [L-STICK] push to the cage   [R-STICK] ← → turn",
 	"ground: [R-STICK] ← → pass / escape / hands",
 	"ground: hold [R2] + [R-STICK] block his move",
+	"submission: on top [R-STICK] ↓ (+ [L-STICK] → armbar)",
+	"guard bottom: [R-STICK] ← guillotine   → triangle",
+	"he shoots and is stopped: [R-STICK] ← → guillotine",
 ]
 ## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
 const HINTS := {
+	&"neck": ["HIS NECK IS OPEN!   [G] guillotine", "HIS NECK IS OPEN!   [R-STICK] ← → guillotine"],
 	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
-	&"clinch": ["[E] break free   [F] trip   [J] strike", "[R-STICK] ↑ break free   ↓ trip   {sq} strike"],
-	&"guard": ["[E] stand up   [F] sweep   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   hold [R2] cover"],
+	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [H] elbow   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike   [R1] + {sq} elbow"],
+	&"clinch_held": ["move: push to the cage   [G] better grip   [F] trip   [E] break free", "[L-STICK] push to the cage   [R-STICK] ← → better grip   ↓ trip   ↑ break free"],
+	&"cage_press": ["keep pushing!   [J] punch   [H] elbow   [M] knee   [F] trip", "keep pushing!   {sq} punch   [R1] + {sq} elbow   {o} knee   [R-STICK] ↓ trip"],
+	&"cage_pinned": ["OFF THE CAGE!   [G] + [A] [D] turn him   [E] break free", "OFF THE CAGE!   [R-STICK] ← → turn him   ↑ break free"],
+	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   [G] + [D] triangle   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← guillotine   → triangle   hold [R2] cover"],
 	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],
 	&"escape": ["[G] escape   hold [Space] cover", "[R-STICK] ← → escape   hold [R2] cover"],
-	&"choke": ["CHOKE!   tap [G] fast   + hold [Space]", "CHOKE!   flick [R-STICK] ← → fast   + hold [R2]"],
+	&"choke": ["SUBMISSION!   tap [G] fast   + hold [Space]", "SUBMISSION!   flick [R-STICK] ← → fast   + hold [R2]"],
 	&"top": ["[J] strike   [G] better position   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↑ stand up"],
+	&"top_sub": ["[J] strike   [G] better position   [F] submission   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↓ submission   ↑ stand up"],
+	&"top_mount": ["[J] strike   [G] better position   [F] arm triangle   [F] + [D] armbar   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↓ arm triangle   ↓ + [L-STICK] → armbar   ↑ stand up"],
+	&"sub_block": ["HE GOES FOR THE SUBMISSION!   hold [Space]", "HE GOES FOR THE SUBMISSION!   hold [R2]"],
 	&"top_choke": ["[G] choke   [J] strike   [E] stand up", "[R-STICK] ← → choke   {sq} strike   ↑ stand up"],
 	&"dive": ["[G] follow to the ground", "[R-STICK] ← → follow to the ground"],
 	# The position duel: hold the direction the opponent moves in / the counter window.
@@ -146,8 +175,8 @@ const HINTS := {
 	&"counter_guard": ["COUNTER!   [E] stand up   [F] sweep", "COUNTER!   [R-STICK] ↑ stand up   ↓ sweep"],
 }
 ## Hints that need an answer at once (red frame, pulsing).
-const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke", &"block_left", &"block_right",
-	&"block_up", &"block_down", &"counter", &"counter_guard"]
+const HINTS_URGENT: Array[StringName] = [&"neck", &"sprawl", &"choke", &"sub_block", &"block_left", &"block_right",
+	&"block_up", &"block_down", &"counter", &"counter_guard", &"cage_pinned"]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"
 const PAD_GLYPHS := {"sq": 0, "tri": 1, "x": 2, "o": 3}
@@ -285,8 +314,18 @@ var _choke_tap: Label
 var _g_state: StringName = &""
 var _g_corner: StringName = &""
 var _g_choke_pm := 0
+var _g_sub_name := ""
 var _g_choke_corner: StringName = &""
 var _g_tap_hot := false
+
+# Round and clock in the centre badge, the break, and the dark around its cuts.
+var _round_label: Label
+var _clock_label: Label
+var _clock_key := -1
+var _clock_s := -1
+var _clock_hot := false
+var _fade: ColorRect
+var _round_panel: RoundPanel
 
 # Grapple hint near the bottom centre: one prebuilt line per hint and input.
 var _hint_panel: PanelContainer
@@ -324,6 +363,13 @@ func _ready() -> void:
 	_root.theme = _theme
 	add_child(_root)
 
+	_fade = ColorRect.new()
+	_fade.name = "Fade"
+	_fade.color = Color.BLACK
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade.visible = false
+	_root.add_child(_fade)  # first: it darkens the picture, not the HUD
 	_duel = GroundDuelView.new()
 	_duel.name = "GroundDuel"
 	_duel.colors = [RED, BLUE]
@@ -334,6 +380,10 @@ func _ready() -> void:
 	_build_center_badge()
 	_build_grapple()
 	_build_hint()
+	_round_panel = RoundPanel.new()
+	_round_panel.name = "RoundPanel"
+	_round_panel.setup(_font_name, _font_caps, _health_grad, _help_line("[Enter]  {x}  START NEXT ROUND", 16))
+	_root.add_child(_round_panel)
 	_build_help()
 	_build_settings()
 
@@ -357,6 +407,7 @@ func _ready() -> void:
 func set_fighters(red: Dictionary, blue: Dictionary) -> void:
 	_set_plate_text(_plates[0], red, "RED CORNER")
 	_set_plate_text(_plates[1], blue, "BLUE CORNER")
+	_fit_names()
 	for p: Plate in _plates:
 		for z: ZoneBar in p.zones:
 			z.trail = 1000.0
@@ -413,9 +464,10 @@ func show_combat_event(e: Object, attacker_corner: StringName) -> void:
 
 ## Phase 5: grapple position label and RNC meter. Call every frame. `state` is
 ## GrappleSystem.state (&"" = free: hidden), `top_corner` &"red"/&"blue" (the top / control
-## fighter, i.e. the choker), `choke` 0..1 (meter shown while > 0). Nothing is touched
+## fighter), `choke` 0..1 (meter shown while > 0). Nothing is touched
 ## unless a shown value changed.
-func update_grapple(state: StringName, top_corner: StringName, choke: float) -> void:
+## `sub_name`: the submission that is on; `by_top`: its attacker is the top fighter.
+func update_grapple(state: StringName, top_corner: StringName, choke: float, sub_name := "Choke", by_top := true) -> void:
 	if state != _g_state or top_corner != _g_corner:
 		_g_state = state
 		_g_corner = top_corner
@@ -427,6 +479,11 @@ func update_grapple(state: StringName, top_corner: StringName, choke: float) -> 
 			_pos_label.add_theme_color_override(&"font_color",
 				TEXT if ci == 2 else (RED if ci == 0 else BLUE).lightened(0.55))
 	var pm := to_permille(choke, 1.0)
+	if not by_top:
+		top_corner = &"red" if top_corner == &"blue" else &"blue"
+	if pm > 0 and sub_name != _g_sub_name:
+		_g_sub_name = sub_name
+		_choke_caption.text = sub_name.to_upper()
 	if pm != _g_choke_pm or (pm > 0 and top_corner != _g_choke_corner):
 		var was_on := _g_choke_pm > 0
 		_g_choke_pm = pm
@@ -451,6 +508,55 @@ func update_grapple(state: StringName, top_corner: StringName, choke: float) -> 
 		_choke_tap.modulate.a = 1.0
 
 
+## Round, clock and the dark around the cuts between two rounds. Call every frame; Controls
+## are only touched when the shown second (or what it counts) changes.
+func update_round(f: FightManager) -> void:
+	var rest := f.phase == FightManager.BREAK
+	var key := f.round_no * 2 + int(rest)
+	if key != _clock_key:
+		_clock_key = key
+		_round_label.text = "BREAK" if rest else "ROUND %d" % f.round_no
+	var s := ceili(f.clock() - 1e-6)
+	if s != _clock_s:
+		_clock_s = s
+		_clock_label.text = FightManager.clock_text(f.clock())
+	var hot := s <= CLOCK_HOT and f.live()
+	if hot != _clock_hot:
+		_clock_hot = hot
+		_clock_label.add_theme_color_override(&"font_color", CLOCK_HOT_COLOR if hot else TEXT)
+		_clock_label.modulate.a = 1.0
+	if hot:
+		_clock_label.modulate.a = lerpf(0.55, 1.0, fposmod(f.clock(), 1.0))
+	var dark := f.fade()
+	if dark > 0.0 or _fade.visible:
+		_fade.visible = dark > 0.0
+		_fade.modulate.a = dark
+
+
+## The break after the current round: its score and the condition of both. `names`: red, blue.
+func show_break(f: FightManager, red: Object, blue: Object, names: Array[String]) -> void:
+	_round_panel.show_break(f.card, f.round_no, f.rounds, red, blue, names)
+
+
+## Every frame of the break. `players`: somebody is there to press a button.
+func update_break(f: FightManager, red: Object, blue: Object, players: bool, delta: float) -> void:
+	if _round_panel.visible:
+		_round_panel.update_break(red, blue, players and f.can_skip(), delta)
+
+
+func hide_break() -> void:
+	_round_panel.hide_break()
+
+
+## The pause screen takes the place of the break panel until the next update_break().
+func cover_break() -> void:
+	_round_panel.modulate.a = 0.0
+
+
+func is_break_visible() -> bool:
+	return _round_panel.visible
+
+
 ## Which buttons help right now (GrappleHints id, &"" hides it). Call every frame.
 func set_hint(id: StringName, pad: bool) -> void:
 	if id != _hint or pad != _hint_pad:
@@ -473,12 +579,14 @@ func current_hint() -> StringName:
 	return _hint
 
 
-## The position duel on the ground: arrows, shields and the counter window (GroundDuelView).
+## The position duel on the ground (`on`) and in the clinch: arrows, shields and the counter window (GroundDuelView).
 ## Call every frame; `centre` = middle of the fighters on the screen, `players` = bit 0 red,
 ## bit 1 blue is played by a person.
 func update_ground_duel(on: bool, centre: Vector2, red: FighterCombatState, blue: FighterCombatState,
 		players: int, delta: float) -> void:
-	_duel.update(on, centre, red, blue, players, delta)
+	# The turn in the clinch works the same way.
+	var clinch := red.g_state == &"clinch" and not red.ko and not blue.ko
+	_duel.update(on or clinch, centre, red, blue, players, delta)
 
 
 ## "GUARD · RED TOP", "BACK CONTROL · BLUE", "CLINCH", ... (allocates; only on change).
@@ -490,6 +598,8 @@ static func grapple_label(state: StringName, top_corner: StringName) -> String:
 	if state in GRAPPLE_TOP_STATES:
 		return "%s  ·  %s TOP" % [n, c]
 	if state == &"back":
+		return "%s  ·  %s" % [n, c]
+	if state == &"cage":
 		return "%s  ·  %s" % [n, c]
 	return n
 
@@ -652,6 +762,8 @@ func _show_grapple_event(e: Object, type: StringName, attacker_corner: StringNam
 	if type == &"position":
 		var st := StringName(e.get(&"strike"))
 		text = GRAPPLE_STATE_NAMES.get(st, text)
+	elif type == &"turn" and StringName(e.get(&"strike")) == &"clinch":
+		text = "BETTER GRIP"
 	elif type == &"clinch_break" and referee:
 		text = "BREAK"
 	elif type == &"denied" or type == &"held":
@@ -682,7 +794,7 @@ func _show_duel_end(type: StringName, credit: int) -> void:
 			_duel.ended(1 - credit, GroundDuelView.BLOCKED)
 		&"held":
 			_duel.ended(1 - credit, GroundDuelView.HELD)
-		&"position", &"sweep":
+		&"position", &"sweep", &"turn":
 			_duel.ended(credit, GroundDuelView.THROUGH)
 
 
@@ -978,10 +1090,12 @@ func _build_plate(mirrored: bool) -> Plate:
 	var head := _hbox(14)
 	head.alignment = BoxContainer.ALIGNMENT_END if mirrored else BoxContainer.ALIGNMENT_BEGIN
 	v.add_child(head)
-	p.name_label = _label("", _font_name, 38, TEXT)
+	p.name_label = _label("", _font_name, NAME_SIZE, TEXT)
+	p.name_label.custom_minimum_size.y = _font_name.get_height(NAME_SIZE)
+	p.name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	p.name_label.add_theme_color_override(&"font_shadow_color", Color(0, 0, 0, 0.5))
 	p.name_label.add_theme_constant_override(&"shadow_offset_y", 2)
-	p.arch_label = _label("", _font_caps, 14, Color(accent.lightened(0.45), 0.95))
+	p.arch_label = _label("", _font_caps, ARCH_SIZE, Color(accent.lightened(0.45), 0.95))
 	p.arch_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var arch_box := VBoxContainer.new()
 	arch_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1168,18 +1282,26 @@ func _build_center_badge() -> void:
 	r.color = RED
 	r.custom_minimum_size = Vector2(6, 26)
 	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var vs := _label("VS", _font_name, 30, TEXT)
+	_round_label = _label("ROUND 1", _font_caps, 15, TEXT_DIM)
+	_round_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_round_label.custom_minimum_size.x = 84
+	_round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Fixed width: the badge does not breathe with the digits.
+	_clock_label = _label("3:00", _font_name, 30, TEXT)
+	_clock_label.custom_minimum_size.x = 66
+	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var b := ColorRect.new()
 	b.color = BLUE
 	b.custom_minimum_size = Vector2(6, 26)
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(r)
-	h.add_child(vs)
+	h.add_child(_round_label)
+	h.add_child(_clock_label)
 	h.add_child(b)
 	_root.add_child(badge)
 
 
-## Position label + choke meter, centred under the VS badge (between the two plates).
+## Position label + choke meter, centred under the clock (between the two plates).
 func _build_grapple() -> void:
 	_grapple_box = VBoxContainer.new()
 	_grapple_box.name = "Grapple"
@@ -1273,6 +1395,24 @@ func _set_plate_text(p: Plate, def: Dictionary, corner: String) -> void:
 	var a: String = str(def.get(&"archetype", def.get("archetype", "")))
 	p.name_label.text = n.to_upper()
 	p.arch_label.text = ("%s  ·  %s" % [a.to_upper(), corner]) if a != "" else corner
+
+
+## Long names get smaller instead of widening the plate over the clock or off the screen;
+## both the same, so the plates look alike.
+func _fit_names() -> void:
+	var font_size := NAME_SIZE
+	for p: Plate in _plates:
+		var side := _font_caps.get_string_size(p.arch_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, ARCH_SIZE).x
+		font_size = mini(font_size, fit_font_size(_font_name, p.name_label.text, NAME_SIZE, PLATE_W - PLATE_PAD - side))
+	for p: Plate in _plates:
+		p.name_label.add_theme_font_size_override(&"font_size", font_size)
+
+
+## The largest font size up to `font_size` at which `text` is no wider than `width`: the
+## system fonts differ from PC to PC.
+static func fit_font_size(font: Font, text: String, font_size: int, width: float) -> int:
+	var need := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	return font_size if need <= width else maxi(8, int(font_size * width / need))
 
 
 func _keycap(text: String, font_size := 13) -> PanelContainer:

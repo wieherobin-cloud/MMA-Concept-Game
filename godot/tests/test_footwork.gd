@@ -222,6 +222,7 @@ func test_takedown_shot_is_one_step() -> void:
 		var cs := CombatSystem.new()
 		cs.reset(red, blue, 4)
 		cs.grapple.cage_inradius = 4.5
+		var bounds := OctagonBounds.new(cs.grapple.cage_inradius)
 		red.movement.reset(-0.72, 0.0, PI / 2.0)
 		blue.movement.reset(0.72, 0.0, -PI / 2.0)
 		var an := red.visual.animator
@@ -233,11 +234,7 @@ func test_takedown_shot_is_one_step() -> void:
 		var shot := 0
 		for k in 90:
 			red.commands.grapple = &"takedown" if k == 45 else &""
-			cs.pre_step(DT, red, blue)
-			red.fixed_update(DT, blue)
-			blue.fixed_update(DT, red)
-			FighterMovement.separate_fighters(red.movement, blue.movement)
-			cs.post_step(DT, red, blue)
+			cs.step(DT, red, blue, bounds)
 			red.render_update(1.0, DT)
 			blue.render_update(1.0, DT)
 			for s in 2:

@@ -382,7 +382,7 @@ func test_body_knockdown_self_overlap() -> void:
 ## integration): the 30 fps and 60 fps runs differ by no more with the springs than without.
 func test_ko_secondary_motion() -> void:
 	var lines := PackedStringArray()
-	for ci in [1, 4]:
+	for ci: int in [1, 4]:
 		var c: Array = CASES[ci]
 		var diff := [0.0, 0.0]
 		var lag := 0.0

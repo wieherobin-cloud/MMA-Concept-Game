@@ -203,7 +203,7 @@ func _run_shots() -> void:
 		await get_tree().process_frame
 	await _save_shot("shot_occlusion_orbit.png")
 	set_process(false)
-	for s in SHOTS:
+	for s: Array in SHOTS:
 		camera.look_at_from_position(s[1], s[2], Vector3.UP)
 		for i in 20:
 			await get_tree().process_frame
