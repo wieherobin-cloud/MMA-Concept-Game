@@ -582,6 +582,9 @@ func update(dt: float, loco_forward: float, loco_right: float, anim: CombatAnimS
 		if _g_fix_t < GRAPPLE_FIX_TIME:
 			_apply_fix(dt, p)
 			low = true
+		elif _ease_on and _ease_rest and anim != null and anim.at_ease > 0.0:
+			# The arms go on down after the bell: an elbow may still be on its way.
+			low = true
 	if low:
 		_keep_goals_above_floor(p)
 		_ease_limbs(dt, p, anim)
@@ -2042,6 +2045,8 @@ const MIN_SIDE := 0.3
 ## then, and the straight way into the next pose leads past the own hip.
 const CALM_STEP := 0.075
 var _ease_on := false
+## An elbow or knee has not got to its goal yet.
+var _ease_rest := false
 ## Hand / foot last frame, seen from its joint in the frame of the chest / pelvis; and whether it still
 ## lags behind its goal.
 var _ease_end: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
@@ -2058,6 +2063,7 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	var hip_rot: Vector3 = p.v[FighterPose.HIP_ROT]
 	var chest := rig.fk_chest(p.v[FighterPose.HIP_POS], hip_rot, p.v[FighterPose.SPINE_ROT]).basis
 	var pelvis := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
+	_ease_rest = false
 	for i in 4:
 		var s := i & 1
 		var arm := i < 2
@@ -2100,6 +2106,7 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 				if absf(ang) > lim:
 					e = e0.rotated(u, signf(ang) * lim)
 					p.v[pc] = e
+					_ease_rest = true
 		var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
 		_ease_mid[i] = b.inverse() * (u * c + e * maxf(sqrt(1.0 - c * c), MIN_SIDE))
 	_ease_on = true

@@ -179,6 +179,23 @@ func test_no_jump_from_the_last_bell_to_the_verdict() -> void:
 			b.close()
 
 
+func test_no_jump_when_the_bell_ends_a_clinch() -> void:
+	for pair: Array in PAIRS + [[&"bjj", &"bjj"], [&"wrestler", &"striker"]]:
+		for last: bool in [false, true]:
+			var b := Bout.new(pair, last)
+			b.fm.round_seconds = 100.0
+			b.f[0].movement.reset(-0.3, 0.0, PI / 2.0)
+			b.f[1].movement.reset(0.3, 0.0, -PI / 2.0)
+			b.sys.grapple.debug_enter(&"clinch", 0, b.f[0], b.f[1])
+			b.run(2.2)
+			assert_eq(b.sys.grapple.state, &"clinch")
+			b.fm.round_time = b.fm.round_seconds
+			var w := _worst(b, 3.0)
+			print("    %s, last %s: %.3f m, %s, after %.2f s (%s)" % ([pair, last] + w))
+			assert_lt(w[0], JUMP, str(w))
+			b.close()
+
+
 func test_hands_on_the_hips_once_he_stands() -> void:
 	var b := Bout.new(PAIRS[0], true)
 	b.run(3.7)
