@@ -100,6 +100,8 @@ const GROUND_RESERVE_MUL := 1.0
 ## On the ground it acts less often the closer its stamina is to the reserve: action weights
 ## x clamp((stamina - reserve) / FRESH_RANGE, 0, 1) (the idle weight stays), so it rests.
 const FRESH_RANGE := 25.0
+## Chance to cover up against a clinch strike it has read completely (x the level's `read`).
+const REPEAT_BLOCK := 0.85
 ## Share of its transition after which it presses a planned follow-up.
 const CHAIN_AT := 0.6
 ## Blocks a transition less often while hurt / while covering up from strikes.
@@ -184,6 +186,8 @@ var _g_block_timer := 0.0
 var _g_cover := false
 ## Pushes in the clinch until its next decision.
 var _g_pushes := false
+## Key of its last strike in the clinch.
+var _clinch_last: StringName = &""
 var _opp_fence := INF
 ## A perceived shoot / trip already judged (sprawl or not).
 var _seen_stuffed := false
@@ -582,6 +586,11 @@ func _winded(s: FighterCombatState) -> bool:
 
 
 ## React to the opponent's strikes as it perceives them.
+## Chance to answer a blocked or missed strike, by level and style.
+func _counter_chance() -> float:
+	return float(params.counter) * (float(style.counter_hard) if level == AIStyles.Level.HARD else 1.0)
+
+
 ## Made a strike miss: answer inside the counter window.
 func _counter_window(s: FighterCombatState, d: float) -> void:
 	if s.counter_window <= 0.0:
@@ -590,7 +599,7 @@ func _counter_window(s: FighterCombatState, d: float) -> void:
 	if _window_seen:
 		return
 	_window_seen = true
-	if _rng.randf() >= maxf(float(params.counter), float(params.read) * 0.7) or _winded(s):
+	if _rng.randf() >= maxf(_counter_chance(), float(params.read) * 0.7) or _winded(s):
 		return
 	var k := _rng.randi() % _counter_combos.size()
 	if d > AIStyles.reach((style.counters as Array)[k], false):
@@ -614,7 +623,7 @@ func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) ->
 			_block_timer = 0.0
 			_evade_timer = 0.0
 			if s.strike == &"" and state != &"defend" and not DamageSystem.incapacitated(s) and not _winded(s) \
-					and _rng.randf() < maxf(float(params.counter), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
+					and _rng.randf() < maxf(_counter_chance(), 0.0 if os.repeat_count <= StrikeSystem.REPEAT_FREE else float(params.read) * 0.8):
 				var k := _rng.randi() % _counter_combos.size()
 				var c: StringName = (style.counters as Array)[k]
 				if d <= AIStyles.reach(c, false):
@@ -801,6 +810,7 @@ func _ground_interval() -> float:
 
 
 func _enter_grapple_mode() -> void:
+	_clinch_last = &""
 	_was_grappling = true
 	_g_pushes = false
 	_grapple_time = 0.0
@@ -1021,7 +1031,7 @@ func _lets_up() -> bool:
 
 
 ## Cover up against a grapple strike (clinch or ground) it sees start, by the level's chance.
-func _watch_grapple_strike(p: int) -> void:
+func _watch_grapple_strike(p: int, os: FighterCombatState = null) -> void:
 	var pa := _pgact[p]
 	var pt := _pgtime[p]
 	_g_strike_seen = false
@@ -1030,7 +1040,12 @@ func _watch_grapple_strike(p: int) -> void:
 			_seen_gact = pa
 			_g_strike_seen = true
 			var def: Dictionary = GrappleData.STRIKES[pa]
-			if _rng.randf() < float(params.ground_block):
+			var chance: float = params.ground_block
+			if os and os.repeat_id == pa:
+				# In the clinch: one he keeps repeating is read.
+				chance = lerpf(chance, REPEAT_BLOCK, float(params.read)
+						* clampf((os.repeat_count - StrikeSystem.REPEAT_FREE) / 3.0, 0.0, 1.0))
+			if _rng.randf() < chance:
 				_g_block_timer = maxf(_g_block_timer, float(def.windup) - pt + 0.12)
 	else:
 		_seen_gact = &""
@@ -1167,7 +1182,7 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 				return
 	else:
 		_seen_takedown = false
-	_watch_grapple_strike(p)
+	_watch_grapple_strike(p, os)
 	if busy or _block_transition(cmd, s, p, style.clinch.deny):
 		return
 	if _lets_up():
@@ -1216,10 +1231,33 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 			cmd.grapple = &"takedown"
 			return
 		if k == 2:
-			cmd.strike = &"body_kick" if _rng.randf() < float(c.knee) else &"jab"
+			cmd.strike = _clinch_strike(p)
 			cmd.body_level = false
 			return
 	cmd.block = _g_cover or _g_block_timer > 0.0
+
+
+## Knee, elbow or short punch in the clinch: by the style, and by what it sees as far as its level
+## goes by that (`wits`). The key it presses, as a player would.
+func _clinch_strike(p: int) -> StringName:
+	var c: Dictionary = style.clinch
+	var wits: float = params.wits
+	var elbow: float = c.elbow
+	var knee := (1.0 - elbow) * float(c.knee)
+	var punch := (1.0 - elbow) * (1.0 - float(c.knee))
+	if _phurt[p] != 0:
+		elbow *= 1.0 + 2.0 * wits  # the heavy one for the finish
+	if _pguard[p] != 0:
+		# Hands up: the knee goes underneath.
+		knee *= 1.0 + 2.0 * wits
+	# Not the same one again and again.
+	match _clinch_last:
+		&"elbow": elbow *= 1.0 - 0.6 * wits
+		&"body_kick": knee *= 1.0 - 0.6 * wits
+		&"jab": punch *= 1.0 - 0.6 * wits
+	var x := _rng.randf() * (elbow + knee + punch)
+	_clinch_last = &"elbow" if x < elbow else (&"body_kick" if x < elbow + knee else &"jab")
+	return _clinch_last
 
 
 ## Submission cooldowns as the GrappleSystem keeps them (it does not expose them per fighter).

@@ -290,3 +290,23 @@ func test_ai_presses_to_the_fence_and_the_pinned_one_turns_off_it() -> void:
 				break
 	assert_gt(pinned, 5, "the wrestler gets him to the fence")
 	assert_gt(turned, 0, "and now and then he turns the wrestler round")
+
+
+func test_the_same_strike_over_and_over_gets_weaker_in_the_clinch() -> void:
+	var f := _clinch()
+	var damage: Array[float] = []
+	for id: StringName in [&"body_kick", &"body_kick", &"body_kick", &"body_kick", &"jab", &"body_kick"]:
+		f.events.clear()
+		f.a.combat.stamina = 100.0
+		f.a.commands.strike = id
+		_step(f)
+		f.a.commands.strike = &""
+		_run(f, 0.65)
+		for e in f.events:
+			if e.type == &"hit" and e.attacker == 0:
+				damage.append(e.damage)
+	assert_eq(damage.size(), 6)
+	assert_near(damage[1], damage[0], 1e-3, "twice is free")
+	assert_lt(damage[2], damage[1], "the third is weaker")
+	assert_lt(damage[3], damage[2], "the fourth even more")
+	assert_near(damage[5], damage[0], 1e-3, "another strike in between makes it fresh again")

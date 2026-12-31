@@ -172,12 +172,13 @@ recovering.
 | `g_elbow` | top | 0.30 | 0.35 | head | 8 | not from guard |
 | `g_body` | top | 0.2 | 0.25 | body | 5 | |
 | `g_up_punch` | bottom, guard | 0.2 | 0.3 | head | 3 | |
-| `knee` | clinch | 0.25 | 0.3 | body | 7 | |
+| `knee` | clinch | 0.25 | 0.3 | body | 5 | |
 | `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
 | `c_elbow` | clinch | 0.26 | 0.34 | head | 6 | |
 
 - **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `StaminaSystem.POWER` of the own stamina × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.5, half_guard 0.65, side_control 0.8, mount 1.05, back 0.75, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
 - **Stamina cost:** 3 per strike for the attacker.
+- **Repeated strikes in the clinch:** like on the feet, the same strike again and again gets weaker and costs more from the third time on (`StrikeSystem.stale_damage_factor`, `STALE_COST`). Another strike in between makes it fresh. Not on the ground.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
 - **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount, or in the clinch the elbow of a striker or wrestler who presses his man against the fence. Punches, up-punches and everything that lands on the cover are too light for it.

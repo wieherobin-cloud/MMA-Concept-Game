@@ -253,7 +253,7 @@ const STRIKES := {
 	&"g_elbow": {id = &"g_elbow", windup = 0.30, recovery = 0.35, zone = &"head", damage = 8.0},
 	&"g_body": {id = &"g_body", windup = 0.2, recovery = 0.25, zone = &"body", damage = 5.0},
 	&"g_up_punch": {id = &"g_up_punch", windup = 0.2, recovery = 0.3, zone = &"head", damage = 3.0},
-	&"knee": {id = &"knee", windup = 0.25, recovery = 0.3, zone = &"body", damage = 7.0},
+	&"knee": {id = &"knee", windup = 0.25, recovery = 0.3, zone = &"body", damage = 5.0},
 	&"short_punch": {id = &"short_punch", windup = 0.15, recovery = 0.25, zone = &"head", damage = 4.5},
 	&"c_elbow": {id = &"c_elbow", windup = 0.26, recovery = 0.34, zone = &"head", damage = 6.0},
 }

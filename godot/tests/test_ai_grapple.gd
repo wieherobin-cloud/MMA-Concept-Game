@@ -296,3 +296,51 @@ func test_same_seed_same_grapple_fight() -> void:
 			duel.a.health.head, duel.b.health.body, duel.takedowns, duel.sweeps, duel.chokes, duel.ground_time])
 	assert_eq(r[0], r[1])
 	assert_gt(AIDuel.new(&"wrestler", 1, &"bjj", 1, 77).ai_a.style.shoot_rate, 0.0)
+
+
+## Strikes picked in the clinch, 400 times: share of each key.
+func _clinch_picks(lvl: int, guarding: bool, hurt: bool) -> Dictionary:
+	var ai := AIController.new(&"wrestler", lvl, 7)
+	ai._count = 1
+	ai._head = 0
+	var p := ai._perceived()
+	ai._pguard[p] = int(guarding)
+	ai._phurt[p] = int(hurt)
+	var n := {&"elbow": 0.0, &"body_kick": 0.0, &"jab": 0.0}
+	for i in 400:
+		n[ai._clinch_strike(p)] += 1.0 / 400.0
+	return n
+
+
+func test_uses_knee_elbow_and_punch_in_the_clinch() -> void:
+	for lvl: int in 3:
+		var n := _clinch_picks(lvl, false, false)
+		for key: StringName in n:
+			assert_gt(n[key], 0.1, "level %d, %s" % [lvl, key])
+	var plain := _clinch_picks(AIStyles.Level.HARD, false, false)
+	assert_gt(_clinch_picks(AIStyles.Level.HARD, false, true)[&"elbow"], plain[&"elbow"], "elbow for the finish")
+	assert_gt(_clinch_picks(AIStyles.Level.HARD, true, false)[&"body_kick"], plain[&"body_kick"], "knee under the guard")
+
+
+func test_the_elbow_lands_in_real_clinches() -> void:
+	var landed := 0
+	for seed: int in 6:
+		var d := AIDuel.new(&"wrestler", AIStyles.Level.NORMAL, &"bjj", AIStyles.Level.NORMAL, 40 + seed)
+		while not d.combat.fight_over and d.time < 150.0:
+			d.step()
+			for e: CombatEvent in d.combat.events:
+				if e.type == &"hit" and e.strike == &"c_elbow":
+					landed += 1
+	assert_gt(landed, 0)
+
+
+## Only on Hard the BJJ fighter counters less than the level says: he looks for the clinch instead.
+func test_the_bjj_fighter_rarely_counters_on_hard() -> void:
+	for lvl: int in 3:
+		var chance: float = AIStyles.LEVELS[lvl].counter
+		assert_near(AIController.new(&"striker", lvl, 1)._counter_chance(), chance, 1e-6)
+		var bjj := AIController.new(&"bjj", lvl, 1)._counter_chance()
+		if lvl == AIStyles.Level.HARD:
+			assert_lt(bjj, chance * 0.5)
+		else:
+			assert_near(bjj, chance, 1e-6)
