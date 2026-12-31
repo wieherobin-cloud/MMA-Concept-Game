@@ -13,7 +13,7 @@ func _init() -> void:
 		if arg.begins_with("fights="):
 			n = int(arg.substr(7))
 	var t0 := Time.get_ticks_msec()
-	for leg in [true, false]:
+	for leg: bool in [true, false]:
 		HurtVolumes.legacy = leg
 		var thrown := 0
 		var landed := 0
@@ -69,7 +69,7 @@ func _init() -> void:
 			float(thrown) / fights, float(landed) / fights, float(blocked) / fights,
 			100.0 * landed / maxf(1.0, thrown), float(kd) / fights])
 		var ml := "  methods:"
-		for m in meth:
+		for m: StringName in meth:
 			ml += " %s %d%%" % [m, round(100.0 * meth[m] / fights)]
 		print(ml)
 		var wl := "  archetype win rate:"

@@ -257,9 +257,29 @@ static func surface_gap(v: FighterVisual, def: Dictionary, sc: StrikeContact) ->
 	var mask := StrikeContact.zone_mask(def, false) & ~StrikeContact.M_ARMS
 	var gap := sc.skin(p, mask) - float(spec.r) / sc.h
 	if StrikeContact.TOE_IDS.has(def.id):
-		# A push kick may touch with the ball of the foot first.
-		gap = minf(gap, sc.skin(p + StrikeContact.TOE / sc.h, mask) - StrikeContact.TOE_R / sc.h)
+		# A push kick lands with the whole sole: the toes as they are drawn.
+		gap = minf(gap, sc.skin(v.rig.toe_pos[s], mask) - StrikeContact.TOE_R / sc.h)
 	return gap * sc.h
+
+
+## Push kick on a body so small that the toes pass over it: only the heel lands, so the sole
+## stays as it is in the key pose and the hips go back no further than the heel asks for.
+func test_push_kick_sole_stays_when_toes_touch_nothing() -> void:
+	var sc := StrikeContact.new()
+	var pts := PackedVector3Array()
+	pts.resize(HurtProxy.COUNT)
+	pts.fill(Vector3(0.0, 0.0, -4.0))  # everything but the belly is out of the way
+	pts[HurtProxy.P_ABD_A] = Vector3(0.0, 1.9, 0.0)
+	pts[HurtProxy.P_ABD_B] = Vector3(0.0, 2.0, 0.0)
+	sc.place(pts, Vector3(0.0, 0.0, 1.0), PI, 0.5, 1.0)
+	var def: Dictionary = StrikeData.STRIKES[&"front_kick"]
+	sc.solve(def, false, Vector3(0.0, 0.95, 0.2), Vector3(0.0, 1.0, 1.0), Vector3.ZERO)
+	var m := sc.mask & ~StrikeContact.M_ARMS
+	var heel := sc.touch_back(sc.aim, sc.dir, sc.radius, m)
+	var toes := sc.touch_back(sc.aim + StrikeContact.TOE, sc.dir, StrikeContact.TOE_R, m)
+	assert_gt(heel, 0.01, "the heel lands (%.3f m)" % heel)
+	assert_eq(toes, 0.0, "the upright toes touch nothing")
+	assert_eq(sc.sole, 0.0, "the sole does not tilt towards him (%.3f rad)" % sc.sole)
 
 
 ## The fight without a script: only the commands given by the test.
@@ -601,7 +621,7 @@ func test_block_absorbs_the_impact() -> void:
 ## (no &"falling"). He must stay on the ground (no Death01 collapse from standing height),
 ## crossfade from the grapple pose without a pop, and come round later (DownPoses).
 func test_ground_ko_stays_on_the_ground() -> void:
-	for clips_on in [true, false]:
+	for clips_on: bool in [true, false]:
 		var v := _make(&"bjj", true)
 		v.animator.clip_ko_enabled = clips_on
 		var a := CombatAnimState.new()
@@ -662,7 +682,7 @@ func test_celebration_variants() -> void:
 ## Loser after the fight (CombatAnimState.lost, read by name): standing, hands go onto the
 ## hips and the head drops, without pops; sitting bottom of a stand-up likewise smooth.
 func test_loser_pose() -> void:
-	for grappled in [false, true]:
+	for grappled: bool in [false, true]:
 		var v := _make(&"striker", true)
 		var a := CombatAnimState.new()
 		if grappled:
