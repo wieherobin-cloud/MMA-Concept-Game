@@ -241,6 +241,9 @@ var g_punch: bool = false
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
 var g_tapped: bool = false
+## The submission that is on or being reached for (GrappleData id, his own first), and whether he applies it.
+var g_sub: StringName = &""
+var g_sub_mine: bool = false
 
 
 func _init(p_attributes: Dictionary) -> void:
@@ -379,6 +382,8 @@ func reset() -> void:
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
+	g_sub = &""
+	g_sub_mine = false
 
 
 ## A minute in the corner (FightManager): strikes, stuns, daze and guard are over. Stamina, the
@@ -507,6 +512,8 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped
+	out.sub = g_sub
+	out.sub_mine = g_sub_mine
 	if g_role == &"bottom" and GrappleData.is_ground_state(g_state):
 		out.ground_hurt = 1.0 if ko else maxf(clampf(rocked_anim, 0.0, 1.0),
 				clampf(float(ground_hurt) / float(DamageSystem.GROUND_TKO_HITS - 1), 0.0, 1.0))

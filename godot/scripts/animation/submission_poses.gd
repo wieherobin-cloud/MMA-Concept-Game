@@ -1,8 +1,9 @@
 class_name SubmissionPoses
 extends RefCounted
-## Poses of BOTH fighters in the submissions from side control (americana), mount (arm triangle)
-## and the guard (guillotine, applied from the bottom); the rear-naked choke is in GrapplePoses.
-## Rules and names: GrappleData.SUBS, docs/aufgabegriffe.md.
+## Poses of BOTH fighters in the submissions of the ground positions, by submission id; the
+## rear-naked choke is in GrapplePoses. Rules and names: GrappleData.SUBS and MORE_SUBS,
+## docs/aufgabegriffe.md. The ones that leave the position (armbar, triangle, ankle lock) have
+## their keys in SubmissionKeys.
 ##
 ## Each fighter has a way into the lock (`way`: passing keys, then the locked key) and a second key
 ## for the end of the squeeze. The way follows the attacker's &"choke_sink", the squeeze the progress
@@ -14,15 +15,19 @@ extends RefCounted
 ## a squeeze of 1 to 3 cm. Pictures: tools/qa/qa_closeup.gd --case=sub_side_control (sub_mount, sub_guard).
 
 const LET_GO := 0.5
+## Way back out of a submission that has left the position.
+const LET_GO_FAR := 1.2
+## Time after the tap at which the loser on his back lowers his legs from the guard.
+const FEET_DOWN := GrappleData.POST_FIGHT_STANDUP_DELAY + GrappleData.POST_FIGHT_UNTANGLE + 0.15
 const LOCKED_AT := 0.9
 ## The defender follows the attacker at most this fast (1/s): after an own move he may be late.
 const FOLLOW := 3.5
 const TAP_RATE := 9.0
 
-## state -> role -> { lock, finish: channels that differ from the hold; via: [progress, { hand:
+## submission -> role -> { lock, finish: channels that differ from the hold; via: [progress, { hand:
 ## node-frame spot in the BOTTOM's frame }]; grips: gloves that hold the partner (left, right) }
 const KEYS := {
-	&"side_control": {
+	&"americana": {
 		&"top": {
 			grips = Vector2(1.0, 1.0),
 			via = [[0.35, { 0: Vector3(-0.04, 0.38, 0.03) }], [0.7, { 0: Vector3(-0.40, 0.17, -0.24) }]],
@@ -55,7 +60,7 @@ const KEYS := {
 			},
 		},
 	},
-	&"mount": {
+	&"arm_triangle": {
 		&"top": {
 			grips = Vector2(1.0, 1.0),
 			via = [[0.5, { 0: Vector3(-0.28, 0.30, -0.62), 1: Vector3(0.32, 0.34, -0.55) }]],
@@ -91,7 +96,7 @@ const KEYS := {
 			},
 		},
 	},
-	&"guard": {
+	&"guillotine": {
 		&"top": {
 			grips = Vector2.ZERO,
 			via = [],
@@ -139,9 +144,12 @@ const KEYS := {
 
 ## Free hand that taps: [role, hand, spot in the bottom's frame, how far it lifts].
 const TAPS := {
-	&"side_control": [&"bottom", 0, Vector3(0.28, 0.44, -0.30), Vector3(0.05, 0.12, 0.04)],
-	&"mount": [&"bottom", 1, Vector3(-0.20, 0.52, -0.30), Vector3(-0.08, 0.10, 0.03)],
-	&"guard": [&"top", 1, Vector3(0.40, 0.055, -0.08), Vector3(0.0, 0.14, 0.03)],
+	&"americana": [&"bottom", 0, Vector3(0.28, 0.44, -0.30), Vector3(0.05, 0.12, 0.04)],
+	&"arm_triangle": [&"bottom", 1, Vector3(-0.20, 0.52, -0.30), Vector3(-0.08, 0.10, 0.03)],
+	&"guillotine": [&"top", 1, Vector3(0.40, 0.055, -0.08), Vector3(0.0, 0.14, 0.03)],
+	&"armbar": [&"bottom", 1, Vector3(-0.10, 0.44, -0.30), Vector3(-0.06, 0.13, 0.03)],
+	&"triangle": [&"top", 0, Vector3(-0.42, 0.055, 0.12), Vector3(-0.02, 0.15, 0.0)],
+	&"ankle_lock": [&"bottom", 0, Vector3(0.42, 0.055, -0.12), Vector3(0.03, 0.15, 0.0)],
 }
 
 class Moves:
@@ -149,6 +157,9 @@ class Moves:
 	var way: Array = []
 	var finish: GrapplePoses.GKey
 
+## The submission shown (kept until it has let go) and whether this fighter applies it.
+var _id := &""
+var _mine := false
 ## 0..1: how far this fighter is in the submission (the cover-up gives way to it).
 var weight := 0.0
 
@@ -158,6 +169,10 @@ var _rest: GrapplePoses.GKey
 var _t := 0.0
 var _state := &""
 var _tap_t0 := -1.0
+## The takedown shown last was a standing guillotine.
+var pulled := false
+## Its keys: role -> [[time share, GKey], ..., the lock in the guard].
+var pull := {}
 var _tap_w := 0.0
 var _a := FighterPose.new()
 var _b := FighterPose.new()
@@ -167,24 +182,18 @@ var _c := FighterPose.new()
 ## After every hold of `gp` is final.
 func build(gp: GrapplePoses) -> void:
 	_gp = gp
-	for st: StringName in KEYS:
-		_sides[st] = {}
-		for role: StringName in KEYS[st]:
-			var d: Dictionary = KEYS[st][role]
-			var hk: GrapplePoses.GKey = gp.hold[st][role]
-			var side := Moves.new()
-			var lock := _key(hk, d.lock, d.grips)
-			side.finish = _key(hk, d.finish, d.grips)
-			for v: Array in d.via:
-				var k := gp._mid_key(hk, lock, v[0])
-				for s: int in v[1]:
-					k.pose.v[FighterPose.HAND_L + s] = k.root.inverse() * _own(st, role, v[1][s])
-				side.way.append([v[0], k, true])
-			side.way.append([1.0, lock])
-			gp._tech_grips(st, role, side.way + [[1.0, side.finish]])
-			for e: Array in side.way + [[1.0, side.finish]]:
-				(e[1] as GrapplePoses.GKey).grip_mask = d.grips
-			_sides[st][role] = side
+	for id: StringName in KEYS:
+		_build_sub(id, KEYS[id])
+	for id: StringName in SubmissionKeys.KEYS:
+		_build_sub(id, SubmissionKeys.KEYS[id])
+	for role: StringName in SubmissionKeys.PULL:
+		var way: Array = []
+		for v: Array in SubmissionKeys.PULL[role]:
+			var k := _key(gp.hold[&"guard"][role], v[2], Vector2.ZERO)
+			k.root = Basis(Vector3(1.0, 0.0, 0.0), v[1])
+			way.append([v[0], k])
+		way.append([1.0, _sides[&"guillotine"][role].way.back()[1]])
+		pull[role] = way
 	gp._cur_key = null
 	# Tapped out on his knees: sits back on his heels, hands on his thighs.
 	var g: GrapplePoses.GKey = gp.hold[&"guard"][&"top"]
@@ -201,6 +210,29 @@ func build(gp: GrapplePoses) -> void:
 		var sg := 1.0 if s == 0 else -1.0
 		var hand := gp.rig.hip_joint_pos[s].lerp(gp.rig.knee_pos[s], 0.72) + Vector3(0.0, 0.12, 0.0)
 		gp._arm(p, s, hand, Vector3(0.9 * sg, 0.1, -0.4))
+
+
+func _build_sub(id: StringName, roles: Dictionary) -> void:
+	var st: StringName = GrappleData.sub_state(id)
+	_sides[id] = {}
+	for role: StringName in roles:
+		var d: Dictionary = roles[role]
+		var hk: GrapplePoses.GKey = _gp.hold[st][role]
+		var side := Moves.new()
+		var lock := _key(hk, d.lock, d.grips)
+		side.finish = _key(hk, d.finish, d.grips)
+		for v: Array in d.get("steps", []):
+			side.way.append([v[0], _key(hk, v[1], d.grips), true])
+		for v: Array in d.get("via", []):
+			var k := _gp._mid_key(hk, lock, v[0])
+			for s: int in v[1]:
+				k.pose.v[FighterPose.HAND_L + s] = k.root.inverse() * _own(st, role, v[1][s])
+			side.way.append([v[0], k, true])
+		side.way.append([1.0, lock])
+		_gp._tech_grips(st, role, side.way + [[1.0, side.finish]])
+		for e: Array in side.way + [[1.0, side.finish]]:
+			(e[1] as GrapplePoses.GKey).grip_mask = d.grips
+		_sides[id][role] = side
 
 
 func _key(hk: GrapplePoses.GKey, d: Dictionary, grips: Vector2) -> GrapplePoses.GKey:
@@ -223,43 +255,62 @@ static func _own(st: StringName, role: StringName, p: Vector3) -> Vector3:
 func apply(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) -> void:
 	var dt := clampf(t - _t, 0.0, 0.1)
 	_t = t
-	if not _sides.has(a.grapple):
+	var wanted := a.sub
+	var mine := a.sub_mine
+	if a.grapple != _state:
+		# The standing guillotine comes down with the lock on (GrapplePoses._pull_down).
+		weight = 1.0 if _state == &"takedown" and pulled and a.grapple == &"guard" else 0.0
+		_state = a.grapple
+		_id = wanted if weight > 0.0 else &""
+		_mine = mine
+	if not GrapplePoses.is_ground(_state):
 		weight = 0.0
 		_tap_t0 = -1.0
 		_tap_w = 0.0
-		_state = a.grapple
 		return
-	if a.grapple != _state:
-		_state = a.grapple
-		weight = 0.0
-	var st := a.grapple
-	var role := a.grapple_role
-	var mine := GrappleData.sub_role(st) == role
 	var since := _since_tap(a, t)
 	var holding := a.tapped and since < GrapplePoses.TAP_HOLD
-	var act := a.grapple_action if mine else a.opp_grapple_action
 	var goal := 0.0
-	if holding or act == &"choking":
-		goal = 1.0
-	elif act == &"choke_sink":
-		var at := a.grapple_action_time if mine else a.opp_grapple_action_time
-		var al := a.grapple_action_len if mine else a.opp_grapple_action_len
-		goal = clampf(at / maxf(al, 0.01) / LOCKED_AT, 0.0, 1.0)
-	if not mine and a.grapple_action != &"" and a.grapple_action != &"hand_fight":
-		goal = 0.0  # busy with a move of his own
-	weight = move_toward(weight, goal, dt * (FOLLOW if goal > weight else 1.0 / LET_GO))
-	_tap_w += ((1.0 if holding and not mine else 0.0) - _tap_w) * (1.0 - exp(-TAP_RATE * dt))
+	if _sides.has(wanted) and GrappleData.sub_state(wanted) == _state:
+		var act := a.grapple_action if mine else a.opp_grapple_action
+		if holding or act == &"choking":
+			goal = 1.0
+		elif act == &"choke_sink":
+			var at := a.grapple_action_time if mine else a.opp_grapple_action_time
+			var al := a.grapple_action_len if mine else a.opp_grapple_action_len
+			goal = clampf(at / maxf(al, 0.01) / LOCKED_AT, 0.0, 1.0)
+		if not mine and a.grapple_action != &"" and a.grapple_action != &"hand_fight":
+			goal = 0.0  # busy with a move of his own
+	var back := 1.0 / LET_GO
+	if SubmissionKeys.KEYS.has(_id):
+		back = 1.0 / LET_GO_FAR
+	if goal > 0.0 and (wanted != _id or mine != _mine):
+		if weight > 0.0:
+			# Still on the way out of another one.
+			goal = 0.0
+			back = 1.0 / LET_GO
+		else:
+			_id = wanted
+			_mine = mine
+	weight = move_toward(weight, goal, dt * (FOLLOW if goal > weight else back))
+	_tap_w += ((1.0 if holding and not _mine else 0.0) - _tap_w) * (1.0 - exp(-TAP_RATE * dt))
+	if not _sides.has(_id):
+		return
+	var role := a.grapple_role
 	if weight > 0.0:
-		_add(a, out, st, role, mine, t)
-	if not mine:
+		_add(a, out, _state, role, _mine, t)
+	if not _mine:
 		if _tap_w > 0.002:
-			_tap(out, xf, st, role, t)
+			_tap(out, xf, _state, role, t)
 		if role == &"top" and since > GrapplePoses.TAP_HOLD:
-			_sit_back(out, GrapplePoses._smooth((since - GrapplePoses.TAP_HOLD - 0.25) / 0.9))
+			_sit_back(out, GrapplePoses._smooth((since - GrapplePoses.TAP_HOLD - 0.25) / 0.9), _rest)
+		elif role == &"bottom" and _state == &"guard" and since > FEET_DOWN:
+			# The winner gets up from between his legs: he sets his feet down.
+			_sit_back(out, GrapplePoses._smooth((since - FEET_DOWN) / 0.8), _gp.hold[&"mount"][&"bottom"])
 
 
 func _add(a: CombatAnimState, out: FighterPose, st: StringName, role: StringName, mine: bool, t: float) -> void:
-	var side: Moves = _sides[st][role]
+	var side: Moves = _sides[_id][role]
 	var hk: GrapplePoses.GKey = _gp.hold[st][role]
 	var x := Transform3D(hk.root, Vector3.ZERO)
 	_b.assign(hk.pose)
@@ -293,19 +344,19 @@ func _add(a: CombatAnimState, out: FighterPose, st: StringName, role: StringName
 
 ## The free hand slaps the other one (or the mat) for as long as the hold is on.
 func _tap(out: FighterPose, xf: Transform3D, st: StringName, role: StringName, t: float) -> void:
-	var d: Array = TAPS[st]
+	var d: Array = TAPS[_id]
 	var s: int = d[1]
 	var at := _own(st, role, (d[2] as Vector3) + (d[3] as Vector3) * absf(sin(t * TAU * 2.0)))
 	var ch := FighterPose.HAND_L + s
 	out.v[ch] = out.v[ch].lerp(xf.affine_inverse() * at, _tap_w)
 
 
-func _sit_back(out: FighterPose, w: float) -> void:
+func _sit_back(out: FighterPose, w: float, to: GrapplePoses.GKey) -> void:
 	if w <= 0.0:
 		return
 	_c.assign(out)
-	var x := Transform3D(_rest.root, Vector3.ZERO)
-	_gp._blend_poses(out, _c, x, _rest.pose, x, w)
+	var x := Transform3D(to.root, Vector3.ZERO)
+	_gp._blend_poses(out, _c, x, to.pose, x, w)
 
 
 func _since_tap(a: CombatAnimState, t: float) -> float:

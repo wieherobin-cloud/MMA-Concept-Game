@@ -215,7 +215,7 @@ func primary_sound(e: CombatEvent) -> StringName:
 			return &"body_fall"
 		&"sweep":
 			return &"body_fall"
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"standup", &"choke", &"held", &"turn":
+		&"clinch", &"clinch_break", &"sprawl", &"neck", &"stuffed", &"position", &"standup", &"choke", &"held", &"turn":
 			return &"scramble"
 		&"denied":
 			return &"block_glove"

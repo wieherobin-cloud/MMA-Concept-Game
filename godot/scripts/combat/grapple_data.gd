@@ -276,7 +276,7 @@ const CLINCH_BLOCK_MUL := 0.3
 const COVER_THRESHOLD := 0.5
 
 # --- Submissions (docs/aufgabegriffe.md) ------------------------------------------
-## One submission per position, so the state alone says which one is on and who applies it.
+## The first submission of a position (SUBS, by state) and the others (MORE_SUBS, by id).
 ## - role: who applies it; name: as shown at the end of the fight
 ## - sink: added to the chance to lock it (sink_chance)
 ## - rate: progress and what a press of the defence takes back x this (the choke from the back is the
@@ -289,6 +289,25 @@ const SUBS := {
 	&"mount": { id = &"arm_triangle", role = &"top", name = "Arm triangle", sink = -0.1, rate = 1.15, time = 1.4, recover = 0.6 },
 	&"guard": { id = &"guillotine", role = &"bottom", name = "Guillotine", sink = -0.15, rate = 1.25, time = 1.4, recover = 0.6 },
 }
+
+## - side: pressed with this direction, where the same button has a first one already
+const MORE_SUBS := {
+	&"armbar": { id = &"armbar", state = &"mount", role = &"top", side = RIGHT, name = "Armbar", sink = -0.2, rate = 1.6, time = 2.2, recover = 1.1 },
+	&"triangle": { id = &"triangle", state = &"guard", role = &"bottom", side = RIGHT, name = "Triangle", sink = -0.15, rate = 1.15, time = 2.0, recover = 0.9 },
+	&"ankle_lock": { id = &"ankle_lock", state = &"guard", role = &"top", side = &"", name = "Ankle lock", sink = -0.2, rate = 1.45, time = 2.15, recover = 1.0 },
+}
+
+# The standing guillotine: the answer to a shot (advance while the shooter comes in, or once he is
+# stuffed). It locks at once or not at all; then both go down into the guard, he with his head caught.
+## Centre distance for it, and what it costs to try while the shot is still coming.
+const NECK_RANGE := 1.0
+const NECK_EARLY := 0.25
+const NECK_BONUS := 0.05
+const NECK_COST := 6.0
+const NECK_MISS_TIME := 0.5
+## A press during the own sprawl waits this long for the shooter to be stuffed.
+const NECK_WAIT := 0.45
+const PULL_TIME := 1.25
 
 # The numbers below started as the rear-naked choke's and hold for all of them.
 const NO_SUB := {}
@@ -327,6 +346,8 @@ const CHOKE_BREAK_COST := 10.0
 # --- Fight end / layout ---------------------------------------------------------
 ## After a finish in a grapple state, the winner stands up after this long.
 const POST_FIGHT_STANDUP_DELAY := 1.5
+## Longer after a submission that has left the position: he has to untangle his legs first.
+const POST_FIGHT_UNTANGLE := 0.7
 ## ...and takes his time (STANDUP_TIME is for two fighters getting up into the next exchange).
 const POST_FIGHT_STANDUP_TIME := 1.3
 ## Distance (m) the winner stands from the loser after a finish on the ground.
@@ -364,22 +385,43 @@ static func swing_way(x: float) -> float:
 	return 0.35 * v + 0.65 * v * v * (3.0 - 2.0 * v)
 
 
-## Submission of fighter `role` in `state`, {} for none.
-static func sub_of(state: StringName, role: StringName) -> Dictionary:
+## Submission fighter `role` reaches for in `state` with the direction `dir`, {} for none.
+static func sub_of(state: StringName, role: StringName, dir: StringName = &"") -> Dictionary:
+	for id: StringName in MORE_SUBS:
+		var m: Dictionary = MORE_SUBS[id]
+		if m.state == state and m.role == role and (m.side == &"" or m.side == dir):
+			return m
 	var d: Dictionary = SUBS.get(state, NO_SUB)
 	return d if not d.is_empty() and d.role == role else NO_SUB
 
 
-## Role that applies the submission of `state`, &"" where there is none.
+static func sub_by_id(id: StringName) -> Dictionary:
+	if MORE_SUBS.has(id):
+		return MORE_SUBS[id]
+	for st: StringName in SUBS:
+		if SUBS[st].id == id:
+			return SUBS[st]
+	return NO_SUB
+
+
+## Position a submission belongs to, &"" if unknown.
+static func sub_state(id: StringName) -> StringName:
+	if MORE_SUBS.has(id):
+		return MORE_SUBS[id].state
+	for st: StringName in SUBS:
+		if SUBS[st].id == id:
+			return st
+	return &""
+
+
+## Role that applies the first submission of `state`, &"" where there is none.
 static func sub_role(state: StringName) -> StringName:
 	return SUBS[state].role if SUBS.has(state) else &""
 
 
 static func sub_name(id: StringName) -> String:
-	for st: StringName in SUBS:
-		if SUBS[st].id == id:
-			return SUBS[st].name
-	return "Submission"
+	var d := sub_by_id(id)
+	return d.name if not d.is_empty() else "Submission"
 
 
 static func is_ground_state(state: StringName) -> bool:

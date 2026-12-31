@@ -55,7 +55,7 @@ A third one, `grapple_pace` (1.0), only lets the AI work slower on lower levels.
 | --- | --- | --- | --- | --- | --- | --- |
 | `&"clinch"` | E | Num / | tie up (clinch attempt) | break the clinch | stand up (disengage) | get up (guard only) |
 | `&"takedown"` | F | Num * | shoot a takedown; while the opponent shoots: **sprawl** | trip takedown | – | sweep (guard, half guard) |
-| `&"advance"` | G (+ A / D for the side) | Num - (+ ← / →) | follow up on a downed opponent (dive on top) | – | advance position; on the back: start the choke | escape one rung; from the guard: guillotine; while being choked: fight the hands (each press) |
+| `&"advance"` | G (+ A / D for the side) | Num - (+ ← / →) | follow up on a downed opponent (dive on top) | – | advance position; on the back: start the choke | escape one rung; from the guard: guillotine (+ right: triangle); while being choked: fight the hands (each press) |
 
 On the pad the right stick does it: ← / → is a transition to that side (rolled on to the other
 side = two in a row), ↑ gets up or stands up, ↓ sweeps. Blocking a direction is block (Space /
@@ -184,7 +184,7 @@ recovering.
 - **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount, or in the clinch the elbow of a striker or wrestler who presses his man against the fence. Punches, up-punches and everything that lands on the cover are too light for it.
 - **Referee stoppage on the ground:** a hit counts toward `ground_hurt` if it does at least `GROUND_TKO_DAMAGE` (4), the defender does not cover up, and he is helpless: daze ≥ the knockdown threshold, or (head hits) head health at 0. At 3 such hits, none more than 3 s after the last and without the bottom improving position, the referee stops the fight: `&"tko"`.
 
-**Submissions** (`GrappleData.SUBS`, one per position; rules, numbers and measurements in [`aufgabegriffe.md`](aufgabegriffe.md)): `&"takedown"` by top in `&"back"` (rear-naked choke), `&"side_control"` (americana) and `&"mount"` (arm triangle), `&"advance"` by the bottom in `&"guard"` (guillotine). `choker()` is the index of the fighter who applies it, `sub` its id. All run like the rear-naked choke below, with their own chance, speed and length of the reach.
+**Submissions** (`GrappleData.SUBS`, first one per position, and `MORE_SUBS` by direction; rules, numbers and measurements in [`aufgabegriffe.md`](aufgabegriffe.md)): `&"takedown"` by top in `&"back"` (rear-naked choke), `&"side_control"` (americana) and `&"mount"` (arm triangle), `&"advance"` by the bottom in `&"guard"` (guillotine). `choker()` is the index of the fighter who applies it, `sub` its id. All run like the rear-naked choke below, with their own chance, speed and length of the reach.
 
 **Rear-naked choke** (`&"advance"` or `&"takedown"` by top in `&"back"`):
 1. **Sink in:** action `&"choke_sink"` for `0.6 × (1.3 - 0.5 × att(submission_attack))` s (BJJ 0.49 s, wrestler 0.59 s). Roll `0.5 + (att(submission_attack) - opp.att(submission_defense)) * 0.8 + (att(submission_attack) - 0.5) * 0.4`, −0.2 if the bottom held block during the sink.
@@ -293,7 +293,8 @@ The existing fields keep working:
 | `&"position"` | the new state (advance or escape) |
 | `&"sweep"` | the new state |
 | `&"standup"` | `&""` (referee: attacker = -1) |
-| `&"choke"` | the submission: `&"rnc"`, `&"americana"`, `&"arm_triangle"`, `&"guillotine"` (locked) |
+| `&"choke"` | the submission: `&"rnc"`, `&"americana"`, `&"arm_triangle"`, `&"guillotine"`, `&"armbar"`, `&"triangle"`, `&"ankle_lock"` (locked) |
+| `&"neck"` | `&"guillotine"`: the shooter's head is caught, both go down (attacker = the one who was shot at) |
 | `&"choke_escape"` | the submission (attacker = the defender who escaped) |
 | `&"submission"` | the submission (fight over) |
 

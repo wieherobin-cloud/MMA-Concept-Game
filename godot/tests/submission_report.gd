@@ -7,7 +7,8 @@ extends SceneTree
 ## The seeds are the same in every run, so two versions can be compared.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"striker", &"bjj"], [&"wrestler", &"bjj"]]
-const POSITIONS: Array[StringName] = [&"back", &"side_control", &"mount", &"guard"]
+## "neck": the guillotine that began standing, against a shot.
+const SUBS: Array[StringName] = [&"rnc", &"americana", &"arm_triangle", &"armbar", &"guillotine", &"triangle", &"ankle_lock", &"neck"]
 const LIMIT := 180.0
 
 
@@ -49,24 +50,29 @@ func _fight(t: Dictionary, pair: Array, level: int, k: int) -> void:
 	var first := k % 2  # both corners
 	var d := AIDuel.new(pair[first], level, pair[1 - first], level, 100 + k)
 	var g := d.combat.grapple
-	var was: StringName = &""
+	var id: StringName = &""
 	var locked := false
 	var since := 0.0
 	var tried := [false, false]
+	var before: StringName = &""
 	while not d.combat.fight_over and d.time < LIMIT:
-		was = g.state
+		before = g.state
 		d.step()
+		if g.state == &"takedown" and before == &"" and g.action_of(1 - g.top) == &"pull":
+			_add(t, "neck tried")
 		for i in 2:
 			var now := g.action_of(i) == &"choke_sink"
 			if now and not tried[i]:
-				_add(t, "%s tried" % g.state)
+				_add(t, "%s tried" % (d.a if i == 0 else d.b).combat.g_sub)
 			tried[i] = now
 		if g.choke_active and not locked:
 			since = d.time
-			_add(t, "%s locked" % g.state)
+			id = &"neck" if before == &"takedown" else g.sub
+			_add(t, "%s locked" % id)
 		if locked and not g.choke_active or d.combat.fight_over and d.combat.method == &"submission":
-			_add(t, "%s %s" % [was, "taps" if d.combat.fight_over and d.combat.method == &"submission" else "broken"])
-			_add(t, "%s %s" % [was, "tap_s" if d.combat.fight_over and d.combat.method == &"submission" else "broken_s"], d.time - since)
+			var how := "tap" if d.combat.fight_over and d.combat.method == &"submission" else "broken"
+			_add(t, "%s %s" % [id, how])
+			_add(t, "%s %s_s" % [id, how], d.time - since)
 		locked = g.choke_active
 	_add(t, "fights")
 	_add(t, "seconds", d.time)
@@ -105,9 +111,9 @@ func _tables(files: PackedStringArray) -> void:
 			continue
 		var t: Dictionary = rows[key]
 		var n: float = maxf(1.0, t.get("fights", 0.0)) / 100.0
-		for st in POSITIONS:
+		for st in SUBS:
 			var br: float = t.get("%s broken" % st, 0.0)
-			var tp: float = t.get("%s taps" % st, 0.0)
+			var tp: float = t.get("%s tap" % st, 0.0)
 			print("  %-7s %-13s %5.1f %5.1f %5.1f %5.1f   %4.1fs %4.1fs" % [key.get_slice(" ", 0), String(st),
 				t.get("%s tried" % st, 0.0) / n, t.get("%s locked" % st, 0.0) / n, br / n, tp / n,
 				t.get("%s broken_s" % st, 0.0) / maxf(1.0, br), t.get("%s tap_s" % st, 0.0) / maxf(1.0, tp)])

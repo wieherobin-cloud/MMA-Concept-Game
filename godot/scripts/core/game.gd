@@ -628,6 +628,8 @@ func _on_combat_event(e: CombatEvent) -> void:
 	var att := red if e.attacker == 0 else blue
 	var dfd := blue if e.attacker == 0 else red
 	var att_color := FightBanner.RED if e.attacker == 0 else FightBanner.BLUE
+	if e.type == &"hit" or e.type == &"blocked":
+		dfd.marks.on_hit(e, dfd.combat)
 	match e.type:
 		&"hit":
 			combat_stats.hits += 1
@@ -659,7 +661,7 @@ func _on_combat_event(e: CombatEvent) -> void:
 			banner.show_callout("KNOCKDOWN", "%s is down%s" % [_short_name(dfd), "" if n < 2 else " for the %s time" % ["", "first", "second"][n]], att_color)
 			camera.shake(1.0)
 			_crowd_hype = 1.0
-		&"clinch", &"clinch_break", &"sprawl", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held", &"turn":
+		&"clinch", &"clinch_break", &"sprawl", &"neck", &"stuffed", &"position", &"sweep", &"standup", &"choke_escape", &"held", &"turn":
 			hud.show_combat_event(e, att.corner if e.attacker >= 0 else &"")
 		&"cage":
 			hud.show_combat_event(e, att.corner)
