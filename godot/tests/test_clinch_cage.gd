@@ -452,7 +452,7 @@ func _last_one(f: Duel, hitter: TestCombatant, victim: TestCombatant, id: String
 
 ## Whoever knocks him out of the clinch lets go: half a step back, not one jump, and he does not stand in him.
 func test_the_winner_lets_go_and_steps_back() -> void:
-	for pressed in [false, true]:
+	for pressed: bool in [false, true]:
 		var f := _pinned() if pressed else _clinch()
 		f.a.commands.push = Vector2.ZERO
 		_last_one(f, f.a, f.b, &"elbow")
