@@ -188,7 +188,8 @@ var won: bool = false
 var celebrate_timer: float = 0.0
 ## Lost the fight (render only, never read by the simulation): CombatAnimState.lost.
 var lost: bool = false
-## Rests in the corner between two rounds (render only): the same tired pose.
+## The fight is not on (render only): from the bell to the next round and after the last bell he
+## walks and stands at ease (CombatAnimState.at_ease).
 var resting: bool = false
 ## Animation values refreshed every step by DamageSystem.step (need health).
 ## Rocked this step (DamageSystem.is_rocked), for code that has no health at hand.
@@ -525,4 +526,5 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	else:
 		out.ground_hurt = 0.0
 	out.celebrate = clampf((celebrate_timer - DamageSystem.CELEBRATE_DELAY) / DamageSystem.CELEBRATE_RAMP, 0.0, 1.0) if won else 0.0
-	out.lost = 1.0 if lost or resting else 0.0
+	out.lost = 1.0 if lost else 0.0
+	out.at_ease = 1.0 if lost or resting else 0.0

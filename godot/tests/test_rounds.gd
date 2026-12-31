@@ -481,7 +481,7 @@ func test_bell_breaks_off_strikes_at_a_downed_fighter() -> void:
 		assert_eq(f.rounds.event, FightManager.BELL, what)
 		f.log.clear()
 		var head := f.b.health.head
-		assert_true(f.until(FightManager.BREAK, 8.0), "%s: off to the corners" % what)
+		assert_true(f.until(FightManager.BREAK, 9.0), "%s: off to the corners" % what)
 		assert_eq(f.log, [&"break"] as Array[StringName], "%s: nothing lands any more" % what)
 		assert_eq(f.b.health.head, head, what)
 		assert_false(f.sys.fight_over, what)
