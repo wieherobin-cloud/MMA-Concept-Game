@@ -421,7 +421,7 @@ func _build_stands() -> void:
 	var led := _led_surface
 	var along := 0.0
 	var seg_led := 96
-	for spec in [[STANDS_START - 0.16, -PLATFORM_HEIGHT + 0.25, -PLATFORM_HEIGHT + 1.05],
+	for spec: Array in [[STANDS_START - 0.16, -PLATFORM_HEIGHT + 0.25, -PLATFORM_HEIGHT + 1.05],
 			[r_up - 0.01, _lower_row_height(LOWER_ROWS - 1) + 0.9, _lower_row_height(LOWER_ROWS - 1) + 2.3]]:
 		var r: float = spec[0]
 		var y0: float = spec[1]
@@ -447,12 +447,12 @@ func _build_stands() -> void:
 		for i in LOWER_ROWS:
 			var r := STANDS_START + i * ROW_DEPTH - 0.01
 			var y := _lower_row_height(i) - 0.06
-			for s in [-1.0, 1.0]:
+			for s: float in [-1.0, 1.0]:
 				step_xf.append(Transform3D(Basis(t, Vector3.UP, d).scaled_local(Vector3(0.12, 0.025, 0.02)), d * r + t * (s * AISLE_HALF_WIDTH) + Vector3(0, y, 0)))
 		for j in UPPER_ROWS:
 			var r := r_up + j * ROW_DEPTH - 0.01
 			var y := _upper_row_height(j) - 0.06
-			for s in [-1.0, 1.0]:
+			for s: float in [-1.0, 1.0]:
 				step_xf.append(Transform3D(Basis(t, Vector3.UP, d).scaled_local(Vector3(0.12, 0.025, 0.02)), d * r + t * (s * AISLE_HALF_WIDTH) + Vector3(0, y, 0)))
 	_multimesh(BoxMesh.new(), step_xf, _emissive_material(Color(1.0, 0.75, 0.45), 4.0), false, "StepLights")
 
@@ -572,7 +572,7 @@ func _build_rig() -> void:
 	# Two inner cross beams.
 	sides.append([Vector3(-s, h, 0), Vector3(s, h, 0)])
 	sides.append([Vector3(0, h, -s), Vector3(0, h, s)])
-	for sd in sides:
+	for sd: Array in sides:
 		var a: Vector3 = sd[0]
 		var b: Vector3 = sd[1]
 		var dir := (b - a).normalized()
@@ -587,7 +587,7 @@ func _build_rig() -> void:
 		for k in n:
 			var p0 := a + dir * (k * depth)
 			var p1 := a + dir * ((k + 1) * depth)
-			for sgn in [-1.0, 1.0]:
+			for sgn: float in [-1.0, 1.0]:
 				var side_o: Vector3 = perp * depth * 0.5 * sgn
 				var up0 := Vector3.UP * depth * 0.5 * (1.0 if k % 2 == 0 else -1.0)
 				beams.append(ArenaGeometry.beam_xform(p0 + side_o + up0, p1 + side_o - up0, 0.02))
@@ -608,8 +608,8 @@ func _build_rig() -> void:
 			var p := a.lerp(b, (k + 0.5) / per_side) + Vector3(0, -depth * 0.5 - 0.25, 0)
 			var aim := (Vector3(p.x * 0.15, 0.5, p.z * 0.15) - p).normalized()
 			_add_fixture(cans, lenses, p, aim)
-	for x in [-2.4, 2.4]:
-		for z in [-2.4, 2.4]:
+	for x: float in [-2.4, 2.4]:
+		for z: float in [-2.4, 2.4]:
 			var p := Vector3(x, h - depth * 0.5 - 0.25, z)
 			_add_fixture(cans, lenses, p, Vector3.DOWN)
 	var can_mesh := CylinderMesh.new()
@@ -639,7 +639,7 @@ func _table_specs() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var r := (CAGE_INRADIUS + APRON_WIDTH) / cos(PI / 8.0) + 1.35
 	# Three judges' tables on alternate sides + a longer press/commentary table.
-	for a in [PI * 0.5, PI * 1.0, PI * 1.5]:
+	for a: float in [PI * 0.5, PI * 1.0, PI * 1.5]:
 		out.append({ "centre": Vector3(sin(a) * r, -PLATFORM_HEIGHT, cos(a) * r), "len": 1.8, "seats": 2 })
 	out.append({ "centre": Vector3(sin(PI * 0.25) * (r + 0.3), -PLATFORM_HEIGHT, cos(PI * 0.25) * (r + 0.3)), "len": 3.4, "seats": 4 })
 	return out
@@ -671,7 +671,7 @@ func _build_props() -> void:
 	# Steps up to the apron at the two gates.
 	var mat_r := (CAGE_INRADIUS + APRON_WIDTH) / cos(PI / 8.0)
 	var inr := mat_r * cos(PI / 8.0)
-	for a in [PI * 0.75, PI * 1.75]:
+	for a: float in [PI * 0.75, PI * 1.75]:
 		var d := Vector3(sin(a), 0, cos(a))
 		var t := Vector3(cos(a), 0, -sin(a))
 		var b := Basis(t, Vector3.UP, d)
@@ -771,18 +771,22 @@ func _update_occlusion() -> void:
 		return
 	var focus: Vector3
 	var half_w := 2.2
+	var half_h := 1.5
 	if cam is CameraController:
 		var cc := cam as CameraController
 		focus = cc.focus_point()
 		half_w = cc.focus_half_width()
+		half_h = cc.focus_half_height()
 	else:
 		focus = cam.global_position - cam.global_basis.z * 7.0
 	var enabled := 1.0 if occlusion_fade_enabled else 0.0
 	_cage_mat.set_shader_parameter(&"occ_focus", focus)
 	_cage_mat.set_shader_parameter(&"occ_half_width", half_w)
+	_cage_mat.set_shader_parameter(&"occ_half_height", half_h)
 	_cage_mat.set_shader_parameter(&"occ_enabled", enabled)
 	_fence_mat.set_shader_parameter(&"occ_focus", focus)
 	_fence_mat.set_shader_parameter(&"occ_half_width", half_w)
+	_fence_mat.set_shader_parameter(&"occ_half_height", half_h)
 	_fence_mat.set_shader_parameter(&"occ_enabled", enabled)
 
 

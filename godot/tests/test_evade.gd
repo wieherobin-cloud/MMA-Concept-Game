@@ -195,6 +195,23 @@ func test_hitstop_grows_with_damage() -> void:
 	assert_lt(heavy, 8)
 
 
+## The tremble of a hit is only worth something where the player sees it: sideways in the picture,
+## along the mat, first away from the striker, more after a hard hit and dying away.
+func test_hit_tremble_runs_across_the_picture() -> void:
+	var tilted_camera := Basis.from_euler(Vector3(-0.3, 0.7, 0.05))
+	var right := tilted_camera.x
+	var view := Vector3(tilted_camera.z.x, 0.0, tilted_camera.z.z).normalized()
+	for away: Vector3 in [right, -right]:
+		var first := Game.tremble(7, 0.0, right, away)
+		assert_gt(first.dot(away), 0.01, "a hard hit knocks him away by more than a centimetre")
+		assert_lt(first.length(), 0.02, "and not like in a cartoon")
+		assert_near(first.y, 0.0, 1e-6, "feet stay on the mat")
+		assert_near(first.dot(view), 0.0, 1e-3, "nothing of it is lost towards the camera")
+		assert_lt(Game.tremble(1, 0.0, right, away).length(), first.length() * 0.3, "a tap or the end of the freeze")
+	var back := Game.tremble(7, PI / Game.HITSTOP_TREMBLE_RATE, right, right)
+	assert_lt(back.dot(right), 0.0, "it swings back")
+
+
 ## The drawn head must be where the hurt volume says it is.
 func test_drawn_head_follows_the_volume() -> void:
 	var v := FighterVisual.new()

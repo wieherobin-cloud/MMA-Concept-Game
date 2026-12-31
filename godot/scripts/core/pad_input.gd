@@ -164,6 +164,8 @@ func poll_raw(lx: float, ly: float, rx: float, ry: float, l2: float, r2: float, 
 			_flick_armed = false
 			if absf(ry) >= absf(rx):
 				grapple = &"clinch" if ry < 0.0 else &"takedown"
+				if grapple == &"takedown" and absf(lx) >= DENY_ON:
+					grapple_dir = _direction(lx, 0.0)
 			else:
 				grapple = &"advance"
 				grapple_dir = _direction(rx, 0.0)

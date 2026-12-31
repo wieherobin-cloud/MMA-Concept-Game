@@ -257,7 +257,7 @@ static func grapple_cases() -> Array[Dictionary]:
 		out.append({ st = &"", role = &"", act = id, len = free_actions[id] })
 	for role: StringName in [&"control", &"held"]:
 		out.append({ st = &"clinch", role = role, prev = &"" })
-		for id: StringName in [&"knee", &"short_punch", &"break", &"trip", &"sprawl"]:
+		for id: StringName in [&"knee", &"short_punch", &"c_elbow", &"break", &"trip", &"sprawl"]:
 			out.append({ st = &"clinch", role = role, act = id, len = 0.5, block = 0.5 })
 	for role: StringName in [&"top", &"bottom"]:
 		out.append({ st = &"takedown", role = role, prev = &"" })
@@ -520,3 +520,50 @@ func test_ground_poses_have_the_hips_over_the_root() -> void:
 				assert_lt(head.z, -0.45, "%s bottom: head behind the hips (z %.2f)" % [st, head.z])
 				assert_lt(head.y, 0.45, "%s bottom: head low (y %.2f)" % [st, head.y])
 			v.free()
+
+
+## Shorts and glove straps have the colour of the corner, whoever stands in it.
+func test_shorts_follow_the_corner() -> void:
+	for id: StringName in FighterAttributes.ARCHETYPES:
+		var shown := {}
+		for corner: StringName in [&"red", &"blue"]:
+			var f := Fighter.new()
+			(Engine.get_main_loop() as SceneTree).root.add_child(f)
+			f.setup(FighterAttributes.for_corner(id, corner, &"nobody"), corner)
+			var gear := _gear(f.visual)
+			assert_eq(gear.get_shader_parameter("recolor"), 1.0, "%s in the %s corner is recoloured" % [id, corner])
+			assert_eq(gear.get_shader_parameter("second"), 0.0, "%s keeps the own outfit" % id)
+			assert_eq(gear.get_shader_parameter("paint_color"), FighterVisual.PAINT[id], "%s main colour" % id)
+			shown[corner] = gear.get_shader_parameter("corner_color")
+			f.free()
+		assert_gt(shown[&"red"].x, 4.0 * shown[&"red"].z, "%s: red in the red corner" % id)
+		assert_gt(shown[&"blue"].z, 4.0 * shown[&"blue"].x, "%s: blue in the blue corner" % id)
+
+
+## The same fighter in both corners: the blue one has another name, hair and outfit, the same
+## attributes, and the shared table is not changed.
+func test_mirror_match_is_told_apart() -> void:
+	for id: StringName in FighterAttributes.ARCHETYPES:
+		var before := FighterAttributes.ARCHETYPES[id].duplicate(true) as Dictionary
+		var red := FighterAttributes.for_corner(id, &"red", id)
+		var blue := FighterAttributes.for_corner(id, &"blue", id)
+		assert_eq(red, before, "%s in the red corner is the original" % id)
+		assert_true(red.name != blue.name, "%s: two names" % id)
+		assert_le(String(blue.name).length(), String(red.name).length(), "%s: the name fits the plate" % id)
+		assert_true(red.appearance.hair != blue.appearance.hair, "%s: two hair colours" % id)
+		assert_eq(blue.attributes, red.attributes, "%s: same strength" % id)
+		assert_eq(blue.appearance.height, red.appearance.height, "%s: same height" % id)
+		var f := Fighter.new()
+		(Engine.get_main_loop() as SceneTree).root.add_child(f)
+		f.setup(blue, &"blue")
+		assert_eq(_gear(f.visual).get_shader_parameter("second"), 1.0, "%s: second outfit" % id)
+		f.free()
+		assert_eq(FighterAttributes.ARCHETYPES[id], before, "%s: the table is unchanged" % id)
+
+
+static func _gear(v: FighterVisual) -> ShaderMaterial:
+	for mi: MeshInstance3D in v.skeleton.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_material(s).resource_name == "Gear":
+				return mi.get_surface_override_material(s) as ShaderMaterial
+	return null
