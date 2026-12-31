@@ -432,3 +432,72 @@ func test_a_better_wrestler_takes_the_legs_more_often() -> void:
 	assert_gt(v[1], v[2] + 0.1)
 	assert_gt(v[1], 0.4)
 	assert_lt(v[1], 0.75)
+
+
+# --- Down out of the clinch -------------------------------------------------------------
+
+## The next clean hit of `hitter` knocks the other one out, whatever the strike.
+func _last_one(f: Duel, hitter: TestCombatant, victim: TestCombatant, id: StringName) -> void:
+	hitter.attributes = hitter.attributes.duplicate()
+	hitter.attributes.punch_power = 400.0
+	victim.combat.daze = DamageSystem.KO
+	victim.combat.daze_delay = 2.0
+	hitter.commands.strike = id
+	for i in 60:
+		if victim.combat.ko:
+			break
+		_step(f)
+	assert_true(victim.combat.ko, "%s knocks him out" % id)
+
+
+## Whoever knocks him out of the clinch lets go: half a step back, not one jump, and he does not stand in him.
+func test_the_winner_lets_go_and_steps_back() -> void:
+	for pressed in [false, true]:
+		var f := _pinned() if pressed else _clinch()
+		f.a.commands.push = Vector2.ZERO
+		_last_one(f, f.a, f.b, &"elbow")
+		var from := f.b.movement
+		var at := Vector2(from.x, from.z)
+		f.jump = 0.0
+		_run(f, 0.6)
+		assert_eq(f.g.state, &"", "the clinch is over")
+		assert_eq(f.b.combat.fall_kind, &"back")
+		assert_gt(_dist(f), 1.0, "clear of him (at the fence: %s)" % pressed)
+		assert_lt(f.jump, 0.09, "step by step (at the fence: %s)" % pressed)
+		assert_lt(at.distance_to(Vector2(from.x, from.z)), 0.1, "he falls where he stood")
+
+
+## Whoever still holds the direction he pushed in does not walk into the man he knocked out; as soon as he
+## lets go of it he can walk again.
+func test_the_held_direction_does_not_walk_him_into_the_body() -> void:
+	var f := _pinned()
+	f.a.intent.x = 0.0
+	f.a.intent.z = 1.0
+	_last_one(f, f.a, f.b, &"elbow")
+	_run(f, 2.0)
+	assert_gt(_dist(f), 1.0, "still clear of him")
+	f.a.intent.z = 0.0
+	_step(f)
+	f.a.intent.z = 1.0
+	_run(f, 1.0)
+	assert_lt(_dist(f), 0.8, "walks again")
+
+
+## On his knee at the legs he goes down forward, to the side his head is on, and the one with his back to
+## the fence gets out to the other side.
+func test_knocked_out_at_the_legs_he_goes_down_forward() -> void:
+	for dir: StringName in [&"left", &"right"]:
+		var f := _pinned()
+		_legs(f, dir)
+		_run(f, 0.4)
+		assert_eq(f.a.combat.g_action, &"legs", "at his legs")
+		var m := f.b.movement
+		var from := Vector2(m.x, m.z)
+		var right := Vector2(-cos(f.a.movement.yaw), sin(f.a.movement.yaw))
+		_last_one(f, f.b, f.a, &"elbow")
+		_run(f, 0.6)
+		assert_eq(f.a.combat.fall_kind, &"front")
+		var side := 1.0 if dir == &"left" else -1.0
+		assert_gt(f.a.combat.fall_side * side, 0.3, "%s: head to that side" % dir)
+		assert_gt((Vector2(m.x, m.z) - from).dot(right) * side, 0.3, "%s: the other one goes to the other side" % dir)
+		assert_gt(f.farthest_out, FighterMovement.BODY_RADIUS - 0.05, "inside the fence")

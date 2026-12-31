@@ -138,6 +138,10 @@ var _buf_left := PackedFloat64Array([0.0, 0.0])
 var _act_flag: Array[bool] = [false, false]
 var _break_cd := PackedFloat64Array([0.0, 0.0])
 var _sweep_cd := PackedFloat64Array([0.0, 0.0])
+## Since when he has let go of the one he knocked down out of the clinch while he still holds the direction
+## he pushed him in (s; -1: free), and that direction. Until then he does not walk into the falling man.
+var _gone: Array[float] = [-1.0, -1.0]
+var _gone_way: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 ## Start-of-step snapshot: the fighter was shooting (free) / tripping (clinch). Sprawls are
 ## decided from it, so the order in which the two commands are read does not matter.
 var _was_shooting: Array[bool] = [false, false]
@@ -215,6 +219,7 @@ func reset(seed: int) -> void:
 		_clear_action(i)
 		_break_cd[i] = 0.0
 		_sweep_cd[i] = 0.0
+		_gone[i] = -1.0
 		_reset_duel(i)
 
 
@@ -324,6 +329,8 @@ func apply_modifiers(i: int, m: MoveModifiers) -> void:
 		m.speed_mul = 0.0
 		m.accel_mul = 1.0
 		m.can_rotate = false
+	elif _gone[i] >= 0.0:
+		m.speed_mul = 0.0
 
 
 ## A clean standing hit landed on fighter i (CombatSystem). It stuffs a running shoot.
@@ -538,6 +545,8 @@ func pre_step(dt: float, a: Variant, b: Variant) -> void:
 			_break_cd[i] = maxf(0.0, _break_cd[i] - dt)
 		if _sweep_cd[i] > 0.0:
 			_sweep_cd[i] = maxf(0.0, _sweep_cd[i] - dt)
+		if _gone[i] >= 0.0:
+			_step_gone(i, dt)
 		_recover[i] = maxf(0.0, _recover[i] - dt)
 		_counter[i] = maxf(0.0, _counter[i] - dt)
 		_buf_left[i] = maxf(0.0, _buf_left[i] - dt)
@@ -1308,6 +1317,8 @@ func _land_strike(i: int, d: Dictionary) -> void:
 		dm.vx = 0.0
 		dm.vz = 0.0
 		_let_go(am, ds, pinned)
+		_gone[i] = 0.0
+		_gone_way[i] = _wish(i)
 	var e2 := _emit(result, i, d.id)
 	e2.copy_from(e)
 	e2.type = result
@@ -1325,6 +1336,23 @@ func _let_go(m: FighterMovement, down: FighterCombatState, pinned: bool) -> void
 	way = way.limit_length(1.0) * GrappleData.LET_GO
 	m.vx = sin(m.yaw) * way.y + cos(m.yaw) * way.x
 	m.vz = cos(m.yaw) * way.y - sin(m.yaw) * way.x
+
+
+## Free again as soon as he lets go of the direction or takes another one; after a knockdown also after
+## LET_GO_TIME. (Followed step by step: the camera turns with the finish, and a held key with it.)
+func _step_gone(i: int, dt: float) -> void:
+	_gone[i] += dt
+	var way := _wish(i)
+	if way.length() < 0.2 or way.normalized().dot(_gone_way[i].normalized()) < 0.5 \
+			or (_gone[i] > GrappleData.LET_GO_TIME and not fight_over):
+		_gone[i] = -1.0
+	_gone_way[i] = way
+
+
+## Where fighter i wants to walk.
+func _wish(i: int) -> Vector2:
+	var way: MoveIntent = _c[i].intent
+	return Vector2(way.x, way.z)
 
 
 func _impact_point(j: int, zone: StringName) -> Vector3:
