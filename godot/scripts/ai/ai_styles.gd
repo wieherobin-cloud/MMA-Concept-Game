@@ -106,7 +106,8 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ##   deny = multiplier on the level's chance to block a turn)
 ## - top: advance weight per position (back = start the choke), ground and pound weight
 ##   (gnp; elbow / body = share of elbows / body shots), standup = disengage, idle;
-##   deny = multiplier on the level's chance to block the bottom's transitions;
+##   deny / deny_hard = multiplier on the level's chance to block the bottom's transitions (Easy
+##   and Normal / Hard);
 ##   choke_min = stamina needed to start the choke (it drains the top 2/s); finish_back =
 ##   multiplier on mount -> back and on the choke when the opponent is hurt or tired;
 ##   subs = weight of the submission from side control / mount; armbar = share of armbars among
@@ -124,7 +125,7 @@ const STYLES := {
 		dive = 0.5, dive_hard = 0.5, sprawl_mul = 1.4,
 		clinch = { brk = 6.0, trip = 0.0, strike = 1.0, knee = 0.6, elbow = 0.25, idle = 0.5, cage = 0.0, turn = 3.0, grip = 0.0, deny = 0.7 },
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
-			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {}, armbar = 0.0, ankle = 0.0 },
+			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, deny_hard = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {}, armbar = 0.0, ankle = 0.0 },
 		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0, triangle = 0.0, neck = 0.0 },
 		outside = 1.8, outside_hard = 2.0, pressure = false, circle = 0.7, aggression = 1.15, aggression_hard = 2.2,
 		guard_mul = 1.0, block_mul = 1.0, evade_mul = 1.4, stamina_reserve = 18.0,
@@ -154,7 +155,7 @@ const STYLES := {
 		dive = 0.9, dive_hard = 0.9, sprawl_mul = 1.0,
 		clinch = { brk = 0.3, trip = 1.6, strike = 1.2, knee = 0.6, elbow = 0.35, idle = 0.8, cage = 0.85, turn = 3.0, grip = 0.25, deny = 1.0 },
 		top = { guard = 1.6, half_guard = 1.6, side_control = 1.6, mount = 0.4, back = 1.0,
-			gnp = 1.4, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.0, choke_min = 35.0, finish_back = 12.0,
+			gnp = 1.4, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.6, deny_hard = 1.0, choke_min = 35.0, finish_back = 12.0,
 			subs = { &"side_control": 0.35, &"mount": 0.3 }, armbar = 0.2, ankle = 0.0 },
 		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, sub = 0.2, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0, triangle = 0.0, neck = 0.15 },
 		outside = 1.25, outside_hard = 1.25, pressure = true, circle = 0.2, aggression = 0.8, aggression_hard = 0.65,
@@ -183,7 +184,7 @@ const STYLES := {
 		dive = 0.8, dive_hard = 0.8, sprawl_mul = 1.15,
 		clinch = { brk = 0.2, trip = 1.8, strike = 0.8, knee = 0.5, elbow = 0.2, idle = 0.8, cage = 0.6, turn = 2.0, grip = 0.15, deny = 0.9 },
 		top = { guard = 2.5, half_guard = 3.0, side_control = 3.0, mount = 3.0, back = 3.0,
-			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, choke_min = 20.0, finish_back = 1.5,
+			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, deny_hard = 0.95, choke_min = 20.0, finish_back = 1.5,
 			subs = { &"side_control": 0.9, &"mount": 1.0 }, armbar = 0.55, ankle = 0.35 },
 		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 3.2, up_punch = 0.8, sub = 1.0, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0, triangle = 0.5, neck = 0.45 },
 		outside = 1.5, outside_hard = 1.5, pressure = false, circle = 0.45, aggression = 0.85, aggression_hard = 0.85,
