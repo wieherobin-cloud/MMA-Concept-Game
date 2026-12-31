@@ -433,3 +433,13 @@ func test_held_by_the_legs_it_strikes_from_above() -> void:
 		assert_true(cmd.strike in [&"", &"jab", &"elbow"], "no knee: %s" % cmd.strike)
 		hits += int(cmd.strike != &"")
 	assert_gt(hits, 70)
+
+
+func test_the_striker_holds_back_on_easy_only() -> void:
+	for id: StringName in [&"striker", &"wrestler", &"bjj"]:
+		var easy := AIController.new(id, AIStyles.Level.EASY, 1)._style_aggression()
+		var normal := AIController.new(id, AIStyles.Level.NORMAL, 1)._style_aggression()
+		if id == &"striker":
+			assert_lt(easy, normal * 0.9)
+		else:
+			assert_near(easy, normal, 1e-6)
