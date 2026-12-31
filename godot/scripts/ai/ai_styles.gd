@@ -59,7 +59,7 @@ const LEVELS: Array[Dictionary] = [
 		ground_floor = 0.0, deny = 0.12, deny_wrong = 0.25, chain = 0.0, pace = 0.65, grapple_delay = 12.0, tell = 0.9, let_up = 7.0 },
 	{ reaction = 0.26, think = 0.28, block = 0.35, evade = 0.2, slip = 0.5, read = 0.5, wits = 0.8, counter = 0.1, range_error = 0.12,
 		aggression = 0.5, max_combo = 3, stand_off = 9.0, guard_up = 0.4, finish = 0.7, retreat_hurt = 0.6, reserve_up = 0.0, short_from = 0.0, exploit = 0.0,
-		sprawl = 0.7, choke_presses = 5.2, ground_think = 0.6, grapple = 0.65, cover_hurt = 0.7,
+		sprawl = 0.7, choke_presses = 5.2, ground_think = 0.6, grapple = 0.5, cover_hurt = 0.7,
 		ground_block = 0.35, back_guard = 0.5, ground_iq = 0.5, ground_reserve = 0.6,
 		ground_floor = 25.0, deny = 0.35, deny_wrong = 0.15, chain = 0.15, pace = 0.9, grapple_delay = 5.0, tell = 0.0, let_up = 0.0 },
 	{ reaction = 0.14, think = 0.16, block = 0.55, evade = 0.34, slip = 0.6, read = 1.0, wits = 1.0, counter = 0.9, range_error = 0.04,
