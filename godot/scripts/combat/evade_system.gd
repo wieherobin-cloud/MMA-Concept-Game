@@ -29,9 +29,11 @@ const HIP_SHARE := 0.25
 const DUCK_HIP_SHARE := 0.75
 
 const STAMINA_COST := 3.0
-## Earliest strike out of an evade (s after its start), and the gap before the next evade.
+## Earliest strike out of an evade (s after its start), and the gap before the next evade: at 0
+## stamina COOLDOWN_TIRED longer.
 const STRIKE_FROM := 0.16
 const COOLDOWN := 0.35
+const COOLDOWN_TIRED := 0.35
 ## After an evade that made a strike miss.
 const COOLDOWN_HIT := 0.05
 ## A stunned fighter may start an evade this long (s) before the stun ends (rolls with the shot).
@@ -66,6 +68,11 @@ static func kind_for(forward: float, left: float) -> StringName:
 	return &"slip_l" if left >= 0.0 else &"slip_r"
 
 
+## Gap after an evade that made nothing miss.
+static func cooldown(stamina: float) -> float:
+	return COOLDOWN + COOLDOWN_TIRED * StaminaSystem.fatigue_level(stamina)
+
+
 static func can_start(s: FighterCombatState) -> bool:
 	return s.strike == &"" and s.hitstun <= STUN_LEEWAY and s.off_balance <= 0.0 and s.blockstun <= 0.0 and s.evade_cooldown <= 0.0 \
 			and not DamageSystem.incapacitated(s)
@@ -81,7 +88,7 @@ static func step(s: FighterCombatState, dt: float, cmd: CombatCommands, locked: 
 		s.evade_time += dt
 		if s.evade_time >= LENGTH or locked or DamageSystem.is_down(s):
 			clear(s)
-			s.evade_cooldown = COOLDOWN_HIT if s.evade_hit else COOLDOWN
+			s.evade_cooldown = COOLDOWN_HIT if s.evade_hit else cooldown(s.stamina)
 	if cmd.evade != &"":
 		s.queued_evade = cmd.evade
 		s.queued_evade_age = 0.0
