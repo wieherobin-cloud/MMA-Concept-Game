@@ -97,6 +97,14 @@ func _script(story: String, step: int) -> void:
 		"trip":
 			if step == 160:
 				r.grapple = &"takedown"
+		"legs", "legs_block", "legs_elbow":
+			if step == 160:
+				r.grapple = &"takedown"
+				r.grapple_dir = &"left"
+			if story == "legs_block" and step >= 184 and step < 210:
+				b.deny = &"left"
+			if story == "legs_elbow" and (step == 184 or step == 210):
+				b.strike = &"elbow"
 		"break":
 			if step == 160:
 				b.grapple = &"clinch"

@@ -69,7 +69,7 @@ class Player:
 			return
 		# Sprawls on 60 % of the shoots and trips, 0.25 s after they start; breaks a clinch.
 		var act: StringName = opp.combat.g_action
-		if act == &"shoot" or act == &"trip":
+		if act == &"shoot" or act == &"trip" or act == &"legs":
 			if shot == 0.0:
 				sprawls = bot.rng.randf() < 0.6
 			shot += dt

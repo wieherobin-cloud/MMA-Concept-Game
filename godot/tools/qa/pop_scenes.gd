@@ -200,7 +200,9 @@ static func _clinch_strike(s: PopProbe.Scene, r: Fighter, b: Fighter, role: int,
 ## other one holds against it, `_press`: he presses on afterwards), a strike of the one who presses
 ## (`p_`) or of the one on the fence (`f_`), a takedown, a break, or the one who presses lets go.
 const CAGE_PLAYS: Array[String] = ["hold", "left", "right", "left_press", "right_press", "left_blocked", "right_blocked",
-		"p_jab", "p_elbow", "p_leg_kick", "f_jab", "f_elbow", "f_leg_kick", "trip", "break", "off", "grip"]
+		"p_jab", "p_elbow", "p_leg_kick", "f_jab", "f_elbow", "f_leg_kick", "trip", "break", "off", "grip",
+		"legs_left", "legs_right", "legs_left_blocked", "legs_right_blocked", "legs_left_held", "legs_right_held",
+		"legs_left_jab", "legs_right_jab", "legs_left_elbow", "legs_right_elbow"]
 const CAGE_AT := 2.2
 
 
@@ -231,6 +233,19 @@ static func _cage_play(s: PopProbe.Scene, r: Fighter, b: Fighter, role: int, pla
 			r.commands.deny = dir
 		if play.ends_with("press") and s.t > CAGE_AT + 1.5:
 			b.commands.push = Vector2(1.0, 0.0)
+		return
+	if play.begins_with("legs"):
+		var side := StringName(play.get_slice("_", 1))
+		var how := play.get_slice("_", 2) if play.count("_") > 1 else ""
+		if how == "held" and s.t > CAGE_AT - 0.1:
+			s.combat.grapple.force_roll = 0.99
+		if s.at(CAGE_AT):
+			r.commands.grapple = &"takedown"
+			r.commands.grapple_dir = side
+		if how == "blocked" and s.t > CAGE_AT + 0.4 and s.t < CAGE_AT + 0.8:
+			b.commands.deny = side
+		if (how == "jab" or how == "elbow") and (s.at(CAGE_AT + 0.35) or s.at(CAGE_AT + 0.8)):
+			s.strike(b, StringName(how))
 		return
 	if play == "off":
 		if s.t >= CAGE_AT + 0.4:

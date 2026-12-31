@@ -238,6 +238,9 @@ var g_push: float = 0.0
 var g_landing: StringName = &""
 ## Takedown: the dive comes with a punch.
 var g_punch: bool = false
+## Takedown after a leg attack at the fence: the side the legs are pulled to, seen from the attacker
+## (1 left, -1 right), else 0.
+var g_legs: int = 0
 var g_choke: float = 0.0
 var prev_g_choke: float = 0.0
 var g_tapped: bool = false
@@ -379,6 +382,7 @@ func reset() -> void:
 	g_push = 0.0
 	g_landing = &""
 	g_punch = false
+	g_legs = 0
 	g_choke = 0.0
 	prev_g_choke = 0.0
 	g_tapped = false
@@ -509,6 +513,7 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 	out.clinch_push = g_push
 	out.grapple_landing = g_landing
 	out.grapple_punch = g_punch
+	out.grapple_legs = g_legs
 	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME
 	out.choke = prev_g_choke + (g_choke - prev_g_choke) * alpha
 	out.tapped = g_tapped

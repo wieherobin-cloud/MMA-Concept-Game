@@ -84,6 +84,7 @@ const GRAPPLE_EVENT_NAMES := {
 ## "COUNTERED" (blocked in time) or "HELD".
 const GRAPPLE_MOVE_NAMES := {
 	&"submission": "SUBMISSION", &"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET-UP", &"turn": "TURN",
+	&"legs": "LEG ATTACK",
 }
 ## Event types whose `attacker` is the fighter that LOST the exchange (the shooter).
 const GRAPPLE_EVENTS_CREDIT_OTHER: Array[StringName] = [&"sprawl", &"stuffed"]
@@ -154,7 +155,7 @@ const HINTS := {
 	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
 	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [H] elbow   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike   [R1] + {sq} elbow"],
 	&"clinch_held": ["move: push to the cage   [G] better grip   [F] trip   [E] break free", "[L-STICK] push to the cage   [R-STICK] ← → better grip   ↓ trip   ↑ break free"],
-	&"cage_press": ["keep pushing!   [J] punch   [H] elbow   [M] knee   [F] trip", "keep pushing!   {sq} punch   [R1] + {sq} elbow   {o} knee   [R-STICK] ↓ trip"],
+	&"cage_press": ["keep pushing!   [J] punch   [H] elbow   [M] knee   [F] take his legs", "keep pushing!   {sq} punch   [R1] + {sq} elbow   {o} knee   [R-STICK] ↓ take his legs"],
 	&"cage_pinned": ["OFF THE CAGE!   [G] + [A] [D] turn him   [E] break free", "OFF THE CAGE!   [R-STICK] ← → turn him   ↑ break free"],
 	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   [G] + [D] triangle   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← guillotine   → triangle   hold [R2] cover"],
 	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],
@@ -796,6 +797,9 @@ func _show_duel_end(type: StringName, credit: int) -> void:
 			_duel.ended(1 - credit, GroundDuelView.HELD)
 		&"position", &"sweep", &"turn":
 			_duel.ended(credit, GroundDuelView.THROUGH)
+		&"takedown":
+			if _duel.is_moving(credit):  # a leg attack: other takedowns have no arrow
+				_duel.ended(credit, GroundDuelView.THROUGH)
 
 
 func _unhandled_input(event: InputEvent) -> void:
