@@ -166,6 +166,12 @@ const BEND_AXIS := Vector3(0.5145, 0.8575, 0.0)
 const LOW_AXIS := Vector3(0.0, 0.0, 1.0)
 const LOW_BACK := Vector2(0.84, 1.4)
 const LOW_HIT := Vector2(0.8, 1.1)
+## The short punch from there: upper arm (chest) and elbow drawn back, and where the glove meets the head, seen
+## from its middle, with the elbow to that side.
+const PUNCH_BACK := Vector3(-0.75, 0.55, 0.35)
+const PUNCH_FOLD := Vector2(0.80, 0.8)
+const PUNCH_SIDE := Vector3(-0.9, 0.3, 0.4)
+const PUNCH_ELBOW := Vector3(-0.9, 0.0, 0.5)
 
 
 class Hold:
@@ -415,7 +421,7 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		if side == PRESS:
 			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, -0.02, 0.16), Vector3(-0.9, -0.4, -0.4))
 		elif side == CAUGHT_PLACE:
-			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, 0.02, 0.20), Vector3(-0.8, -0.7, 0.3))
+			_punch_arm(p, h.head, 0.0, p.v)
 		else:
 			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, 0.02, 0.22), Vector3(-0.8, -0.7, 0.3))
 		i = GrapplePoses.GKey.new()
@@ -425,7 +431,7 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		p.v[FighterPose.WRIST_R] = Vector3(1.0, 0.0, 0.0)
 		if side == CAUGHT_PLACE:
 			# Down on the head at his hip.
-			_gp._arm(p, 1, h.head + Vector3(-0.8, 0.2, 0.6).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-0.8, -0.7, 0.3))
+			_punch_arm(p, h.head, 1.0, p.v)
 		else:
 			_gp._arm(p, 1, h.head + (Vector3(-0.95, -0.15, -0.3) if side == PRESS else Vector3(-0.95, 0.0, 0.35)).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2) if side == PRESS else Vector3(-0.9, -0.6, 0.2))
 		h.strikes[&"short_punch"] = [w, i]
@@ -458,7 +464,6 @@ func _elbow_arm(p: FighterPose, head: Vector3, place: int, e: float, to: PackedV
 	var pinned := place == PIN or place == CAUGHT_PLACE
 	var axis := LOW_AXIS if place == CAUGHT_PLACE else BEND_AXIS
 	var l1: float = _rig.arm_l1[1]
-	var l2: float = _rig.arm_l2[1]
 	var r := GrapplePoses.R_HEAD + GrapplePoses.R_FORE - 0.01
 	var sh := _rig.fk_shoulder(p, 1)
 	var chest := _rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT]).basis
@@ -475,13 +480,43 @@ func _elbow_arm(p: FighterPose, head: Vector3, place: int, e: float, to: PackedV
 	var bend := ELBOW_BACK.lerp(ELBOW_DOWN if pinned else ELBOW_HIT, e)
 	if place == CAUGHT_PLACE:
 		bend = LOW_BACK.lerp(LOW_HIT, e)
+	_swing_arm(p, upper, bend, axis, to, w)
+
+
+## The right arm of the short punch down on the head at `head` (his legs are held), as for _elbow_arm: `e` 0 =
+## drawn back, 1 = the glove on the head.
+func _punch_arm(p: FighterPose, head: Vector3, e: float, to: PackedVector3Array, w := 1.0) -> void:
+	var sh := _rig.fk_shoulder(p, 1)
+	var out := head + PUNCH_SIDE.normalized() * (GrapplePoses.R_HEAD + GrapplePoses.FIST_R)
+	var hit := _arm_angles(p, out - sh, PUNCH_ELBOW)
+	var bend := Vector2(hit[1].x, hit[1].y)
+	_swing_arm(p, PUNCH_BACK.normalized().slerp(hit[0], e), PUNCH_FOLD.lerp(bend, e), LOW_AXIS, to, w)
+
+
+## The right arm that reaches from the shoulder by `way`, elbow towards `pole`: direction of the upper arm for the
+## chest of `p`, and its _bend about LOW_AXIS (x, y).
+func _arm_angles(p: FighterPose, way: Vector3, pole: Vector3, axis := LOW_AXIS) -> PackedVector3Array:
+	var l1: float = _rig.arm_l1[1]
+	var l2: float = _rig.arm_l2[1]
+	var chest := _rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT]).basis
+	var fore := _rig.fk_fore(way, pole, 1)
+	var upper := (way.normalized() * clampf(way.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995) - fore * l2) / l1
+	upper = upper.normalized() * chest
+	var b := _bend(upper, fore * chest, axis)
+	return PackedVector3Array([upper, Vector3(b.x, b.y, 0.0)])
+
+
+## Writes the right arm with the upper arm along `upper` (for the chest of `p`) and the elbow at `bend` into `to`.
+## `w` < 1: on the way there from the arm that is in `to` already.
+func _swing_arm(p: FighterPose, upper: Vector3, bend: Vector2, axis: Vector3, to: PackedVector3Array, w: float) -> void:
+	var l1: float = _rig.arm_l1[1]
+	var l2: float = _rig.arm_l2[1]
+	var sh := _rig.fk_shoulder(p, 1)
+	var chest := _rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT]).basis
 	if w < 1.0:
-		var way0 := to[FighterPose.HAND_R] - sh
-		var fore0 := _rig.fk_fore(way0, to[FighterPose.ELBOW_R], 1)
-		var upper0 := (way0.normalized() * clampf(way0.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995) - fore0 * l2) / l1
-		upper0 = upper0.normalized() * chest
-		bend = _bend(upper0, fore0 * chest, axis).lerp(bend, w)
-		upper = upper0.slerp(upper, w)
+		var now := _arm_angles(p, to[FighterPose.HAND_R] - sh, to[FighterPose.ELBOW_R], axis)
+		bend = Vector2(now[1].x, now[1].y).lerp(bend, w)
+		upper = now[0].slerp(upper, w)
 	bend.x = maxf(bend.x, FOLD_MIN)
 	var out := axis.cross(upper).normalized()
 	var fore := (out * cos(bend.y) + upper.cross(out) * sin(bend.y)) * sin(bend.x) - upper * cos(bend.x)
@@ -1044,6 +1079,7 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 	# To where his head / belly really is.
 	var knee := id == &"knee"
 	var elbow := id == &"c_elbow"
+	var down := _low != 0 and id == &"short_punch"
 	var at := (_opp[HurtProxy.P_ABD_A] + _opp[HurtProxy.P_ABD_B]) * 0.5 if knee else (_opp[HurtProxy.P_HEAD_A] + _opp[HurtProxy.P_HEAD_B]) * 0.5
 	at = _x * at * mirror
 	var off := (at - (h.belly if knee else h.head)) * e
@@ -1051,8 +1087,7 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 		off = Vector3(off.x, 0.0, off.z).limit_length(0.08)
 		_k.v[FighterPose.FOOT_R] += off
 		_k.v[FighterPose.HIP_POS] += off
-	elif elbow:
-		# The trunk turns and leans in for what the upper arm lacks.
+	elif elbow or down:
 		_body.assign(out)
 		for ch: int in [FighterPose.HIP_POS, FighterPose.HIP_ROT, FighterPose.SPINE_ROT]:
 			_body.v[ch] += _k.v[ch] - (h.key.pose.v[ch] as Vector3)
@@ -1061,7 +1096,9 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 			# (After the contact the head flies off, the arm does not follow it.)
 			_aim = at
 			_aim_ok = e >= 1.0
-		_k.v[FighterPose.SPINE_ROT] += _elbow_room(_body, _aim, pinned) * e
+		if elbow:
+			# The trunk turns and leans in for what the upper arm lacks.
+			_k.v[FighterPose.SPINE_ROT] += _elbow_room(_body, _aim, pinned) * e
 	else:
 		_k.v[FighterPose.HAND_R] += off.limit_length(0.2)
 	for ch in FighterPose.COUNT:
@@ -1070,11 +1107,13 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 		elif not knee and (ch - FighterPose.CLAV_L) % 2 == 1:
 			var v0: Vector3 = out.v[ch]
 			var v1: Vector3 = _k.v[ch]
-			if elbow and (ch == FighterPose.ELBOW_R or ch == FighterPose.HAND_R):
+			if (elbow or down) and (ch == FighterPose.ELBOW_R or ch == FighterPose.HAND_R):
 				continue
 			out.v[ch] = v0.normalized().slerp(v1.normalized(), w) if ch == FighterPose.ELBOW_R else v0.lerp(v1, w)
 	if elbow:
 		_elbow_arm(out, _aim, CAUGHT_PLACE if _low != 0 else side, e, out.v, w)
+	elif down:
+		_punch_arm(out, _aim, e, out.v, w)
 	if _low < 0:
 		_mirror(out)
 	return true
