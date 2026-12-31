@@ -94,6 +94,8 @@ const LEGS_GRIPS := {
 ## the mat.
 const LEGS_DOWN := 0.36
 const LEGS_LIFT := GrappleData.DENY_UNTIL
+## Way of the front foot round his leg: how far it swings out and back (m).
+const ROUND_HIS_LEG := Vector3(0.12, 0.0, -0.28)
 ## The fall after it: the attacker comes up with the thighs in his arms (SHOT), the other one slides down
 ## the fence with his legs in the air (CAUGHT). From there on as after every takedown (GrapplePoses).
 const FALL_UP := {
@@ -108,17 +110,18 @@ const FALL_UP := {
 	CAUGHT: {
 		FighterPose.HIP_POS: Vector3(0.0, 0.56, 0.0), FighterPose.HIP_ROT: Vector3(0.10, 0.0, 0.0),
 		FighterPose.SPINE_ROT: Vector3(0.50, 0.0, 0.0), FighterPose.NECK_ROT: Vector3(0.45, 0.0, 0.0),
-		FighterPose.FOOT_L: Vector3(0.27, 0.36, 0.56), FighterPose.FOOT_R: Vector3(-0.27, 0.34, 0.54),
-		FighterPose.KNEE_L: Vector3(0.4, 1.0, 0.3), FighterPose.KNEE_R: Vector3(-0.4, 1.0, 0.3),
+		FighterPose.FOOT_L: Vector3(0.37, 0.50, 0.57), FighterPose.FOOT_R: Vector3(-0.37, 0.48, 0.55),
+		FighterPose.KNEE_L: Vector3(1.1, 1.0, 0.3), FighterPose.KNEE_R: Vector3(-1.1, 1.0, 0.3),
 		FighterPose.TOES: Vector3.ZERO, FighterPose.MISC: Vector3(0.4, 1.0, 1.0),
 	},
 }
 const FALL_TILT := -0.45
 ## The arms let go of the thighs / of his back in this share of the fall.
 const FALL_HOLD := Vector2(0.5, 0.8)
-const FALL_CLING := Vector2(0.15, 0.5)
-## Steps of the attacker's feet: share of the fall in which each one is on its way.
-const FALL_STEPS: Array[Vector2] = [Vector2(0.10, 0.45), Vector2(0.38, 0.80)]
+const FALL_CLING := Vector2(0.30, 0.70)
+## Steps of the attacker's feet (beside him, behind): share of the fall in which each one is on its way. The
+## knee behind comes up first, the other foot steps in between once his legs are in the air.
+const FALL_STEPS: Array[Vector2] = [Vector2(0.50, 0.85), Vector2(0.10, 0.45)]
 ## The open grips (GrapplePoses._build_clinch) hold these parts.
 const OPEN_PART := { &"control": NECK, &"held": CHEST }
 
@@ -158,6 +161,11 @@ const ELBOW_DOWN := Vector2(0.8, -1.4)
 ## The shoulder keeps at least this far (m) from the head it strikes with the elbow.
 const ELBOW_ROOM := 0.29
 const BEND_AXIS := Vector3(0.5145, 0.8575, 0.0)
+## The same for the elbow down at the head at his hip: there the upper arm would point along that axis. (Turn
+## of the forearm: 0 = down or inwards, PI / 2 = forwards.)
+const LOW_AXIS := Vector3(0.0, 0.0, 1.0)
+const LOW_BACK := Vector2(0.84, 1.4)
+const LOW_HIT := Vector2(0.8, 1.1)
 
 
 class Hold:
@@ -417,7 +425,7 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		p.v[FighterPose.WRIST_R] = Vector3(1.0, 0.0, 0.0)
 		if side == CAUGHT_PLACE:
 			# Down on the head at his hip.
-			_gp._arm(p, 1, h.head + Vector3(-0.8, 0.4, 0.45).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-0.9, -0.6, 0.2))
+			_gp._arm(p, 1, h.head + Vector3(-0.8, 0.2, 0.6).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-0.8, -0.7, 0.3))
 		else:
 			_gp._arm(p, 1, h.head + (Vector3(-0.95, -0.15, -0.3) if side == PRESS else Vector3(-0.95, 0.0, 0.35)).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2) if side == PRESS else Vector3(-0.9, -0.6, 0.2))
 		h.strikes[&"short_punch"] = [w, i]
@@ -429,7 +437,7 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		q.v[FighterPose.SPINE_ROT] += Vector3(-0.05, -0.28, 0.06)
 	q.v[FighterPose.CLAV_R] = Vector3(0.1, 0.12, 0.0)
 	q.v[FighterPose.WRIST_R] = Vector3(0.0, 0.3, 0.0)
-	_elbow_arm(q, h.head, pinned, 0.0, q.v)
+	_elbow_arm(q, h.head, side, 0.0, q.v)
 	var ei := GrapplePoses.GKey.new()
 	q = _gp._begin(ei, h.key.pose, Basis.IDENTITY, 1.0)
 	q.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.12, 0.0)
@@ -437,16 +445,18 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 	q.v[FighterPose.CLAV_R] = Vector3(0.2, 0.15, 0.0)
 	q.v[FighterPose.WRIST_R] = Vector3(0.0, 0.3, 0.0)
 	_elbow_room(q, h.head, pinned)
-	_elbow_arm(q, h.head, pinned, 1.0, q.v)
+	_elbow_arm(q, h.head, side, 1.0, q.v)
 	h.strikes[&"c_elbow"] = [ew, ei]
 
 
 ## The right arm of the elbow strike for the trunk of `p`, into `to` (the channels of a pose): `e` 0 = drawn
 ## back beside the shoulder, 1 = the tip on the head at `head`. The upper arm swings round the shoulder and
 ## the forearm stays folded, the fist in front of the own chest. `w` < 1: on the way from (back to) the arm
-## that is in `to` already, turned at the shoulder and the elbow. With the fence behind him (`pinned`) there
-## is no room to draw back: the elbow comes down from above.
-func _elbow_arm(p: FighterPose, head: Vector3, pinned: bool, e: float, to: PackedVector3Array, w := 1.0) -> void:
+## that is in `to` already, turned at the shoulder and the elbow. With the fence behind him there
+## is no room to draw back: the elbow comes down from above. `place`: as for _build_strikes.
+func _elbow_arm(p: FighterPose, head: Vector3, place: int, e: float, to: PackedVector3Array, w := 1.0) -> void:
+	var pinned := place == PIN or place == CAUGHT_PLACE
+	var axis := LOW_AXIS if place == CAUGHT_PLACE else BEND_AXIS
 	var l1: float = _rig.arm_l1[1]
 	var l2: float = _rig.arm_l2[1]
 	var r := GrapplePoses.R_HEAD + GrapplePoses.R_FORE - 0.01
@@ -463,15 +473,17 @@ func _elbow_arm(p: FighterPose, head: Vector3, pinned: bool, e: float, to: Packe
 	var back := (Vector3(-0.80, 0.50, 0.33) if pinned else Vector3(-0.90, 0.05, -0.35)).normalized()
 	var upper := back.slerp(hit, e)
 	var bend := ELBOW_BACK.lerp(ELBOW_DOWN if pinned else ELBOW_HIT, e)
+	if place == CAUGHT_PLACE:
+		bend = LOW_BACK.lerp(LOW_HIT, e)
 	if w < 1.0:
 		var way0 := to[FighterPose.HAND_R] - sh
 		var fore0 := _rig.fk_fore(way0, to[FighterPose.ELBOW_R], 1)
 		var upper0 := (way0.normalized() * clampf(way0.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995) - fore0 * l2) / l1
 		upper0 = upper0.normalized() * chest
-		bend = _bend(upper0, fore0 * chest).lerp(bend, w)
+		bend = _bend(upper0, fore0 * chest, axis).lerp(bend, w)
 		upper = upper0.slerp(upper, w)
 	bend.x = maxf(bend.x, FOLD_MIN)
-	var out := BEND_AXIS.cross(upper).normalized()
+	var out := axis.cross(upper).normalized()
 	var fore := (out * cos(bend.y) + upper.cross(out) * sin(bend.y)) * sin(bend.x) - upper * cos(bend.x)
 	var hand := chest * (upper * l1 + fore * l2)
 	to[FighterPose.HAND_R] = sh + hand
@@ -505,8 +517,8 @@ func _elbow_room(p: FighterPose, head: Vector3, pinned: bool) -> Vector3:
 ## The right elbow in two angles: how far it is open (PI = straight) and which way the forearm turns about
 ## the upper arm (0 = forwards or inwards, + up, - down). The turn has its seam where no arm can go, so two
 ## arms can be blended by it.
-static func _bend(upper: Vector3, fore: Vector3) -> Vector2:
-	var o := BEND_AXIS.cross(upper).normalized()
+static func _bend(upper: Vector3, fore: Vector3, axis: Vector3) -> Vector2:
+	var o := axis.cross(upper).normalized()
 	return Vector2(acos(clampf(-upper.dot(fore), -1.0, 1.0)), atan2(fore.dot(upper.cross(o)), fore.dot(o)))
 
 
@@ -700,7 +712,12 @@ func _low_hold(a: CombatAnimState, out: FighterPose) -> void:
 		var ch := FighterPose.FOOT_L + s
 		var from: Vector3 = _body.v[ch]
 		var to: Vector3 = h.key.pose.v[ch]
-		out.v[ch] = from.lerp(to, u) + Vector3(0.0, 4.0 * u * (1.0 - u) * STEP_UP * minf(from.distance_to(to) / 0.2, 1.0), 0.0)
+		var mid := 4.0 * u * (1.0 - u)
+		out.v[ch] = from.lerp(to, u) + Vector3(0.0, mid * STEP_UP * minf(from.distance_to(to) / 0.2, 1.0), 0.0)
+		if _legs_mine and s == 0 and _legs_dir > 0:
+			# The foot between his feet goes round the outside of his leg, not through it.
+			out.v[ch] += ROUND_HIS_LEG * mid
+			out.v[FighterPose.KNEE_L] += Vector3(1.2, 0.0, 0.0) * mid
 		# The hands lead, round the outside of the thighs.
 		var g := _smooth(_legs * 1.3)
 		ch = FighterPose.HAND_L + s
@@ -1057,7 +1074,7 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 				continue
 			out.v[ch] = v0.normalized().slerp(v1.normalized(), w) if ch == FighterPose.ELBOW_R else v0.lerp(v1, w)
 	if elbow:
-		_elbow_arm(out, _aim, pinned, e, out.v, w)
+		_elbow_arm(out, _aim, CAUGHT_PLACE if _low != 0 else side, e, out.v, w)
 	if _low < 0:
 		_mirror(out)
 	return true
