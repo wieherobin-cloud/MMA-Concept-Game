@@ -13,8 +13,10 @@ extends RefCounted
 
 ## Where the pair stands: away from the fence, the one who presses, the one with his back on it.
 enum { OPEN, PRESS, PIN }
+## (The strikes of the one whose legs are held: a place of their own.)
+const CAUGHT_PLACE := 3
 ## Parts of the partner's body a hand can hold.
-enum { NECK, CHEST, PELVIS, ARM_L, ARM_R }
+enum { NECK, CHEST, PELVIS, ARM_L, ARM_R, THIGH_L, THIGH_R }
 
 const ROLES: Array[StringName] = [&"control", &"held"]
 const ARM := [FighterPose.HAND_L, FighterPose.ELBOW_L, FighterPose.WRIST_L, FighterPose.CLAV_L]
@@ -59,6 +61,64 @@ const GRIPS := {
 			[CHEST, Vector3(0.12, 0.05, -0.17), Vector3(-1.0, 0.1, 0.0), Vector3(0.3, 0.0, 0.0)]],
 	},
 }
+## The leg attack at the fence, when the legs go to the attacker's left (mirrored for the other side): SHOT
+## he who does it, on one knee with the head beside the hip and both thighs in his arms; CAUGHT the one on
+## the fence, bent over him, one hand on his neck, the other on his back.
+enum { SHOT, CAUGHT }
+const LEGS_BODY := {
+	SHOT: {
+		FighterPose.HIP_POS: Vector3(0.09, 0.48, 0.13), FighterPose.HIP_ROT: Vector3(0.75, 0.0, 0.0),
+		FighterPose.SPINE_ROT: Vector3(0.15, 0.0, -0.22), FighterPose.NECK_ROT: Vector3(-0.40, 0.10, -0.10),
+		FighterPose.FOOT_L: Vector3(0.33, 0.0865, 0.42), FighterPose.FOOT_L_ROT: Vector3(0.0, 0.2, 0.0),
+		FighterPose.KNEE_L: Vector3(0.4, 0.1, 1.0), FighterPose.FOOT_R_ROT: Vector3(1.05, -0.2, 0.0),
+		FighterPose.TOES: Vector3(0.0, -0.7, 0.0), FighterPose.MISC: Vector3(0.3, 0.0, 0.0),
+	},
+	CAUGHT: {
+		FighterPose.HIP_POS: Vector3(0.0, 0.80, -0.20), FighterPose.HIP_ROT: Vector3(0.38, 0.0, 0.0),
+		FighterPose.SPINE_ROT: Vector3(0.38, 0.0, 0.08), FighterPose.NECK_ROT: Vector3(0.15, 0.0, 0.0),
+		FighterPose.FOOT_L: Vector3(0.21, 0.0865, 0.10), FighterPose.FOOT_R: Vector3(-0.22, 0.0865, 0.04),
+		FighterPose.FOOT_L_ROT: Vector3(0.0, 0.25, 0.0), FighterPose.FOOT_R_ROT: Vector3(0.0, -0.35, 0.0),
+		FighterPose.KNEE_L: Vector3(0.0, 0.0, 1.0), FighterPose.KNEE_R: Vector3(-0.05, 0.0, 1.0),
+		FighterPose.TOES: Vector3.ZERO, FighterPose.MISC: Vector3(0.3, 0.0, 0.0),
+	},
+}
+const LEGS_GRIPS := {
+	SHOT: [
+		[THIGH_R, Vector3(-0.04, -0.08, -0.135), Vector3(0.85, 0.10, 0.35), Vector3(0.0, 0.25, 0.0)],
+		[THIGH_L, Vector3(0.08, -0.02, -0.135), Vector3(-0.90, 0.10, -0.35), Vector3(0.0, 0.25, 0.0)]],
+	CAUGHT: [
+		[CHEST, Vector3(-0.08, -0.08, -0.17), Vector3(0.84, -0.40, 0.20), Vector3(-0.3, 0.0, 0.0)],
+		[NECK, Vector3(0.0, 0.0, -0.115), Vector3(-0.92, -0.35, 0.0), Vector3(0.3, 0.0, 0.0)]],
+}
+## Share of the attack in which both get down there; from LEGS_LIFT on (nobody stopped him) the feet leave
+## the mat.
+const LEGS_DOWN := 0.36
+const LEGS_LIFT := GrappleData.DENY_UNTIL
+## The fall after it: the attacker comes up with the thighs in his arms (SHOT), the other one slides down
+## the fence with his legs in the air (CAUGHT). From there on as after every takedown (GrapplePoses).
+const FALL_UP := {
+	SHOT: {
+		FighterPose.HIP_POS: Vector3(0.06, 0.62, -0.06), FighterPose.HIP_ROT: Vector3(0.78, 0.30, 0.0),
+		FighterPose.SPINE_ROT: Vector3(0.12, 0.10, -0.12), FighterPose.NECK_ROT: Vector3(-0.40, 0.20, 0.0),
+		FighterPose.FOOT_L: Vector3(0.20, 0.0865, 0.22), FighterPose.FOOT_R: Vector3(-0.22, 0.11, -0.28),
+		FighterPose.FOOT_L_ROT: Vector3(0.0, 0.3, 0.0), FighterPose.FOOT_R_ROT: Vector3(0.35, -0.1, 0.0),
+		FighterPose.KNEE_L: Vector3(0.3, 0.0, 1.0), FighterPose.KNEE_R: Vector3(-0.2, 0.0, 1.0),
+		FighterPose.TOES: Vector3(0.0, -0.4, 0.0), FighterPose.MISC: Vector3(0.3, 0.0, 0.0),
+	},
+	CAUGHT: {
+		FighterPose.HIP_POS: Vector3(0.0, 0.56, 0.0), FighterPose.HIP_ROT: Vector3(0.10, 0.0, 0.0),
+		FighterPose.SPINE_ROT: Vector3(0.50, 0.0, 0.0), FighterPose.NECK_ROT: Vector3(0.45, 0.0, 0.0),
+		FighterPose.FOOT_L: Vector3(0.27, 0.36, 0.56), FighterPose.FOOT_R: Vector3(-0.27, 0.34, 0.54),
+		FighterPose.KNEE_L: Vector3(0.4, 1.0, 0.3), FighterPose.KNEE_R: Vector3(-0.4, 1.0, 0.3),
+		FighterPose.TOES: Vector3.ZERO, FighterPose.MISC: Vector3(0.4, 1.0, 1.0),
+	},
+}
+const FALL_TILT := -0.45
+## The arms let go of the thighs / of his back in this share of the fall.
+const FALL_HOLD := Vector2(0.5, 0.8)
+const FALL_CLING := Vector2(0.15, 0.5)
+## Steps of the attacker's feet: share of the fall in which each one is on its way.
+const FALL_STEPS: Array[Vector2] = [Vector2(0.10, 0.45), Vector2(0.38, 0.80)]
 ## The open grips (GrapplePoses._build_clinch) hold these parts.
 const OPEN_PART := { &"control": NECK, &"held": CHEST }
 
@@ -79,6 +139,11 @@ const FENCE_SKIN := 0.008
 ## A glove reaches this far (m) from the point the hand goes to.
 const GLOVE_DEEP := 0.06
 const FOOT_DEEP := 0.055
+## Trunk and head for _off_wall: point -> thickness (m).
+const FALL_SKIN := {
+	HurtProxy.P_HEAD_A: 0.10, HurtProxy.P_HEAD_B: 0.10, HurtProxy.P_CHEST_L: 0.11, HurtProxy.P_CHEST_R: 0.11,
+	HurtProxy.P_ABD_A: 0.11, HurtProxy.P_HIP_L: 0.11, HurtProxy.P_HIP_R: 0.11,
+}
 ## His back hits the fence: length (s).
 const BUMP_TIME := 0.45
 ## A holding arm is stretched to at most this share of its length.
@@ -109,6 +174,13 @@ class Hold:
 
 ## place -> role -> Hold
 var holds: Array[Dictionary] = [{}, {}, {}]
+## SHOT / CAUGHT -> side of the legs (1, -1) -> Hold
+var leg_holds: Array[Dictionary] = [{}, {}]
+## SHOT / CAUGHT -> side -> key of the fall.
+var falls: Array[Dictionary] = [{}, {}]
+## Where the attacker's feet stand when it begins (world, model units), and how far the last fall was.
+var _stood := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+var _fell := INF
 var _gp: GrapplePoses
 var _rig: FighterRig
 
@@ -139,6 +211,14 @@ var _q := PackedFloat32Array([0.0, 0.0])
 var _bump := INF
 var _bump_w := 0.0
 
+## The leg attack: how far both are down (0..1, linear), who does it, side (+1 his left), progress; and
+## whether the running strike goes down at him (the side, 0: no).
+var _legs := 0.0
+var _legs_mine := false
+var _legs_dir := 1
+var _legs_u := 0.0
+var _low := 0
+
 ## The head the running elbow strike aims at, held from the contact on.
 var _aim := Vector3.ZERO
 var _aim_ok := false
@@ -167,8 +247,8 @@ func build(gp: GrapplePoses) -> void:
 	_rig = gp.rig
 	_last_ok = false
 	_t = -INF
-	_frames.resize(5)
-	_known.resize(5)
+	_frames.resize(7)
+	_known.resize(7)
 	for role in ROLES:
 		var o := Hold.new()
 		o.key = gp.hold[&"clinch"][role]
@@ -206,6 +286,66 @@ func build(gp: GrapplePoses) -> void:
 	for side: int in [OPEN, PRESS, PIN]:
 		for role in ROLES:
 			_build_strikes(holds[side][role], side, role)
+	for d: int in [1, -1]:
+		_build_legs(d, there)
+
+
+## Both holds of the leg attack and the keys of the fall, the legs going to the attacker's left (`d` 1) or
+## right (-1: the same with left and right changed over).
+func _build_legs(d: int, there: Transform3D) -> void:
+	for who: int in [SHOT, CAUGHT]:
+		var h := Hold.new()
+		var p := _gp._begin(h.key, holds[OPEN][&"held"].key.pose, Basis.IDENTITY, 0.0)
+		for ch: int in LEGS_BODY[who]:
+			p.v[ch] = LEGS_BODY[who][ch]
+		for s in 2:
+			var g: Array = LEGS_GRIPS[who][s]
+			h.part[s] = g[0]
+			h.at[s] = g[1]
+			p.v[FighterPose.ELBOW_L + s] = g[2]
+			p.v[FighterPose.WRIST_L + s] = g[3]
+			p.v[FighterPose.CLAV_L + s] = Vector3(0.35, 0.0, 0.0) if who == SHOT else Vector3(0.2, 0.0, 0.0)
+		if who == SHOT:
+			_gp._knee_down(p, 1, Vector3(-0.1, 0.0, 1.0), Vector3(-0.1, 0.0, -1.0))
+			p.v[FighterPose.MISC] = LEGS_BODY[SHOT][FighterPose.MISC]
+		var k := GrapplePoses.GKey.new()
+		var tilt := Basis(Vector3.RIGHT, FALL_TILT) if who == CAUGHT else Basis.IDENTITY
+		var q := _gp._begin(k, p, tilt, 0.0)
+		for ch: int in FALL_UP[who]:
+			q.v[ch] = FALL_UP[who][ch]
+		if who == CAUGHT:
+			for ch: int in [FighterPose.HIP_POS, FighterPose.FOOT_L, FighterPose.FOOT_R, FighterPose.KNEE_L, FighterPose.KNEE_R]:
+				q.v[ch] = tilt.inverse() * q.v[ch]
+			# One hand looks for the mat behind him.
+			_gp._arm(q, 0, Vector3(0.40, 0.42, -0.30), Vector3(0.7, -0.5, 0.2))
+			_gp._arm(q, 1, Vector3(-0.10, 0.92, 0.42), Vector3(-0.9, -0.2, 0.0))
+		if d < 0:
+			_mirror(p)
+			_mirror(q)
+			h.part = PackedInt32Array([_other_side(h.part[1]), _other_side(h.part[0])])
+			h.at = PackedVector3Array([h.at[1] * Vector3(-1.0, 1.0, 1.0), h.at[0] * Vector3(-1.0, 1.0, 1.0)])
+		leg_holds[who][d] = h
+		falls[who][d] = k
+	var pts := PackedVector3Array()
+	for who: int in [SHOT, CAUGHT]:
+		var h: Hold = leg_holds[who][d]
+		_rig.apply(leg_holds[1 - who][d].key.pose)
+		_rig.body_points(pts)
+		h.head = there * ((pts[HurtProxy.P_HEAD_A] + pts[HurtProxy.P_HEAD_B]) * 0.5)
+		h.belly = there * ((pts[HurtProxy.P_ABD_A] + pts[HurtProxy.P_ABD_B]) * 0.5)
+		for s in 2:
+			h.key.pose.v[FighterPose.HAND_L + s] = there * (part_frame(h.part[s], pts) * h.at[s])
+	if d > 0:
+		_build_strikes(leg_holds[CAUGHT][d], CAUGHT_PLACE, &"held")
+
+
+static func _other_side(part: int) -> int:
+	match part:
+		ARM_L: return ARM_R
+		ARM_R: return ARM_L
+		THIGH_L: return THIGH_R
+		THIGH_R: return THIGH_L
+	return part
 
 
 ## Frame of a part of a body from its points (FighterRig.body_points): x = its left, y = up, z = front.
@@ -224,6 +364,13 @@ static func part_frame(part: int, b: PackedVector3Array) -> Transform3D:
 			o = b[HurtProxy.P_SH_L].lerp(b[HurtProxy.P_EL_L], 0.55)
 		ARM_R:
 			o = b[HurtProxy.P_SH_R].lerp(b[HurtProxy.P_EL_R], 0.55)
+		THIGH_L, THIGH_R:
+			var hip := HurtProxy.P_HIP_L if part == THIGH_L else HurtProxy.P_HIP_R
+			o = b[hip].lerp(b[hip + 1], 0.55)
+			x = (b[HurtProxy.P_HIP_L] - b[HurtProxy.P_HIP_R]).normalized()
+			up = (b[hip] - b[hip + 1]).normalized()
+			# (The leg can point sideways: its own axis counts, not the line through the hips.)
+			x = (x - up * x.dot(up)).normalized()
 	up = (up - x * x.dot(up)).normalized()
 	return Transform3D(Basis(x, up, x.cross(up)), o)
 
@@ -231,6 +378,7 @@ static func part_frame(part: int, b: PackedVector3Array) -> Transform3D:
 ## The strikes of a hold. The body channels count as a change of the hold, the striking arm as goals.
 func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 	var R := GrapplePoses.R_HEAD
+	var pinned := side == PIN or side == CAUGHT_PLACE
 	if side == OPEN:
 		h.strikes = _gp.strikes[&"clinch"][role]
 	else:
@@ -258,6 +406,8 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		p.v[FighterPose.WRIST_R] = Vector3(0.6, 0.0, 0.0)
 		if side == PRESS:
 			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, -0.02, 0.16), Vector3(-0.9, -0.4, -0.4))
+		elif side == CAUGHT_PLACE:
+			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, 0.02, 0.20), Vector3(-0.8, -0.7, 0.3))
 		else:
 			_gp._arm(p, 1, _gp._shoulder_w(p, 1) + Vector3(-0.24, 0.02, 0.22), Vector3(-0.8, -0.7, 0.3))
 		i = GrapplePoses.GKey.new()
@@ -265,25 +415,29 @@ func _build_strikes(h: Hold, side: int, role: StringName) -> void:
 		p.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.10, 0.0)
 		p.v[FighterPose.SPINE_ROT] += Vector3(0.0, 0.18, 0.0)
 		p.v[FighterPose.WRIST_R] = Vector3(1.0, 0.0, 0.0)
-		_gp._arm(p, 1, h.head + (Vector3(-0.95, -0.15, -0.3) if side == PRESS else Vector3(-0.95, 0.0, 0.35)).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2) if side == PRESS else Vector3(-0.9, -0.6, 0.2))
+		if side == CAUGHT_PLACE:
+			# Down on the head at his hip.
+			_gp._arm(p, 1, h.head + Vector3(-0.8, 0.4, 0.45).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-0.9, -0.6, 0.2))
+		else:
+			_gp._arm(p, 1, h.head + (Vector3(-0.95, -0.15, -0.3) if side == PRESS else Vector3(-0.95, 0.0, 0.35)).normalized() * (R + GrapplePoses.FIST_R + 0.02), Vector3(-1.0, -0.4, -0.2) if side == PRESS else Vector3(-0.9, -0.6, 0.2))
 		h.strikes[&"short_punch"] = [w, i]
 	# Elbow: the arm comes up folded, shoulder back, then the tip slices round into the side of his head.
 	var ew := GrapplePoses.GKey.new()
 	var q := _gp._begin(ew, h.key.pose, Basis.IDENTITY, 1.0)
-	if side != PIN:
+	if not pinned:
 		q.v[FighterPose.HIP_ROT] += Vector3(0.0, -0.10, 0.0)
 		q.v[FighterPose.SPINE_ROT] += Vector3(-0.05, -0.28, 0.06)
 	q.v[FighterPose.CLAV_R] = Vector3(0.1, 0.12, 0.0)
 	q.v[FighterPose.WRIST_R] = Vector3(0.0, 0.3, 0.0)
-	_elbow_arm(q, h.head, side == PIN, 0.0, q.v)
+	_elbow_arm(q, h.head, pinned, 0.0, q.v)
 	var ei := GrapplePoses.GKey.new()
 	q = _gp._begin(ei, h.key.pose, Basis.IDENTITY, 1.0)
 	q.v[FighterPose.HIP_ROT] += Vector3(0.0, 0.12, 0.0)
 	q.v[FighterPose.SPINE_ROT] += Vector3(0.0, 0.10, 0.0)
 	q.v[FighterPose.CLAV_R] = Vector3(0.2, 0.15, 0.0)
 	q.v[FighterPose.WRIST_R] = Vector3(0.0, 0.3, 0.0)
-	_elbow_room(q, h.head, side == PIN)
-	_elbow_arm(q, h.head, side == PIN, 1.0, q.v)
+	_elbow_room(q, h.head, pinned)
+	_elbow_arm(q, h.head, pinned, 1.0, q.v)
 	h.strikes[&"c_elbow"] = [ew, ei]
 
 
@@ -376,6 +530,7 @@ func update(a: CombatAnimState, t: float) -> void:
 		_opp_push = 0.0
 		_q.fill(0.0)
 		_bump = INF
+		_legs = 0.0
 	var was := _cage
 	_cage = move_toward(_cage, lean, LEAN_RATE * dt)
 	var k := 1.0 - exp(-5.0 * dt)
@@ -386,6 +541,7 @@ func update(a: CombatAnimState, t: float) -> void:
 	if a.grapple_action != &"c_elbow":
 		_aim_ok = false
 	_step_turn(a, dt)
+	_step_legs(a, dt)
 	if a.grapple_role != _role:
 		# He has the other grip now: what was the way there is the hold.
 		_role = a.grapple_role
@@ -398,13 +554,14 @@ func update(a: CombatAnimState, t: float) -> void:
 
 ## The partner's body in this fighter's frame (model units).
 func _see(a: CombatAnimState) -> void:
-	_live = a.opp_valid and a.opp_body.size() == HurtProxy.COUNT and a.grapple == &"clinch"
+	var pts := a.opp_down if a.grapple_legs != 0 else a.opp_body
+	_live = a.opp_valid and pts.size() == HurtProxy.COUNT and (a.grapple == &"clinch" or a.grapple_legs != 0)
 	_known.fill(0)
 	if not _live:
 		return
 	var ks := maxf(_gp.lib.height, 0.01)
 	_x = Transform3D(Basis(Vector3.UP, a.opp_yaw) * (a.opp_height / ks), a.opp_pos / ks)
-	_opp = a.opp_body
+	_opp = pts
 
 
 ## + when the partner has his back on the fence, - when he himself has, 0..1.
@@ -465,6 +622,23 @@ func _step_turn(a: CombatAnimState, dt: float) -> void:
 			_q[s] = move_toward(_q[s], 0.0, BACK_RATE * dt)
 
 
+func _step_legs(a: CombatAnimState, dt: float) -> void:
+	if not GrapplePoses.STRIKES.has(a.grapple_action):
+		_low = _legs_dir if _legs > 0.5 and not _legs_mine else 0
+	var mine := a.grapple_action == &"legs"
+	if not (mine or a.opp_grapple_action == &"legs") or (a.grapple_action_ok if mine else a.opp_grapple_action_ok):
+		_legs = move_toward(_legs, 0.0, BACK_RATE * dt)
+		_legs_u = move_toward(_legs_u, 0.0, BACK_RATE * dt)
+		return
+	_legs_mine = mine
+	var dir := a.grapple_dir if mine else a.opp_grapple_dir
+	if dir != &"":
+		_legs_dir = 1 if dir == GrappleData.LEFT else -1
+	_legs_u = clampf(a.grapple_action_time / maxf(a.grapple_action_len, 0.01) if mine \
+			else a.opp_grapple_action_time / maxf(a.opp_grapple_action_len, 0.01), 0.0, 1.0)
+	_legs = maxf(_legs - 4.0 * dt, clampf(_legs_u / LEGS_DOWN, 0.0, 1.0))
+
+
 static func _smooth(x: float) -> float:
 	return smoothstep(0.0, 1.0, x)
 
@@ -490,6 +664,9 @@ func hold(a: CombatAnimState, role: StringName, block: float, out: FighterPose) 
 	for s in 2:
 		_arm(a, out, s, role, side, w)
 	_moves(out, side, w)
+	if _legs > 0.0 and a.grapple == &"clinch":
+		_low_hold(a, out)
+		block *= 1.0 - _smooth(_legs)
 	for s in 2:
 		# Never quite straight: a straight arm swings its elbow wide for every centimetre.
 		var sh := _rig.fk_shoulder(out, s)
@@ -507,6 +684,109 @@ func hold(a: CombatAnimState, role: StringName, block: float, out: FighterPose) 
 	if a.grapple == &"clinch":
 		_last.assign(out)
 		_last_ok = true
+
+
+## The leg attack over the hold in `out`: down there, holding on, and the feet leaving the mat.
+func _low_hold(a: CombatAnimState, out: FighterPose) -> void:
+	var who := SHOT if _legs_mine else CAUGHT
+	var h: Hold = leg_holds[who][_legs_dir]
+	var d := float(_legs_dir)
+	var w := _smooth(_legs)
+	_body.assign(out)
+	_gp._blend_poses(out, _body, Transform3D.IDENTITY, h.key.pose, Transform3D.IDENTITY, w)
+	for s in 2:
+		# (The foot beside him first, then the other knee goes down.)
+		var u := _smooth(_legs * 1.5 - (0.5 if (s == 0) != (_legs_dir > 0) else 0.0))
+		var ch := FighterPose.FOOT_L + s
+		var from: Vector3 = _body.v[ch]
+		var to: Vector3 = h.key.pose.v[ch]
+		out.v[ch] = from.lerp(to, u) + Vector3(0.0, 4.0 * u * (1.0 - u) * STEP_UP * minf(from.distance_to(to) / 0.2, 1.0), 0.0)
+		# The hands lead, round the outside of the thighs.
+		var g := _smooth(_legs * 1.3)
+		ch = FighterPose.HAND_L + s
+		var hand: Vector3 = _body.v[ch]
+		out.v[ch] = hand.lerp(_goal(a, h, s), g) + Vector3((1.0 if s == 0 else -1.0) * (0.12 if _legs_mine else 0.05) * 4.0 * g * (1.0 - g), 0.0, 0.0)
+	var f := _life * TAU
+	var pull := _smooth((_legs_u - 0.3) / 0.4) * w
+	var up := _smooth((_legs_u - LEGS_LIFT) / (1.0 - LEGS_LIFT)) * w
+	if _legs_mine:
+		# Squeezes and pulls, shoulder in his belly; then up off the knee with both thighs.
+		out.v[FighterPose.HIP_POS] += Vector3(0.03 * d + 0.012 * sin(f * 0.9), 0.02 + 0.010 * sin(f * 1.8), 0.02 + 0.016 * sin(f * 1.3)) * pull
+		out.v[FighterPose.SPINE_ROT] += Vector3(0.03 * sin(f * 1.3 + 0.6), d * 0.10, -d * 0.05 + 0.03 * sin(f * 0.9)) * pull
+		out.v[FighterPose.HIP_POS] += Vector3(0.03 * d, 0.10, -0.02) * up
+		out.v[FighterPose.HIP_ROT] += Vector3(-0.12, 0.20 * d, 0.0) * up
+	else:
+		# Tipped to the other side, he fights for his feet; then they go.
+		var hold_on := _deny * w
+		out.v[FighterPose.HIP_POS] += Vector3(0.03 * d + 0.016 * sin(f * 0.8), 0.010 * sin(f * 1.6), 0.0) * pull + Vector3(0.0, -0.05, 0.0) * hold_on
+		out.v[FighterPose.SPINE_ROT] += Vector3(0.03 * sin(f * 1.1), 0.04 * sin(f * 0.7), -d * 0.14 + 0.04 * sin(f * 0.8)) * pull + Vector3(0.10, 0.0, 0.0) * hold_on
+		out.v[FighterPose.HIP_POS] += Vector3(0.03 * d, -0.09, 0.0) * up
+		out.v[FighterPose.SPINE_ROT] += Vector3(-0.35, 0.0, -d * 0.08) * up
+		for s in 2:
+			var near := (s == 1) == (_legs_dir > 0)
+			var lift := _smooth(up * (1.2 if near else 1.0) - (0.0 if near else 0.2))
+			out.v[FighterPose.FOOT_L + s] += Vector3(-0.05 * d, 0.10, 0.10) * lift
+			out.v[FighterPose.FOOT_L_ROT + s] += Vector3(-0.25, 0.0, 0.0) * lift
+
+
+## The fall after the leg attack, `u` 0..1, over the keys in `out` with the root `xf`; returns the root.
+func fall(a: CombatAnimState, out: FighterPose, xf: Transform3D, u: float) -> Transform3D:
+	_see(a)
+	var frame := _gp._frame * xf
+	var home := frame.affine_inverse()
+	var top := a.grapple_role == &"top"
+	if u < _fell:
+		for s in 2:
+			_stood[s] = frame * out.v[FighterPose.FOOT_L + s]
+	_fell = u if u < 1.0 else INF
+	if top:
+		# The feet stay where they are until they step.
+		for s in 2:
+			var step: Vector2 = FALL_STEPS[s if a.grapple_legs > 0 else 1 - s]
+			var w := _smooth((u - step.x) / (step.y - step.x))
+			var from := home * _stood[s]
+			out.v[FighterPose.FOOT_L + s] = from.lerp(out.v[FighterPose.FOOT_L + s], w) + Vector3(0.0, 4.0 * w * (1.0 - w) * STEP_UP, 0.0)
+	else:
+		xf = _off_wall(a, out, xf, u)
+		home = (_gp._frame * xf).affine_inverse()
+	var let_go := FALL_HOLD if top else FALL_CLING
+	var on := 1.0 - _smooth((u - let_go.x) / (let_go.y - let_go.x))
+	if on > 0.0 and _live:
+		var h: Hold = leg_holds[SHOT if top else CAUGHT][a.grapple_legs]
+		var back_to := xf.affine_inverse()
+		for s in 2:
+			var ch := FighterPose.HAND_L + s
+			var goal := back_to * (_x * (_part(h.part[s]) * h.at[s]))
+			var sh := _rig.fk_shoulder(out, s)
+			goal = sh + (goal - sh).limit_length((_rig.arm_l1[s] + _rig.arm_l2[s]) * MAX_REACH)
+			out.v[ch] = (out.v[ch] as Vector3).lerp(goal, on)
+	return xf
+
+
+## Falling he slides down the fence: trunk and head stay in front of it, at first his back stays on it.
+func _off_wall(a: CombatAnimState, out: FighterPose, xf: Transform3D, u: float) -> Transform3D:
+	if a.cage_inradius <= 0.0:
+		return xf
+	var pts := PackedVector3Array()
+	_rig.apply(out)
+	_rig.body_points(pts)
+	var ks := maxf(_gp.lib.height, 0.01)
+	var turn := Basis(Vector3.UP, a.self_yaw)
+	for k in 8:
+		var n := Vector3(sin(k * PI / 4.0), 0.0, cos(k * PI / 4.0))
+		var gap := (a.cage_inradius - a.self_pos.dot(n)) / ks
+		if gap > 1.6:
+			continue
+		var m := n * turn
+		var far := -INF
+		for i: int in FALL_SKIN:
+			far = maxf(far, (xf * pts[i]).dot(m) + float(FALL_SKIN[i]))
+		var over := far + FENCE_SKIN - gap
+		if over < 0.0:
+			# (Only the panel at his back: he stands within its length.)
+			over *= (1.0 - _smooth(u / 0.4)) * _smooth((LEAN_FROM - gap) / 0.2)
+		xf.origin -= m * clampf(over, -0.10, 0.35)
+	return xf
 
 
 ## One foot after the other goes to its place at the fence.
@@ -633,6 +913,8 @@ func _moves(out: FighterPose, side: int, w: float) -> void:
 func fence(a: CombatAnimState, p: FighterPose) -> void:
 	back = 0.0
 	_wall = Vector3.ZERO
+	if a.grapple_legs != 0 and a.grapple_role == &"bottom":
+		back = 1.0 - _smooth(a.grapple_time / (GrappleData.LEGS_FALL_TIME * 0.5))
 	if a.grapple != &"clinch" or a.cage_inradius <= 0.0:
 		return
 	var n := Vector3.ZERO
@@ -733,14 +1015,21 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 	if not _live:
 		return false
 	var side := OPEN if absf(_cage) < 0.5 else (PRESS if _cage > 0.0 else PIN)
-	var h: Hold = holds[side][a.grapple_role]
+	var h: Hold = leg_holds[CAUGHT][1] if _low != 0 else holds[side][a.grapple_role]
+	var pinned := side == PIN or _low != 0
+	# (His head is at the left hip: the same with the left arm.)
+	var mirror := Vector3(1.0, 1.0, 1.0)
+	if _low < 0:
+		mirror.x = -1.0
+		_mirror(out)
 	var keys: Array = h.strikes[id]
 	_k.lerp_poses((keys[0] as GrapplePoses.GKey).pose, (keys[1] as GrapplePoses.GKey).pose, e)
 	# To where his head / belly really is.
 	var knee := id == &"knee"
 	var elbow := id == &"c_elbow"
 	var at := (_opp[HurtProxy.P_ABD_A] + _opp[HurtProxy.P_ABD_B]) * 0.5 if knee else (_opp[HurtProxy.P_HEAD_A] + _opp[HurtProxy.P_HEAD_B]) * 0.5
-	var off := (_x * at - (h.belly if knee else h.head)) * e
+	at = _x * at * mirror
+	var off := (at - (h.belly if knee else h.head)) * e
 	if knee:
 		off = Vector3(off.x, 0.0, off.z).limit_length(0.08)
 		_k.v[FighterPose.FOOT_R] += off
@@ -753,9 +1042,9 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 		_body.v[FighterPose.CLAV_R] = _k.v[FighterPose.CLAV_R]
 		if not _aim_ok:
 			# (After the contact the head flies off, the arm does not follow it.)
-			_aim = _x * at
+			_aim = at
 			_aim_ok = e >= 1.0
-		_k.v[FighterPose.SPINE_ROT] += _elbow_room(_body, _aim, side == PIN) * e
+		_k.v[FighterPose.SPINE_ROT] += _elbow_room(_body, _aim, pinned) * e
 	else:
 		_k.v[FighterPose.HAND_R] += off.limit_length(0.2)
 	for ch in FighterPose.COUNT:
@@ -768,8 +1057,30 @@ func strike(a: CombatAnimState, id: StringName, w: float, e: float, out: Fighter
 				continue
 			out.v[ch] = v0.normalized().slerp(v1.normalized(), w) if ch == FighterPose.ELBOW_R else v0.lerp(v1, w)
 	if elbow:
-		_elbow_arm(out, _aim, side == PIN, e, out.v, w)
+		_elbow_arm(out, _aim, pinned, e, out.v, w)
+	if _low < 0:
+		_mirror(out)
 	return true
+
+
+## Left and right of a pose changed over.
+static func _mirror(p: FighterPose) -> void:
+	for ch: int in [FighterPose.CLAV_L, FighterPose.HAND_L, FighterPose.ELBOW_L, FighterPose.WRIST_L,
+			FighterPose.FOOT_L, FighterPose.KNEE_L, FighterPose.FOOT_L_ROT]:
+		var l: Vector3 = p.v[ch]
+		p.v[ch] = p.v[ch + 1]
+		p.v[ch + 1] = l
+	for ch: int in [FighterPose.HIP_POS, FighterPose.HAND_L, FighterPose.HAND_R, FighterPose.ELBOW_L, FighterPose.ELBOW_R,
+			FighterPose.WRIST_L, FighterPose.WRIST_R, FighterPose.FOOT_L, FighterPose.FOOT_R, FighterPose.KNEE_L,
+			FighterPose.KNEE_R, FighterPose.ADD_HIP_POS]:
+		p.v[ch] *= Vector3(-1.0, 1.0, 1.0)
+	for ch: int in [FighterPose.HIP_ROT, FighterPose.SPINE_ROT, FighterPose.NECK_ROT, FighterPose.FOOT_L_ROT,
+			FighterPose.FOOT_R_ROT, FighterPose.ADD_HIP_ROT, FighterPose.ADD_SPINE_ROT]:
+		p.v[ch] *= Vector3(1.0, -1.0, -1.0)
+	var m: Vector3 = p.v[FighterPose.MISC]
+	p.v[FighterPose.MISC] = Vector3(m.x, m.z, m.y)
+	var t: Vector3 = p.v[FighterPose.TOES]
+	p.v[FighterPose.TOES] = Vector3(t.y, t.x, t.z)
 
 
 ## A break or trip (`k`, written for the open hold) as a change of the hold the pair is in.
