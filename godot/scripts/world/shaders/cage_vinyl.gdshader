@@ -12,7 +12,7 @@ uniform sampler2D leather_rough : hint_default_white, filter_linear_mipmap_aniso
 uniform vec3 base_color : source_color = vec3(0.022, 0.022, 0.025);
 uniform float tile = 0.6;            // metres per texture tile
 uniform float normal_strength = 0.35;
-uniform float min_keep = 0.08;        // fraction of pixels kept when fully faded
+uniform float min_keep = 0.0;         // fraction of pixels kept when fully faded
 
 varying vec3 w_pos;
 varying vec3 w_nrm;

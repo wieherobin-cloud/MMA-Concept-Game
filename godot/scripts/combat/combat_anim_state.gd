@@ -54,6 +54,8 @@ var stun_time: float = 0.0
 ## 0..1 wobble intensity while rocked (heavy short-term head trauma). Fades out as the
 ## fighter recovers.
 var rocked: float = 0.0
+## Clock of the wobble (s), -1 = none given: it runs on by itself.
+var rocked_time: float = -1.0
 ## 0..1 doubled over after a hurting body shot.
 var body_hurt: float = 0.0
 ## 0..1 limp from leg damage; `limp_leg` is the worse leg (0 = left/lead, 1 = right/rear).
@@ -71,6 +73,18 @@ var ko: bool = false
 var fall_kind: StringName = &"back"
 ## -1..1 lateral component of the fall in the fighter's local frame (+ = fighter's left).
 var fall_side: float = 0.0
+## Zone of the hit that put him down.
+var down_zone: StringName = &""
+## Striking a downed fighter (FighterCombatState.fu_*; the time is interpolated).
+var fu_stance: StringName = &""
+var fu_strike: StringName = &""
+var fu_time: float = 0.0
+var fu_windup: float = 0.0
+var fu_len: float = 0.0
+var fu_side: int = 0
+var fu_zone: StringName = &"head"
+var fu_seq: int = 0
+var fu_spot: Vector3 = Vector3.ZERO
 ## 0..1 winner's celebration after the fight ended (arms up).
 var celebrate: float = 0.0
 ## 1 once this fighter has lost the fight (loser pose; render only).
@@ -94,14 +108,27 @@ var grapple_action_time: float = 0.0
 var grapple_action_len: float = 0.0
 ## Outcome of a position action. It is only known at the action's end; false until then.
 var grapple_action_ok: bool = false
+## Direction of the running transition (GrappleData.LEFT, ...) and the one he blocks, &"" none.
+var grapple_dir: StringName = &""
+var grapple_deny: StringName = &""
+## Clinch: &"pressing" / &"pinned" at the fence, what is left of the swing round after a turn off it
+## (1..0, + to the left) and how hard he pushes forward (-1..1).
+var clinch_cage: StringName = &""
+var clinch_swing: float = 0.0
+var clinch_push: float = 0.0
 ## During &"takedown": the state it lands in (&"guard", &"half_guard", &"side_control"), else &"".
 var grapple_landing: StringName = &""
+## The dive comes with a punch.
+var grapple_punch := false
 ## Length (s) of the &"standup" state; 0 = GrapplePoses.STANDUP_TIME.
 var standup_len: float = 0.0
 ## 0..1 rear-naked choke progress (both fighters see it), 0 when there is no choke.
 var choke: float = 0.0
 ## The bottom fighter tapped (fight over by submission).
 var tapped: bool = false
+## The submission that is on or being reached for (GrappleData id), and whether this fighter applies it.
+var sub: StringName = &""
+var sub_mine: bool = false
 ## 0..1 how hurt the bottom fighter of a ground state is (render only: cover-up amount for
 ## DownPoses.cover). Max of the rocked wobble and the referee's ground_hurt count towards
 ## DamageSystem.GROUND_TKO_HITS; 1 once stopped (ko). 0 when not on the bottom.
@@ -125,12 +152,16 @@ var opp_evade: float = 0.0
 ## The opponent's body as it was drawn last (HurtProxy.P_* points in his own frame, height
 ## scale 1; FighterRig.body_points). Empty: his stance / guard is assumed (previews, tests).
 var opp_body := PackedVector3Array()
+## The same while he is down or on the ground (his root transform included), empty otherwise.
+var opp_down := PackedVector3Array()
 ## Opponent's current grapple action (time interpolated, length, outcome), so this fighter
 ## can react to it (e.g. the shooter flattened by a sprawl, the top lifted by a bridge).
 var opp_grapple_action: StringName = &""
 var opp_grapple_action_time: float = 0.0
 var opp_grapple_action_len: float = 0.0
 var opp_grapple_action_ok: bool = false
+var opp_grapple_dir: StringName = &""
+var opp_clinch_push: float = 0.0
 
 # --- Cage (render side, filled by Fighter.render_update) -----------------------------
 ## This fighter's interpolated world position (x, z) and yaw, and the cage's inradius

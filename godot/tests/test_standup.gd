@@ -85,13 +85,7 @@ func test_jab_spam_does_not_beat_the_ai() -> void:
 			d.a.intent.set_to(dx / l * go, dz / l * go)
 			d.a.commands.strike = &"jab" if l < 1.35 else &""
 			d.ai_b.step(DT, d.b, d.a, d.bounds, d.b.intent, false)
-			d.combat.pre_step(DT, d.a, d.b)
-			d.a.movement.step(DT, d.a.intent, d.b.movement.x, d.b.movement.z, d.a.modifiers)
-			d.b.movement.step(DT, d.b.intent, d.a.movement.x, d.a.movement.z, d.b.modifiers)
-			FighterMovement.separate_fighters(d.a.movement, d.b.movement)
-			d.bounds.constrain(d.a.movement)
-			d.bounds.constrain(d.b.movement)
-			d.combat.post_step(DT, d.a, d.b)
+			d.combat.step(DT, d.a, d.b, d.bounds)
 		if d.combat.fight_over and d.combat.winner == 0:
 			wins += 1
 	assert_lt(wins, 5, "only jabs won %d of 8 fights" % wins)
