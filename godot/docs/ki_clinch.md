@@ -51,6 +51,8 @@ Im Schnitt 42 → 33 %. Gegen Striker und Ringer ändert sich nichts über die S
 
 ## Offen
 
+Die ersten beiden Punkte sind inzwischen gelöst, siehe [`ki_ausgleich.md`](ki_ausgleich.md).
+
 - **Striker auf Hard:** siehe oben, er verliert vor allem gegen Ringer und BJJ-Kämpfer am Boden.
 - **Der Ringer ist auf Hard der Stärkste** (rund 60 % gegen die anderen, vorher auch). Etwa 15 Varianten beim
   BJJ-Kämpfer haben daran nichts geändert. Die Ursache liegt am Boden, wo er den meisten Schaden macht.

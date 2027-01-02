@@ -1302,7 +1302,7 @@ func _top_step(dt: float, cmd: CombatCommands, s: FighterCombatState, os: Fighte
 		return
 	cmd.block = _guards_submission(p, gs)
 	_press_timer = float(params.reaction) * 0.5
-	if _block_transition(cmd, s, p, style.top.deny):
+	if _block_transition(cmd, s, p, style.top.deny_hard if level == AIStyles.Level.HARD else style.top.deny):
 		return
 	if _lets_up():
 		cmd.grapple = &"clinch"  # stands up again

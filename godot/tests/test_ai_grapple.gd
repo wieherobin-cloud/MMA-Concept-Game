@@ -257,7 +257,7 @@ func test_no_grapple_commands_after_the_fight_or_while_incapacitated() -> void:
 		assert_eq(_step(duel2), &"")
 		assert_eq(duel2.a.commands.strike, &"")
 	# Doubled over (incapacitated), standing and on the ground, top and bottom.
-	for top in [0, 1]:
+	for top: int in [0, 1]:
 		var duel3 := _vs_dummy(&"wrestler", AIStyles.Level.HARD, 0.8)
 		duel3.combat.grapple.debug_enter(&"half_guard", top, duel3.a, duel3.b)
 		for i in 120:
@@ -347,3 +347,27 @@ func test_the_bjj_fighter_rarely_counters_on_hard() -> void:
 			assert_lt(bjj, chance * 0.5)
 		else:
 			assert_near(bjj, chance, 1e-6)
+
+
+## Share of the opponent's transitions the top fighter holds in the right direction.
+func _held(id: StringName, lvl: int) -> float:
+	var ai := AIController.new(id, lvl, 7)
+	var duel := _vs_dummy(id, lvl, 0.8)
+	var cmd := CombatCommands.new()
+	var top: Dictionary = ai.style.top
+	ai._pgdir[0] = GrappleData.LEFT
+	var held := 0
+	for i in 2000:
+		ai._judged_time = -1.0
+		cmd.deny = &""
+		if ai._block_transition(cmd, duel.a.combat, 0, top.deny_hard if lvl == AIStyles.Level.HARD else top.deny):
+			held += int(cmd.deny == GrappleData.LEFT)
+	return held / 2000.0
+
+
+func test_the_wrestler_holds_the_top_position_best_of_all() -> void:
+	for lvl: int in 3:
+		assert_gt(_held(&"wrestler", lvl), _held(&"striker", lvl) + 0.01, "level %d" % lvl)
+	var normal := _held(&"wrestler", AIStyles.Level.NORMAL)
+	assert_gt(normal, _held(&"bjj", AIStyles.Level.NORMAL) * 1.3)
+	assert_lt(normal, 0.65, "but he can still be swept")
