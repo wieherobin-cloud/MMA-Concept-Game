@@ -2,7 +2,7 @@ extends Node
 ## Pictures of the clinch at the fence from the real game, driven through the controls like a
 ## player (not part of the game). Needs a window or xvfb-run:
 ##   xvfb-run -a godot --rendering-method gl_compatibility --fixed-fps 60 --path godot res://tools/qa/qa_clinch.tscn -- --nomenu
-##       [--red=wrestler] [--blue=striker] [--story=press|turn|block|trip|break|grip] [--from=1.4] [--dir=right|up|down|left]
+##       [--red=wrestler] [--blue=striker] [--story=press|turn|block|trip|legs|break|grip|ko|ko_legs] [--from=1.4] [--dir=right|up|down|left]
 ##       [--shots=40,120,...] [--size=1600x900] [--nohud] [--tag=x]
 ## Red ties up `from` m in front of the fence and pushes there; blue is played by the script. Every
 ## roll succeeds. Writes build/qa/clinch_<story>[_<tag>]_<step>.png and prints the state at each one.
@@ -105,6 +105,21 @@ func _script(story: String, step: int) -> void:
 				b.deny = &"left"
 			if story == "legs_elbow" and (step == 184 or step == 210):
 				b.strike = &"elbow"
+		"ko", "ko_legs":
+			# Knocked out of the clinch: by the one who presses, or from above at the legs.
+			if story == "ko_legs" and step == 160:
+				r.grapple = &"takedown"
+				r.grapple_dir = &"left"
+			var at := 190 if story == "ko_legs" else 170
+			var hitter: Fighter = game.blue if story == "ko_legs" else game.red
+			var victim: Fighter = game.red if story == "ko_legs" else game.blue
+			if step == at:
+				hitter.attributes = hitter.attributes.duplicate()
+				hitter.attributes.punch_power = 400.0
+				victim.combat.daze = DamageSystem.KO
+				victim.combat.daze_delay = 2.0
+				hitter.combat.stamina = 100.0
+				hitter.commands.strike = &"elbow"
 		"break":
 			if step == 160:
 				b.grapple = &"clinch"

@@ -3,12 +3,15 @@ extends Node
 ## and saves to godot/build/qa/rounds/. What to do is given with --qa=:
 ##   flow      AI vs AI: start, clock, the way from the bell to the break (sheet), break, pause
 ##             screen, the cut to the next round (sheet), the second break
-##   decision  AI vs AI over three rounds: the last bell (sheet), result strip, results screen
+##   decision  AI vs AI over all rounds (five with --rounds=5): the last bell (sheet), result strip, results screen
 ##   draw      the same with two fighters who do nothing
 ##   finish    a KO in round 2: result strip and results screen
-##   menu      fighter select with the round length
+##   menu      fighter select with the rounds
 ##   bells     the bell in one situation after the other (strike, clinch, takedown, every ground
 ##             position, choke, knockdown, fence), one sheet each; --only=NAME for one of them
+##   walk      the way from the bell to the corner from close by (one sheet for each fighter), the
+##             stand in the break, the way back into the guard, the last bell up to the verdict
+##             (red wins)
 ##   Godot --path godot --fixed-fps 60 res://tools/qa/qa_rounds.tscn -- --qa=flow [--qa-seed=N]
 ##       [--qa-red=striker --qa-blue=wrestler] [--qa-round=20] [--qa-quality=0..3]
 ## Needs --fixed-fps: only the frames that are saved are drawn (RenderingServer.render_loop_enabled),
@@ -54,6 +57,8 @@ func _ready() -> void:
 			await _bells(args.get("--only", ""))
 		"menu":
 			await _menu()
+		"walk":
+			await _walk()
 		_:
 			await _end(what)
 	RenderingServer.render_loop_enabled = true
@@ -191,6 +196,61 @@ func _menu() -> void:
 	game.menu._focus(game.menu._opt_rounds)
 	await _frames(20)
 	await _shot("41_select_rounds")
+	game.menu._opt_rounds.step(2)
+	await _frames(20)
+	await _shot("42_select_five")
+	game.menu._opt_rounds.step(-2)  # it is saved for the next time
+
+
+# ------------------------------------------------------------------------------ at ease
+
+var _near: Camera3D
+
+
+## `count` pictures of one fighter; the camera goes along with him, `from` = where it is.
+func _follow(name: String, f: Fighter, count: int, every: int, from: Vector3) -> void:
+	get_window().size = Vector2i(480, 640)
+	var sheet := Image.create(8 * 324, ceili(count / 8.0) * 424, false, Image.FORMAT_RGB8)
+	for i in count:
+		_near.current = true
+		_near.position = f.position + from + Vector3(0.0, 1.0, 0.0)
+		_near.look_at(f.position + Vector3(0.0, 0.9, 0.0))
+		var img := await _grab()
+		img.convert(Image.FORMAT_RGB8)
+		img.resize(320, 420, Image.INTERPOLATE_LANCZOS)
+		sheet.blit_rect(img, Rect2i(0, 0, 320, 420), Vector2i((i % 8) * 324, (i / 8) * 424))
+		await _frames(every - 1)
+	_save(sheet, name)
+
+
+func _walk() -> void:
+	game.p2_manual = true  # nobody at the controls
+	game.ai_red = null
+	_near = Camera3D.new()
+	_near.fov = 42.0
+	add_child(_near)
+	for f: Fighter in [game.red, game.blue]:
+		var id := "red" if f == game.red else "blue"
+		game.reset_fight()
+		await _frames(30)
+		game.red.movement.reset(-0.6, 0.0, PI / 2.0)
+		game.blue.movement.reset(0.6, 0.0, -PI / 2.0)
+		await _frames(30)
+		_r.round_time = _r.round_seconds
+		await _follow("50_walk_" + id, f, 32, 5, Vector3(0.0, 0.0, 2.6))
+		await _until(func() -> bool: return _r.phase == FightManager.BREAK)
+		await _follow("51_break_" + id, f, 8, 20, Vector3(0.0, 0.0, 2.6).rotated(Vector3.UP, f.rotation.y + 0.5))
+		_r.round_no = _r.rounds - 1
+		_r.break_time = _r.break_seconds - 0.3
+		await _until(func() -> bool: return _r.live())
+		await _follow("52_guard_" + id, f, 8, 5, Vector3(0.0, 0.0, 2.6))
+		game.red.movement.reset(-0.6, 0.0, PI / 2.0)
+		game.blue.movement.reset(0.6, 0.0, -PI / 2.0)
+		await _frames(30)
+		game.red.commands.strike = &"cross"  # red wins on points
+		await _frames(60)
+		_r.round_time = _r.round_seconds
+		await _follow("53_last_bell_" + id, f, 40, 12, Vector3(1.6 if f == game.red else -1.6, 0.0, 2.1))
 
 
 # ------------------------------------------------------------------------------ the bell

@@ -168,7 +168,7 @@ func test_judges_differ_only_in_close_rounds() -> void:
 		assert_eq(_score([70.0, 30.0, 0.0, 9.5], j), Vector2i(10, 9), "a clear round")
 
 
-## Three rounds as (red, blue) per judge -> the decision.
+## Rounds as (red, blue) per judge -> the decision.
 func _decide(rounds: Array) -> Scorecard:
 	var c := Scorecard.new()
 	for r in rounds.size():
@@ -207,6 +207,17 @@ func test_decisions() -> void:
 	c = _decide([[red, blue, [10, 8]], [red, blue, blue], [red, blue, blue]])
 	assert_eq(c.winner, -1)
 	assert_eq(c.verdict_text(), "Split draw")
+
+
+func test_decision_after_five_rounds() -> void:
+	var red := [10, 9]
+	var blue := [9, 10]
+	var c := _decide([[red, red, blue], [blue, blue, blue], [blue, red, red], [red, blue, blue], [red, red, blue]])
+	assert_eq(c.total(0), Vector2i(48, 47))
+	assert_eq(c.total(1), Vector2i(48, 47))
+	assert_eq(c.total(2), Vector2i(46, 49))
+	assert_eq(c.winner, 0)
+	assert_eq(c.verdict_text(), "Split decision")
 
 
 func test_middle_score() -> void:

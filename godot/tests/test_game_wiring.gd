@@ -89,7 +89,7 @@ func test_first_grapple_press_wins() -> void:
 
 
 func test_rounds_bell_break_and_decision() -> void:
-	_section("rounds", 30)
+	_section("rounds", 31)
 
 
 # ------------------------------------------------------------------ checks (child process)
@@ -295,12 +295,13 @@ static func _results_screen(g: Game) -> Dictionary:
 ## Two fighters nobody controls, rounds of 2 s.
 static func _rounds(g: Game) -> void:
 	var r := g.rounds
-	var minutes := g.menu.settings.round_minutes
-	g.menu.settings.round_minutes = 5
+	var chosen := g.menu.settings.fight()
+	g.menu.settings.set_fight(Vector2i(5, 5))
 	g.hud.visible = false  # as on the title
 	g.menu.fight_requested.emit(&"striker", &"wrestler", &"p2", -1)
 	_check("rounds", "length_from_the_menu", r.round_seconds == 300.0, str(r.round_seconds))
-	g.menu.settings.round_minutes = minutes
+	_check("rounds", "number_from_the_menu", r.rounds == 5, str(r.rounds))
+	g.menu.settings.set_fight(chosen)
 	g._round_seconds = 2.0
 	g.reset_fight()
 	_check("rounds", "length_from_the_command_line", r.round_seconds == 2.0, str(r.round_seconds))
@@ -376,7 +377,7 @@ static func _rounds(g: Game) -> void:
 	g.set_demo(false)
 	g._round_seconds = 0.0
 	g.reset_fight()
-	_check("rounds", "default_length", r.round_seconds == minutes * 60.0, str(r.round_seconds))
+	_check("rounds", "default_rounds", r.rounds == chosen.x and r.round_seconds == chosen.y * 60.0, "%d x %s" % [r.rounds, r.round_seconds])
 
 
 static func _pause_and_rematch(tree: SceneTree, g: Game) -> void:
