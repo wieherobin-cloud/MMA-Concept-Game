@@ -283,6 +283,71 @@ func test_results_screen() -> void:
 	_done(m)
 
 
+func test_results_after_a_decision() -> void:
+	var m := _menu()
+	var stats := {
+		"winner": 0, "method": &"decision", "finish": "Split decision  ·  29–28  ·  28–29  ·  29–28", "round": 3,
+		"time": 180.0, "red_id": &"striker", "blue_id": &"wrestler", "verdict": "Split decision",
+		"judges": [[Vector2i(10, 9), Vector2i(9, 10), Vector2i(10, 9)], [Vector2i(10, 9), Vector2i(9, 10), Vector2i(9, 10)],
+			[Vector2i(10, 9), Vector2i(9, 10), Vector2i(10, 9)]],
+		"red": {"control": 65.0, "submissions": 1}, "blue": {},
+	}
+	m.show_results(stats)
+	assert_eq(m._res_method.text, "DECISION")
+	assert_eq(m._res_winner.text, "MATEO \"VIPER\" REYES WINS")
+	assert_eq(m._res_detail.text, "Split decision  ·  3 rounds", "the totals are on the judges' cards")
+	assert_true(m._res_judges.visible, "scorecards")
+	assert_eq(MainMenu.StatsTable.text(stats.red, "control"), "1:05")
+	stats.winner = -1
+	stats.verdict = "Majority draw"
+	m.show_results(stats)
+	assert_eq(m._res_method.text, "DRAW")
+	assert_eq(m._res_winner.text, "NO WINNER")
+	assert_eq(m._res_detail.text, "Majority draw  ·  3 rounds")
+	m.show_results({"winner": 0, "method": &"ko", "finish": "Cross", "round": 2, "time": 41.0,
+			"red_id": &"striker", "blue_id": &"wrestler"})
+	assert_false(m._res_judges.visible, "no scorecards after a knockout")
+	_done(m)
+
+
+## ROUNDS in the select screen: left of BACK, changed with ← and →, kept for next time.
+func test_rounds_option() -> void:
+	var m := _menu()
+	m.show_select()
+	_key(m, KEY_DOWN)
+	assert_eq((_focus(m) as Button).text, "BACK")
+	_key(m, KEY_LEFT)
+	assert_eq(_focus(m), m._opt_rounds)
+	assert_eq(m.settings.fight(), Vector2i(FightManager.ROUNDS, 3), "three rounds of three minutes")
+	var shown := [m._opt_rounds.value()]
+	for k in 3:
+		_key(m, KEY_RIGHT)
+		shown.append(m._opt_rounds.value())
+	assert_eq(shown, ["3 × 3 min", "3 × 5 min", "5 × 3 min", "5 × 5 min"])
+	_key(m, KEY_LEFT)
+	assert_eq(m.settings.fight(), Vector2i(5, 3))
+	assert_eq(_focus(m), m._opt_rounds, "stays on the option")
+	var t := MenuSettings.new(CFG)
+	assert_true(t.load_settings(), "saved")
+	assert_eq(t.fight(), Vector2i(5, 3))
+	t.set_fight(Vector2i(4, 3))
+	t.set_fight(Vector2i(5, 4))
+	assert_eq(t.fight(), Vector2i(5, 3), "only 3 or 5 of either")
+	# A file from before the choice of the number of rounds.
+	var old := ConfigFile.new()
+	old.set_value("fight", "round_minutes", 5)
+	old.save(CFG)
+	t = MenuSettings.new(CFG)
+	t.load_settings()
+	assert_eq(t.fight(), Vector2i(3, 5))
+	_key(m, KEY_DOWN)
+	assert_eq((_focus(m) as Button).text, "BACK", "up and down lead away from it")
+	_key(m, KEY_LEFT)
+	_key(m, KEY_UP)
+	assert_eq(_focus(m), m.fighter_card(0, 0))
+	_done(m)
+
+
 func test_fight_stats_counts() -> void:
 	var s := FightStats.new()
 	var a := FighterCombatState.new(FighterAttributes.ARCHETYPES[&"striker"].attributes)
@@ -311,6 +376,16 @@ func test_fight_stats_counts() -> void:
 	e.attacker = 1
 	e.type = &"takedown"
 	s.record(e)
+	e.type = &"choke"
+	s.record(e)
+	var g := GrappleSystem.new()
+	g.state = &"mount"
+	g.top = 0
+	s.sample_control(0.5, g)
+	g.in_play = false  # after the bell
+	s.sample_control(0.5, g)
+	assert_eq(s.blue.submissions, 1)
+	assert_near(s.red.control, 0.5, 1e-6, "time on top, only in the round")
 	assert_eq(s.red.landed, 1)
 	assert_eq(s.blue.blocked, 1, "blue blocked red's strike")
 	assert_eq(s.red.knockdowns, 1)

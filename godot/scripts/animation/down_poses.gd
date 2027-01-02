@@ -47,6 +47,8 @@ const KNEEL_ANKLE := 0.075
 const FOOT_SOFT_MIN := 0.066
 ## Elbow radius (FighterAnimator.R_ELBOW).
 const R_ELBOW := 0.045
+## Back knockdown: how far (m) the posted hand swings out (and up) round the hip on its way off the mat.
+const ROUND_HIP := Vector2(0.14, 0.05)
 ## Fencing response (back KO): arm held up, then drops onto the mat (s).
 const FENCE_HOLD := 1.3
 const FENCE_DROP := 0.42
@@ -1421,8 +1423,10 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 			# Head shot, the legs go for an instant: dips, the rear knee lands first (the
 			# pelvis stops on it), then the trunk folds a little and the lead glove reaches
 			# down (no collapse), head up.
+			# (From one knee, at the other one's legs in the clinch, there is nothing left to dip.)
 			var k1 := _scratch(0, ff_dip, 3)
-			_tk_add(0.17, k1, I, _pel(k1))
+			if _pel(s0).y > _pel(k1).y:
+				_tk_add(0.17, k1, I, _pel(k1))
 			_tk_add(0.34, ff_knee, I, _pel(ff_knee), STOP_PEL)
 			land = 0.52
 			amp = 0.3
@@ -1438,7 +1442,8 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 			# Knees buckle, knees hit, timbers face first over them (the pelvis swings on an
 			# arc about the knees), no arm braking.
 			var k1 := _scratch(0, fk_buckle, 3)
-			_tk_add(0.15, k1, I, _pel(k1))
+			if _pel(s0).y > _pel(k1).y:
+				_tk_add(0.15, k1, I, _pel(k1))
 			_tk_add(0.36, fk_knees, I, _pel(fk_knees), STOP_PEL)
 			var mid := _pool[2]
 			_lerp(mid, fk_knees, _c, 0.45)
@@ -1450,7 +1455,13 @@ func _fall(standing: FighterPose, out: FighterPose, tau: float, t: float) -> Tra
 			amp = 1.2
 	_tk_add(land, _c, lr.basis, lp, STOP_ALL)
 	if tau < land:
-		return _tk_eval(out, tau)
+		var root := _tk_eval(out, tau)
+		if variant == V_BACK and tau > 0.52:
+			# The posted hand comes round the hip on its way up, not through it.
+			var h := 1 if _fall_side < 0.0 else 0
+			var up := sin(PI * (tau - 0.52) / (land - 0.52))
+			out.v[FighterPose.HAND_L + h] += Vector3(ROUND_HIP.x * (1.0 - 2.0 * h), ROUND_HIP.y, 0.0) * up * up
+		return root
 	# Landing: the head rebounds off the mat, the limbs flop and settle.
 	out.assign(_c)
 	_impact(out, (tau - land) / maxf(fall_length() - land, 0.01), amp)

@@ -7,6 +7,7 @@ var attributes: Dictionary
 var health := HealthZones.new()
 var modifiers := MoveModifiers.new()
 var commands := CombatCommands.new()
+var intent := MoveIntent.new()
 var height_scale: float = 1.0
 var combat: FighterCombatState
 
