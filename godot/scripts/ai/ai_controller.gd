@@ -747,8 +747,8 @@ func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: Octagon
 		desired = SHOOT_DESIRED
 		lateral = float(style.circle) * 0.15
 		fast = d > SHOOT_GO + BURST_GAP
-	elif grapple_plan == &"clinch":
-		desired = CLINCH_DESIRED
+	elif grapple_plan == &"clinch" or _reaching(me.combat):
+		desired = CLINCH_DESIRED  # also while the arms are out, or it backs off from its own grip
 		lateral = 0.0
 		fast = d > CLINCH_GO + BURST_GAP
 	elif state == &"engage":
@@ -803,6 +803,11 @@ func _move(intent: MoveIntent, me: Variant, mv: FighterMovement, bounds: Octagon
 ## Own grapple action still running (a finished one stays visible for one step).
 static func _g_busy(s: FighterCombatState) -> bool:
 	return s.g_action != &"" and (s.g_action_len <= 0.0 or s.g_action_time < s.g_action_len - 1e-6)
+
+
+## Its arms are out for the clinch.
+static func _reaching(s: FighterCombatState) -> bool:
+	return s.g_action == &"clinch_reach" and _g_busy(s)
 
 
 ## The opponent's shoot / trip is still running, so a sprawl press now still counts.
