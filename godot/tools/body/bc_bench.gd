@@ -16,7 +16,7 @@ func _initialize() -> void:
 	var vb := _mk(&"bjj")
 	var bc := BodyCollision.new()
 	bc.measure_after = false
-	for layout in ["stance", "clinch", "mount", "back"]:
+	for layout: String in ["stance", "clinch", "mount", "back"]:
 		var aa := CombatAnimState.new()
 		var ab := CombatAnimState.new()
 		vb.position = Vector3.ZERO

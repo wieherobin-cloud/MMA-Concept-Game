@@ -378,6 +378,7 @@ func _scenario(n: String) -> Dictionary:
 		"clinch": d.merge(clinch, true)
 		"clinch_knee": d.merge(clinch, true); d.merge({ aa = &"knee", a0 = 0.6, al = 0.55, T = 0.85 }, true)
 		"clinch_punch": d.merge(clinch, true); d.merge({ aa = &"short_punch", a0 = 0.6, al = 0.4, T = 0.75 }, true)
+		"clinch_elbow": d.merge(clinch, true); d.merge({ aa = &"c_elbow", a0 = 0.6, al = 0.6, T = 0.86 }, true)
 		"clinch_break": d.merge(clinch, true); d.merge({ ba = &"break", b0 = 0.6, bl = 0.3, T = 0.78 }, true)
 		"clinch_trip": d.merge(clinch, true); d.merge({ aa = &"trip", a0 = 0.6, al = 0.35, T = 0.9 }, true)
 		"sprawl_late": d.merge({ aa = &"stuffed", al = 0.7, T = 0.3, sep = 0.7, ba = &"sprawl", bl = 0.6, b0 = 0.0 }, true)

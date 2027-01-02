@@ -45,6 +45,8 @@ const HEAD_GAIN := 1.4
 const HEAD_HOLD := 0.07
 const BODY_FOLD := 0.44
 const BODY_HOLD := 0.12
+## Share of the doubled-over posture of a body-hurt man that is left in the clinch.
+const BENT_IN_CLINCH := 0.3
 const LEG_GAIN := 1.35
 
 ## Output delta pose (valid until the next evaluate()).
@@ -77,6 +79,7 @@ var _bh := Vector2.ZERO
 var _bh_age := 0.0
 var _bh_side := -1.0
 var _bh_liver := false
+var _bh_room := 1.0
 var _st := Vector2.ZERO
 
 # From the stance (set in setup): guard tightening delta per hand, hand-to-side clutch deltas
@@ -525,8 +528,16 @@ func _sustained(dt: float, cs: CombatAnimState, down: bool, guard_w: float, d: F
 	var st_on := cs != null and not down and cs.stun > 0.0 and cs.stun_time >= 0.08
 	_st = _follow(_st, clampf(cs.stun, 0.0, 1.0) if st_on else 0.0, dt, 10.0 if st_on else 5.0)
 	var b := clampf(_bh.x, 0.0, 1.0)
+	var hurt := b
 	var s := clampf(_st.x, 0.0, 1.0) * (1.0 - b)
 	var t := _time
+	# In the clinch he bends over already and the other one is in the way: only a part of it on top (nothing
+	# at his legs, where he is down on one knee).
+	var room := 1.0
+	if cs != null and cs.grapple == &"clinch":
+		room = 0.0 if cs.grapple_action == &"legs" else BENT_IN_CLINCH
+	_bh_room = room if b <= 0.001 else move_toward(_bh_room, room, 3.0 * dt)
+	b *= _bh_room
 	if b > 0.001:
 		var sg := _bh_side
 		var hs := 1 if sg < 0.0 else 0
@@ -563,4 +574,4 @@ func _sustained(dt: float, cs: CombatAnimState, down: bool, guard_w: float, d: F
 		d.v[FighterPose.HAND_R] += Vector3(-0.01, -0.12, -0.04) * s * guard_w
 		d.v[FighterPose.ELBOW_L] += Vector3(0.0, -0.3, 0.0) * s
 		d.v[FighterPose.ELBOW_R] += Vector3(0.0, -0.3, 0.0) * s
-	return maxf(b, 0.5 * s)
+	return maxf(hurt, 0.5 * s)

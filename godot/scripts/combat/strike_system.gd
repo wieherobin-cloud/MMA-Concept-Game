@@ -3,12 +3,14 @@ extends RefCounted
 ## Per-fighter strike state machine: idle -> startup -> active -> recovery -> idle.
 ##
 ## - Phase lengths = strike times x time_scale, time_scale = strike_speed_factor(attribute)
-##   x fatigue_time_factor(stamina), fixed when the strike starts. punch_speed drives
-##   punches, kick_speed kicks; 90 -> 0.95, 65 -> 1.07 (faster fighters have shorter phases).
+##   x StaminaSystem.STRIKE_TIME, at most MAX_TIME_SCALE, fixed when the strike starts (so is
+##   its power). punch_speed drives punches, kick_speed kicks; 90 -> 0.95, 65 -> 1.07 (faster
+##   fighters have shorter phases).
 ## - A strike command is always put into a one-slot buffer (latest wins, expires after
 ##   BUFFER_TIME). The buffered strike starts as soon as the fighter is free (no strike, no
 ##   stun) or early inside the last `cancel_window x time_scale` seconds of recovery (combo
-##   cancel). So an idle fighter starts it in the same step.
+##   cancel). So an idle fighter starts it in the same step. Out of breath the window closes: the
+##   strikes no longer flow, one has to end before the next starts (and the buffer waits longer).
 ## - Body level is taken from commands.body_level at the time the key was pressed.
 ## - A strike that starts in a step has already advanced by that step's dt
 ##   (prev_elapsed = 0, elapsed = dt), so a phase lasting N steps really lasts N steps.
@@ -16,8 +18,11 @@ extends RefCounted
 ##
 ## Pure static functions, no allocations.
 
-## Buffered strike expires after this many seconds.
+## Buffered strike expires after this many seconds, at 0 stamina after BUFFER_TIRED more.
 const BUFFER_TIME := 0.3
+const BUFFER_TIRED := 0.3
+## However tired, stale and rushed it is, a strike never takes longer than this x its own length.
+const MAX_TIME_SCALE := 1.75
 ## strike_speed_factor = REF_FACTOR - (attr - REF_ATTR) x SLOPE: 65 -> 1.07, 90 -> 0.95.
 const REF_ATTR := 65.0
 const REF_FACTOR := 1.07
@@ -48,7 +53,8 @@ static func strike_speed_factor(speed_attr: float) -> float:
 ## Full time scale for a strike started now.
 static func strike_time_scale(def: Dictionary, s: FighterCombatState) -> float:
 	var attr: float = s.attributes.punch_speed if def.kind == &"punch" else s.attributes.kick_speed
-	return strike_speed_factor(attr) * StaminaSystem.fatigue_time_factor(s.stamina) * (1.0 + DamageSystem.ROCKED_SLOW if s.rocked else 1.0)
+	return strike_speed_factor(attr) * StaminaSystem.curve(StaminaSystem.STRIKE_TIME, s.stamina) \
+			* (1.0 + DamageSystem.ROCKED_SLOW if s.rocked else 1.0)
 
 
 ## Repeating one strike: the first REPEAT_FREE in a row are normal, each further one is weaker,
@@ -144,7 +150,9 @@ static func strike_sphere_position(def: Dictionary, body_level: bool, p: float, 
 ## Start a strike now (no checks). Costs stamina and resets the regen delay.
 static func start_strike(s: FighterCombatState, id: StringName, body_level: bool) -> void:
 	var def: Dictionary = StrikeData.STRIKES[id]
+	_leave_strike(s)
 	s.time_scale = strike_time_scale(def, s)
+	s.power = StaminaSystem.curve(StaminaSystem.POWER, s.stamina)
 	s.strike = id
 	s.def = def
 	s.level = StrikeData.strike_level(def, body_level)
@@ -173,15 +181,15 @@ static func start_strike(s: FighterCombatState, id: StringName, body_level: bool
 	if s.evade_counter:
 		s.counter_window = 0.0
 		s.time_scale *= EvadeSystem.COUNTER_TIME_MUL
-	var st := s.stamina - StaminaSystem.strike_stamina_cost(def, s.attributes.stamina) \
+	s.time_scale = minf(s.time_scale, MAX_TIME_SCALE)
+	StaminaSystem.spend(s, StaminaSystem.strike_stamina_cost(def, s.attributes.stamina) \
 			* (1.0 + FORWARD_COST * maxf(s.momentum, 0.0)) * (1.0 + STALE_COST * s.stale) \
-			* (1.0 + BURST_COST * burst_over(s.burst))
-	s.stamina = 0.0 if st < 0.0 else st
-	s.regen_delay = StaminaSystem.REGEN_DELAY
+			* (1.0 + BURST_COST * burst_over(s.burst)))
 
 
 ## Abort the current strike (e.g. hit cleanly during startup).
 static func interrupt_strike(s: FighterCombatState) -> void:
+	_leave_strike(s)
 	s.strike = &""
 	s.def = FighterCombatState.NO_DEF
 	s.phase = &"startup"
@@ -191,6 +199,20 @@ static func interrupt_strike(s: FighterCombatState) -> void:
 	s.contact_share = -1.0
 	s.hit_guard = false
 	s.fallback_pending = false
+
+
+## Remembers the strike that ends here (FighterCombatState.cut_*).
+static func _leave_strike(s: FighterCombatState) -> void:
+	if s.strike == &"":
+		return
+	s.cut_strike = s.strike
+	s.cut_level = s.level
+	s.cut_elapsed = s.elapsed
+	s.cut_scale = s.time_scale
+	s.cut_hit = s.has_hit
+	s.cut_share = s.contact_share
+	s.cut_guard = s.hit_guard
+	s.cut_age = 0.0
 
 
 ## Whether the buffered strike may start now.
@@ -209,6 +231,7 @@ static func can_start_queued(s: FighterCombatState) -> bool:
 		cancel_window *= FLOW_CANCEL
 	if not s.has_hit and def.id != &"jab":
 		cancel_window *= MISS_CANCEL
+	cancel_window *= 1.0 - StaminaSystem.fatigue_level(s.stamina)
 	var total := StrikeData.strike_duration(def, s.time_scale)
 	return total - s.elapsed <= cancel_window * s.time_scale + 1e-9
 
@@ -219,6 +242,7 @@ static func step_strike_machine(s: FighterCombatState, dt: float, cmd: CombatCom
 	s.prev_elapsed = s.elapsed
 	s.prev_last_hit_age = s.last_hit_age
 	s.last_hit_age += dt
+	s.cut_age += dt
 	if s.hitstun > 0.0:
 		s.hitstun = maxf(0.0, s.hitstun - dt)
 	if s.blockstun > 0.0:
@@ -244,7 +268,7 @@ static func step_strike_machine(s: FighterCombatState, dt: float, cmd: CombatCom
 
 	if s.queued != &"":
 		s.queued_age += dt
-		if s.queued_age > BUFFER_TIME:
+		if s.queued_age > BUFFER_TIME + BUFFER_TIRED * StaminaSystem.fatigue_level(s.stamina):
 			s.queued = &""
 	if cmd.strike != &"":
 		s.queued = cmd.strike

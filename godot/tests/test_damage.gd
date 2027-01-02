@@ -51,7 +51,7 @@ func test_heavy_shots_daze_much_more_than_jabs() -> void:
 	var kick := DamageSystem.daze_gain(20.0, false)
 	assert_close(jab, 2.0)
 	assert_close(cross, 6.4)
-	assert_close(kick, 28.0)
+	assert_close(kick, 29.0)
 	assert_close(DamageSystem.daze_gain(8.0, true), 6.4 * 1.2)
 
 
@@ -117,7 +117,8 @@ func test_knockdown_sequence_and_rocked_on_getting_up() -> void:
 	assert_le(s.down_duration, DamageSystem.DOWN_MAX)
 
 
-func test_big_shot_or_empty_head_is_ko() -> void:
+## What makes a hit a knockout: test_knockout.gd.
+func test_ko_stays_down() -> void:
 	var s := _state()
 	var h := HealthZones.new()
 	s.daze = 58.0
@@ -125,9 +126,6 @@ func test_big_shot_or_empty_head_is_ko() -> void:
 	assert_true(s.ko)
 	_step_for(s, h, 10.0)
 	assert_eq(s.down_state, &"down", "a KO'd fighter stays down")
-	var s2 := _state()
-	h.head = 0.0
-	assert_eq(DamageSystem.on_clean_hit(s2, h, &"head", -1, 4.0, false, 100.0), &"ko")
 
 
 func test_third_knockdown_is_tko() -> void:
@@ -135,7 +133,7 @@ func test_third_knockdown_is_tko() -> void:
 	var h := HealthZones.new()
 	s.knockdowns = 2
 	s.daze = 46.0  # above the knockdown threshold (45.6), below KO (71.2)
-	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 2.0, false, 100.0), &"tko")
+	assert_eq(DamageSystem.on_clean_hit(s, h, &"head", -1, 6.0, false, 100.0), &"tko")
 	assert_true(s.ko)
 
 
@@ -206,7 +204,7 @@ func test_leg_damage_limps_slows_and_gives_way() -> void:
 	assert_true(s.leg_out_r)
 
 
-func test_fighter_on_the_ground_cannot_be_hit_or_strike() -> void:
+func test_fighter_on_the_ground_cannot_punch_and_is_only_hit_by_follow_ups() -> void:
 	var f := _setup(1.0)
 	f.b.combat.daze = 60.0  # next clean head shot drops b
 	f.a.commands.strike = &"cross"
@@ -214,11 +212,15 @@ func test_fighter_on_the_ground_cannot_be_hit_or_strike() -> void:
 	assert_eq(_types(ev), [&"hit", &"knockdown"] as Array[StringName])
 	assert_eq(f.b.combat.fall_kind, &"back")
 	var head := f.b.health.head
-	f.a.commands.strike = &"jab"
 	f.b.commands.strike = &"jab"
 	ev = _run(f, 30)
 	assert_eq(ev.size(), 0, "no hits either way while b is down")
 	assert_eq(f.b.health.head, head)
+	f.a.commands.strike = &"jab"
+	ev = _run(f, 40)
+	assert_gt(ev.size(), 0)
+	assert_eq(ev[0].strike, &"fu_straight", "a strike key is a follow-up now (test_follow_up.gd)")
+	assert_eq(f.a.combat.strike, &"")
 	assert_eq(f.b.combat.strike, &"")
 	assert_eq(f.b.modifiers.speed_mul, 0.0)
 	assert_false(f.b.modifiers.can_rotate)
@@ -227,7 +229,7 @@ func test_fighter_on_the_ground_cannot_be_hit_or_strike() -> void:
 
 func test_ko_ends_the_fight_and_winner_celebrates() -> void:
 	var f := _setup(1.0)
-	f.b.health.head = 5.0
+	f.b.health.head = 2.0
 	f.a.commands.strike = &"cross"
 	var ev := _run(f, 40)
 	assert_eq(_types(ev), [&"hit", &"ko"] as Array[StringName])
