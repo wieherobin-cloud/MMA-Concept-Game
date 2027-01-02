@@ -11,6 +11,7 @@ Ziel: Der Clinch soll ein eigenes Spiel sein und nicht nur der Weg zum Takedown
 | Am Käfig herausdrehen / im freien Clinch den besseren Griff holen | G (+ A oder D) | rechter Stick ← → |
 | Drehung des Gegners abwehren | Leertaste + angezeigte Richtung | R2 + Stick |
 | Schlag, Knie, Beinfeger, Lösen | J, M, F, E (wie bisher) | □, ○, Stick ↓, Stick ↑ |
+| Ellbogen | H | R1 + □ |
 
 - Beide können schieben. Es zählen Ringen, Griff und Ausdauer. Drücken beide gleich stark, steht das Paar.
 - Mit dem Rücken am Zaun ist man festgehalten, solange der andere drückt. Lässt er nach, kann man sich herausschieben.
@@ -52,8 +53,35 @@ godot --headless --path godot --script res://tests/clinch_report.gd -- fights=16
 xvfb-run -a godot --rendering-method gl_compatibility --fixed-fps 60 --path godot res://tools/qa/qa_clinch.tscn -- --nomenu --story=turn --shots=226,236,247
 ```
 
-## Offen: Bewegungen zu zweit
+## Bewegungen zu zweit
 
-Alles nutzt die vorhandene Clinch-Haltung. Es fehlen eigene Bewegungen für: mit dem Rücken am Zaun lehnen und
-dagegen drücken, das Herausdrehen (jetzt dreht sich das Paar als Ganzes), den Griffwechsel, Ellbogen aus dem
-Clinch und den Beinangriff am Zaun. Einfach und doppelt unterhaken als eigene Positionen kommen erst danach.
+Alles liegt in `scripts/animation/clinch_poses.gd` (Klasse `ClinchPoses`), selbst gebaut und ohne fertige Clips.
+
+- **Am Zaun:** Eigene Haltungen für den, der drückt, und für den, der mit dem Rücken am Zaun lehnt, je für den
+  besseren und den schwächeren Griff. Sie blenden nach dem Abstand zum Zaun ein, ein Fuß nach dem anderen.
+- **Griffe:** Eine Hand hält ein Körperteil des Gegners (Nacken, Rücken, Hüfte, Oberarm) so, wie er zuletzt
+  gezeichnet wurde. Die Hände bleiben also dran, wenn sich beide bewegen.
+- **Herausdrehen:** Der Dreher schiebt die Hüfte raus, setzt den Fuß um und dreht vor. Der andere wird
+  aufgerichtet, mitgezogen und prallt mit dem Rücken an den Zaun. Die Drehung beginnt und endet jetzt weich,
+  sie dauert so lange wie vorher (`GrappleData.swing_way`).
+- **Griffwechsel:** Erst kommt der eine Arm innen durch, dann der andere. Wird er abgewehrt, gehen die Hände zurück.
+- **Ellbogen** (`c_elbow`, Taste H, Controller R1 + □): 6 Schaden gegen 4,5 beim kurzen Schlag, aber 0,26 s statt
+  0,15 s bis zum Treffer. Mit dem Zaun im Rücken kommt er von oben. Die KI benutzt ihn noch nicht.
+  Wer am Zaun drückt, trifft 1,2-mal so hart und kann damit K.o. schlagen (ab 7 Schaden): ausgeruht der
+  Striker mit 7,5 bis 7,6, der Ringer knapp mit 7,0, der BJJ-Kämpfer mit höchstens 6,9 nicht. Ohne Zaun und
+  aus der gedrückten Lage reicht es nie.
+- **Zaun:** Kein Körperteil geht durch den Zaun, und der Rücken liegt an, egal wer gegen wen kämpft (`fence`).
+
+Nachmessen: `tests/test_anim_clinch.gd`, Sprünge mit `tools/qa/qa_pops.gd -- --only=cage_,grip_,clinch_`, Bilder:
+
+```
+xvfb-run -a godot --rendering-method gl_compatibility --path godot --script res://tools/qa/qa_closeup.gd -- --case=cage_control_left_press --at=150,185,195,205,225 --view=pair_s,pair_t
+```
+
+Die Szenen heißen `cage_<Griff von Rot>_<Ablauf>`, `grip_left`, `grip_right` und `clinch_<Griff>_elbow`
+(`tools/qa/pop_scenes.gd`, `CAGE_PLAYS`).
+
+## Offen
+
+Ein eigener Beinangriff am Zaun fehlt noch. Einfach und doppelt unterhaken sind nur Haltungen, keine Positionen
+mit eigenen Regeln.

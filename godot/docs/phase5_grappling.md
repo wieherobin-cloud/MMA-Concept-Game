@@ -63,7 +63,7 @@ R2) plus W A S D / the right stick. The prompts at the bottom of the screen show
 the device that was used last (`PadInput.in_use`).
 
 - **Strike keys in a grapple state** are mapped by `GrappleData.map_strike(state, role, strike_id)`:
-  - Clinch: knee to the body (kicks) or short punch to the head (punches).
+  - Clinch: knee to the body (kicks), elbow to the head (`&"elbow"`) or short punch to the head (other punches).
   - Ground top: `g_punch` (jab, cross, uppercut), `g_elbow` (hooks) or `g_body` (kicks, or any punch with `body_level`).
   - Guard bottom: `g_up_punch` (punches).
   - Otherwise nothing.
@@ -174,12 +174,13 @@ recovering.
 | `g_up_punch` | bottom, guard | 0.2 | 0.3 | head | 3 | |
 | `knee` | clinch | 0.25 | 0.3 | body | 7 | |
 | `short_punch` | clinch | 0.15 | 0.25 | head | 4.5 | |
+| `c_elbow` | clinch | 0.26 | 0.34 | head | 6 | |
 
 - **Damage formula:** damage × `attribute_modifier(punch_power)` × `defence_factor(zone)` × `StaminaSystem.POWER` of the own stamina × `POSITION_STRIKE_MUL[state]`. The position multipliers are guard 0.5, half_guard 0.65, side_control 0.8, mount 1.05, back 0.75, clinch 1.0. In guard and half guard, strikes by the top are also × `min(1, 1.2 - 0.5 × bottom att(submission_defense))` (`GUARD_DEF_BASE`, `GUARD_DEF_MUL`: a good guard smothers ground and pound; BJJ 0.725, wrestler 0.775, striker 0.96).
 - **Stamina cost:** 3 per strike for the attacker.
 - **Defender stamina:** body hits drain it as before.
 - **Hit events:** a hit gives the same `&"hit"` / `&"blocked"` CombatEvent as standing strikes, with `strike` = the ground strike id. It sets the defender's `last_hit_*` fields, so the hit reaction animation plays.
-- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount. Punches, up-punches and everything that lands on the cover are too light for it.
+- **DamageSystem:** clean hits go through `DamageSystem.on_clean_hit` with a `grounded` flag. While grounded, a knockdown result is turned into `&"rocked"` (nobody falls over on the ground). A KO stays a KO, but it needs a hard hit (`KO_MIN_DAMAGE`): in practice an elbow from mount, or in the clinch the elbow of a striker or wrestler who presses his man against the fence. Punches, up-punches and everything that lands on the cover are too light for it.
 - **Referee stoppage on the ground:** a hit counts toward `ground_hurt` if it does at least `GROUND_TKO_DAMAGE` (4), the defender does not cover up, and he is helpless: daze ≥ the knockdown threshold, or (head hits) head health at 0. At 3 such hits, none more than 3 s after the last and without the bottom improving position, the referee stops the fight: `&"tko"`.
 
 **Submissions** (`GrappleData.SUBS`, one per position; rules, numbers and measurements in [`aufgabegriffe.md`](aufgabegriffe.md)): `&"takedown"` by top in `&"back"` (rear-naked choke), `&"side_control"` (americana) and `&"mount"` (arm triangle), `&"advance"` by the bottom in `&"guard"` (guillotine). `choker()` is the index of the fighter who applies it, `sub` its id. All run like the rear-naked choke below, with their own chance, speed and length of the reach.
@@ -255,7 +256,7 @@ var tapped: bool = false               # the bottom fighter tapped (fight over b
 `grapple_action` values:
 - Standing: `&"clinch_reach"`, `&"whiff"`, `&"shoot"`, `&"sprawl"`, `&"stuffed"`, `&"break"`, `&"trip"`, `&"dive"`.
 - Ground: `&"advance"`, `&"escape"`, `&"sweep"`, `&"getup"`, `&"standup"`, `&"choke_sink"`, `&"choking"` (top, while the choke is locked), `&"hand_fight"` (bottom, while choked; restarts on every press).
-- Strikes: `&"g_punch"`, `&"g_elbow"`, `&"g_body"`, `&"g_up_punch"`, `&"knee"`, `&"short_punch"`. The strike lands at `GrappleData.STRIKES[id].windup`.
+- Strikes: `&"g_punch"`, `&"g_elbow"`, `&"g_body"`, `&"g_up_punch"`, `&"knee"`, `&"short_punch"`, `&"c_elbow"`. The strike lands at `GrappleData.STRIKES[id].windup`.
 
 A shoot is drawn as one deep step of the lead foot that lands where the shot ends, with the rear
 foot trailing (`FighterAnimator`, see ARCHITECTURE.md). A blocked or held transition simply ends:

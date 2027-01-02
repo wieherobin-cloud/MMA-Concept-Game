@@ -108,6 +108,14 @@ var grapple_action_time: float = 0.0
 var grapple_action_len: float = 0.0
 ## Outcome of a position action. It is only known at the action's end; false until then.
 var grapple_action_ok: bool = false
+## Direction of the running transition (GrappleData.LEFT, ...) and the one he blocks, &"" none.
+var grapple_dir: StringName = &""
+var grapple_deny: StringName = &""
+## Clinch: &"pressing" / &"pinned" at the fence, what is left of the swing round after a turn off it
+## (1..0, + to the left) and how hard he pushes forward (-1..1).
+var clinch_cage: StringName = &""
+var clinch_swing: float = 0.0
+var clinch_push: float = 0.0
 ## During &"takedown": the state it lands in (&"guard", &"half_guard", &"side_control"), else &"".
 var grapple_landing: StringName = &""
 ## The dive comes with a punch.
@@ -149,6 +157,8 @@ var opp_grapple_action: StringName = &""
 var opp_grapple_action_time: float = 0.0
 var opp_grapple_action_len: float = 0.0
 var opp_grapple_action_ok: bool = false
+var opp_grapple_dir: StringName = &""
+var opp_clinch_push: float = 0.0
 
 # --- Cage (render side, filled by Fighter.render_update) -----------------------------
 ## This fighter's interpolated world position (x, z) and yaw, and the cage's inradius

@@ -230,6 +230,11 @@ var g_counter: float = 0.0
 var g_recover: float = 0.0
 ## Clinch at the fence: &"pressing", &"pinned" (his back is on it) or &"" (away from the fence).
 var g_cage: StringName = &""
+## What is left of the swing round after a turn off the fence (1..0, + turns to the left), and how hard
+## he pushes forward in the clinch (-1..1).
+var g_swing: float = 0.0
+var prev_g_swing: float = 0.0
+var g_push: float = 0.0
 var g_landing: StringName = &""
 ## Takedown: the dive comes with a punch.
 var g_punch: bool = false
@@ -366,6 +371,9 @@ func reset() -> void:
 	g_counter = 0.0
 	g_recover = 0.0
 	g_cage = &""
+	g_swing = 0.0
+	prev_g_swing = 0.0
+	g_push = 0.0
 	g_landing = &""
 	g_punch = false
 	g_choke = 0.0
@@ -489,6 +497,11 @@ func get_anim_state(out: CombatAnimState, alpha: float) -> void:
 			if g_action != &"" else 0.0
 	out.grapple_action_len = g_action_len
 	out.grapple_action_ok = g_action_ok
+	out.grapple_dir = g_dir
+	out.grapple_deny = g_deny
+	out.clinch_cage = g_cage
+	out.clinch_swing = prev_g_swing + (g_swing - prev_g_swing) * alpha if prev_g_swing != 0.0 else g_swing
+	out.clinch_push = g_push
 	out.grapple_landing = g_landing
 	out.grapple_punch = g_punch
 	out.standup_len = GrappleData.POST_FIGHT_STANDUP_TIME if won else GrappleData.STANDUP_TIME

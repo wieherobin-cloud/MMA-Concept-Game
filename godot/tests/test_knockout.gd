@@ -96,8 +96,14 @@ func test_which_strikes_are_hard_enough() -> void:
 			* StrikeSystem.momentum_damage_factor(StrikeSystem.MOMENTUM_MAX)
 	assert_lt(jab, DamageSystem.KO_MIN_DAMAGE, "jab")
 	var spot: float = GrappleData.POSITION_STRIKE_MUL.values().max()
-	for id: StringName in [&"g_punch", &"g_up_punch", &"short_punch"]:
+	for id: StringName in [&"g_punch", &"g_up_punch", &"short_punch", &"c_elbow"]:
 		assert_lt(GrappleData.STRIKES[id].damage * strong * open * spot, DamageSystem.KO_MIN_DAMAGE, id)
+	# In the clinch only the elbow of a hard puncher who presses his man against the fence is a hard one.
+	var elbow: float = GrappleData.STRIKES[&"c_elbow"].damage * strong * open
+	assert_ge(elbow * GrappleData.PRESS_STRIKE_MUL, DamageSystem.KO_MIN_DAMAGE, "clinch elbow, pressing")
+	assert_lt(elbow * GrappleData.PINNED_STRIKE_MUL, DamageSystem.KO_MIN_DAMAGE, "clinch elbow, pinned")
+	assert_lt(GrappleData.STRIKES[&"short_punch"].damage * strong * open * GrappleData.PRESS_STRIKE_MUL,
+			DamageSystem.KO_MIN_DAMAGE, "short punch, pressing")
 	assert_lt(GrappleData.STRIKES[&"g_elbow"].damage * strong * open * spot * GrappleData.COVER_HEAD_MUL,
 			DamageSystem.GROUND_TKO_DAMAGE, "covered elbow")
 	# The weakest puncher's fresh power strikes are hard ones.

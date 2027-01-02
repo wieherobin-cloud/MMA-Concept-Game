@@ -11,6 +11,7 @@ Die Regel steht in [`damage_system.gd`](../scripts/combat/damage_system.gd), die
 1. **Ein KO braucht einen harten, sauberen Kopftreffer** (mindestens 7 Schaden). Cross, Haken, Uppercut,
    Ellbogen und Kopfkick schaffen das. Jabs, kurze Schläge im Clinch, Bodenschläge und alles, was in die
    Deckung geht, schaffen es nicht. Einzige Ausnahme ist ein perfekter Konter-Jab nach dem Ausweichen.
+   Der Ellbogen im Clinch schafft es nur, wenn man den Gegner an den Zaun drückt.
 2. **Ob der Treffer reicht, entscheidet seine Kraft gegen das, was der Gegner noch aushält.**
    - Mehr Kraft geben Wucht, ein Treffer genau auf die Kopfmitte und ein Konter.
    - Weniger aushalten lassen ein leerer Kopfbalken, wenig Ausdauer, Benommenheit und frühere Knockdowns.

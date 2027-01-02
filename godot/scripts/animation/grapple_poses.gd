@@ -39,6 +39,7 @@ const STRIKES := {
 	&"g_up_punch": Vector2(0.2, 0.3),
 	&"knee": Vector2(0.25, 0.3),
 	&"short_punch": Vector2(0.15, 0.25),
+	&"c_elbow": Vector2(0.26, 0.34),
 }
 ## Layout of the top fighter's hips relative to the bottom fighter's hips (contract
 ## section 4): x = fwd, y = lat (bottom's left), z = yaw offset. Clinch: control vs held.
@@ -125,6 +126,8 @@ var actions := {}  # StringName -> GKey (standing actions, standup / takedown ph
 var choke_key := GKey.new()
 ## The submissions from side control, mount and the guard.
 var subs := SubmissionPoses.new()
+## The clinch in motion: at the fence, turning, the fight for the grip, its strikes.
+var clinch := ClinchPoses.new()
 
 ## Output of the last evaluate(): live weight and the root (for ground_layers).
 var live := 1.0
@@ -282,6 +285,7 @@ func build(library: PoseLibrary, down_poses: DownPoses) -> void:
 	_build_td_follow()
 	_unlock_arms()
 	subs.build(self)
+	clinch.build(self)
 	rig.apply(lib.stance)
 
 
@@ -2306,11 +2310,7 @@ func _hold_pose(state: StringName, role: StringName, a: CombatAnimState, block: 
 			live = 1.0
 			return Transform3D.IDENTITY
 		&"clinch":
-			var k: GKey = hold[&"clinch"].get(role, hold[&"clinch"][&"held"])
-			out.assign(k.pose)
-			_apply_grip_fix(out, k, a)
-			if block > 0.001:
-				_arms_toward(out, lib.stance, block)
+			clinch.hold(a, role if role == &"control" else &"held", block, out)
 			live = 1.0
 			return Transform3D.IDENTITY
 		&"takedown":
@@ -2396,6 +2396,8 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 	var fix := _frame_fix(a, state, role, gt)
 	_frame = Transform3D(Basis(Vector3.UP, a.self_yaw), a.self_pos / maxf(lib.height, 0.01)) * fix
 	_hand_over(a, t, gt)
+	if state == &"clinch":
+		clinch.update(a, t)
 	var busy := false
 	match state:
 		&"takedown":
@@ -2437,7 +2439,8 @@ func evaluate(a: CombatAnimState, out: FighterPose, t: float, from_down: bool) -
 					busy = true
 				else:
 					_rel.t = -1.0
-			if not handled and gt < bt:
+			# (Another grip in the clinch: ClinchPoses has already moved the hands there.)
+			if not handled and gt < bt and not (state == &"clinch" and a.grapple_prev == &"clinch"):
 				var w := _smooth(gt / bt)
 				var cur_live := live
 				var pxf := _prev_hold_pose(a, block, _ka, from_down)
@@ -3153,11 +3156,12 @@ func _action(a: CombatAnimState, out: FighterPose, xf: Transform3D, t: float) ->
 		&"stuffed":
 			return _lerp_key(out, xf, actions[id], _smooth(u / 0.22) * (1.0 - _smooth((u - 0.62) / 0.38)))
 		&"break":
-			var k: GKey = actions[&"break_control" if role == &"control" else &"break_held"]
-			return _lerp_key(out, xf, k, _smooth(u / 0.4) * (1.0 - _smooth((u - 0.7) / 0.3)))
+			clinch.act(a, actions[&"break_control" if role == &"control" else &"break_held"],
+					_smooth(u / 0.4) * (1.0 - _smooth((u - 0.7) / 0.3)), out, true)
+			return xf
 		&"trip":
-			var k: GKey = actions[&"trip_control" if role == &"control" else &"trip_held"]
-			return _lerp_key(out, xf, k, _smooth(u / 0.55))
+			clinch.act(a, actions[&"trip_control" if role == &"control" else &"trip_held"], _smooth(u / 0.55), out, false)
+			return xf
 		&"choke_sink", &"choking":
 			return xf  # see _choke()
 		&"getup":
@@ -3487,6 +3491,11 @@ func _strike(a: CombatAnimState, id: StringName, at: float, out: FighterPose, xf
 			# (The same way back, past his shoulder.)
 			w = 1.0 - _smooth((u - 0.25) / 0.75)
 			e = 1.0 - _smooth((u - 0.1) / 0.6)
+		elif id == &"c_elbow":
+			w = 1.0 - _smooth((u - 0.3) / 0.7)
+			e = 1.0 - 0.7 * _smooth((u - 0.12) / 0.7)
+	if state == &"clinch" and clinch.strike(a, id, w, e, out):
+		return xf
 	var hk: GKey = hold[state].get(role, hold[state].values()[0])
 	_kc.lerp_poses(wk.pose, ik.pose, e)
 	if ik.grip_on:
