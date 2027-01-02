@@ -51,7 +51,7 @@ static func all() -> Dictionary:
 	for c: Array in COMBOS:
 		o["combo_" + "_".join(PackedStringArray(c))] = [2.6, 1.05, func(_s: PopProbe.Scene) -> void: pass, _combo.bind(c)]
 	for d: float in [0.8, 1.2, 1.8]:
-		for side in [-1, 0, 1]:
+		for side: int in [-1, 0, 1]:
 			o["dive_%d_%s" % [int(d * 100.0), ["r", "m", "l"][side + 1]]] = [3.2, d, _knock_down.bind(float(side), &"back", &"head"), _dive]
 	# Down after a body shot (curled up on either side), an uppercut or counter (on one knee)
 	# and leg kicks (on all fours).

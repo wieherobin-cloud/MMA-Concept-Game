@@ -46,10 +46,6 @@ func reset_combat() -> void:
 	marks.reset()
 
 
-func fixed_update(dt: float, opponent: Fighter) -> void:
-	movement.step(dt, intent, opponent.movement.x, opponent.movement.z, modifiers)
-
-
 ## Interpolate between the last two simulation states and advance the visual.
 func render_update(alpha: float, delta: float) -> void:
 	var m := movement

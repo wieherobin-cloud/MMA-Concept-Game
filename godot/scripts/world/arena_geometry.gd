@@ -129,7 +129,7 @@ static func build_person_mesh() -> ArrayMesh:
 	var head := box_corners(Vector3(-0.095, 1.10, -0.07), Vector3(0.095, 1.34, 0.14))
 	add_hexa(st, head, 2.0, PackedFloat32Array([1, 1, 0, 0, 1, 1, 1, 1]))
 	# Arms: from the shoulder down to the lap (pivot at shoulder, see shader).
-	for side in [-1.0, 1.0]:
+	for side: float in [-1.0, 1.0]:
 		var sx: float = side * 0.235
 		add_hexa(st, PackedVector3Array([
 			Vector3(sx - 0.045, 0.60, 0.20), Vector3(sx + 0.045, 0.60, 0.20), Vector3(sx + 0.045, 0.60, 0.30), Vector3(sx - 0.045, 0.60, 0.30),

@@ -99,11 +99,13 @@ static func volume_db(v: float) -> float:
 	return SILENT_DB if v <= 0.001 else linear_to_db(v)
 
 
+## Exclusive full screen, as the Godot docs advise for games: Windows can cut jitter and input lag,
+## and no line of one pixel stays free at the bottom as with MODE_FULLSCREEN.
 func apply_window(window: Window) -> void:
 	if DisplayServer.get_name() == "headless" or window == null:
 		return
 	if fullscreen:
-		window.mode = Window.MODE_FULLSCREEN
+		window.mode = Window.MODE_EXCLUSIVE_FULLSCREEN
 	elif window.mode == Window.MODE_FULLSCREEN or window.mode == Window.MODE_EXCLUSIVE_FULLSCREEN:
 		window.mode = Window.MODE_MAXIMIZED
 

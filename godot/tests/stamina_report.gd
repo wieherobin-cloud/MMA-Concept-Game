@@ -137,7 +137,7 @@ func _init() -> void:
 				continue
 			for blue in IDS:
 				for s in fights:
-					for bot in bots:
+					for bot: StringName in bots:
 						if only != "ai":
 							if n % parts == part:
 								rows.append(_fight(bot, red, blue, lv, 6000 + s, limit))
@@ -204,14 +204,7 @@ func _step(D: AIDuel, script: Bot) -> void:
 	var b := D.b
 	script.step(a, b, D.combat.grapple)
 	D.ai_b.step(DT, b, a, D.bounds, b.intent, D.combat.fight_over)
-	D.combat.pre_step(DT, a, b)
-	a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
-	b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
-	for i in 2:
-		FighterMovement.separate_fighters(a.movement, b.movement)
-		D.bounds.constrain(a.movement)
-		D.bounds.constrain(b.movement)
-	D.combat.post_step(DT, a, b)
+	D.combat.step(DT, a, b, D.bounds)
 
 
 static func _band(stamina: float) -> int:
