@@ -17,6 +17,7 @@ extends RefCounted
 ## window opens), &"held" (the transition that failed; attacker = the opponent who held it),
 ## &"choke" (id of the submission in GrappleData.SUBS, locked), &"choke_escape" (id; attacker = the
 ## defender who escaped),
+## &"neck" (&"guillotine": caught the shooter's neck on his feet and pulls him into the guard),
 ## &"submission" (id, fight over). Grapple strikes give &"hit" / &"blocked" with
 ## `strike` = the grapple strike id (&"g_punch", &"g_elbow", &"g_body", &"g_up_punch", &"knee",
 ## &"short_punch", &"c_elbow"), followed by &"rocked", &"body_hurt", &"knockdown", &"ko" or &"tko".

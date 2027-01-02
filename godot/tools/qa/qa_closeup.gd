@@ -6,7 +6,7 @@ extends SceneTree
 ## Cases: every strike id (add ":body" for body level, ":guard" against a guard), "slip_l",
 ## "slip_r", "duck", "lean" (against a cross, "duck" against a hook), "clinch", "ko", "faces"
 ## (every face with fixed expressions), "sub_side_control", "sub_mount", "sub_guard", "sub_back" (the
-## submission of that position up to the tap; ":fight" = the other one defends, ":tap" = steps counted from the tap), every scene of PopScenes (qa_pops.gd: "dive_120_m", ...).
+## submission of that position up to the tap; ":fight" = the other one defends, ":tap" = steps counted from the tap, ":bell" = from the bell in the locked hold, ":break" = from the break, he escapes at once), every scene of PopScenes (qa_pops.gd: "dive_120_m", ...).
 ## `--at`: simulation steps relative to the contact (evades: too) or, for the others, from the
 ## start (PopScenes: the frame numbers qa_pops.gd prints).
 ## Writes build/qa/closeup_<case>[_<tag>].png: one row per view, one column per step.
@@ -188,6 +188,17 @@ func _case(name: String) -> void:
 	elif id == &"clinch":
 		_s.combat.grapple.force_roll = 0.0
 		_s.red.commands.grapple = &"clinch"
+	elif id == &"neck":
+		# Standing guillotine: as he shoots, with ":sprawl" once he is stuffed.
+		_s.combat.grapple.force_roll = 0.0
+		_s.blue.commands.grapple = &"takedown"
+		_step(int(_arg.get("wait", "8")))
+		if parts.has("sprawl"):
+			_s.combat.grapple.force_roll = 0.99
+			_s.red.commands.grapple = &"takedown"
+			_step(int(_arg.get("then", "32")))
+			_s.combat.grapple.force_roll = 0.0
+		_s.red.commands.grapple = &"advance"
 	elif String(id).begins_with("sub_"):
 		var g := _s.combat.grapple
 		g.force_roll = 0.0
@@ -195,18 +206,35 @@ func _case(name: String) -> void:
 		_step(45)
 		var by := _s.red if g.choker() == 0 else _s.blue
 		by.commands.grapple = &"takedown" if g.choker() == 0 else &"advance"
+		for more: StringName in GrappleData.MORE_SUBS:
+			if parts.has(String(more)):
+				var m: Dictionary = GrappleData.MORE_SUBS[more]
+				by.commands.grapple = &""
+				by = _s.red if m.role == &"top" else _s.blue
+				by.commands.grapple = &"takedown" if m.role == &"top" else &"advance"
+				by.commands.grapple_dir = m.side
 		if parts.has("tap"):
 			for n in 1200:
 				if _s.combat.fight_over:
 					break
 				_step()
 			print("tap at %.1f s" % _s.t)
+		if parts.has("bell") or parts.has("break"):
+			while not g.choke_active:
+				_step()
+			_step(30)
+			if parts.has("bell"):
+				_s.combat.stop_play(_s.red.combat, _s.blue.combat)
+			else:
+				g.choke = 0.001
 	elif id == &"ko":
 		_s.blue.health.head = 3.0
 		_s.red.commands.strike = &"cross"
 	var before := func(n: int) -> void:
 		if EVADES.has(String(id)) and n == maxi(hit_at - int(_arg.get("lead", "9")), 0):
 			_s.blue.commands.evade = id
+		if parts.has("break") and _s.combat.grapple.state == StringName(String(id).trim_prefix("sub_")):
+			(_s.blue if _s.combat.grapple.choker() == 0 else _s.red).commands.grapple = &"advance"
 		if parts.has("fight") and n % 12 == 0 and _s.combat.grapple.choke_active:
 			(_s.blue if _s.combat.grapple.choker() == 0 else _s.red).commands.grapple = &"advance"
 	var file := await _film(name, at.map(func(k: int) -> int: return hit_at + k), before)

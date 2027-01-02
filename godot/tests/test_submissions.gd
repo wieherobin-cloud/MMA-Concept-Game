@@ -39,7 +39,7 @@ func _fight(st: StringName, red := &"bjj", blue := &"bjj") -> Manual:
 	return f
 
 
-static func _who(f: Manual, i: int) -> Fighter:
+static func _who(f: HurtScenarios, i: int) -> Fighter:
 	return f.red if i == 0 else f.blue
 
 
@@ -183,9 +183,16 @@ func _pictures(st: StringName) -> void:
 
 func _picture(st: StringName, pair: Array, fights: bool) -> void:
 	var f := _fight(st, pair[0], pair[1])
-	var g := f.combat.grapple
-	var by := g.choker()
+	var by := f.combat.grapple.choker()
 	var n := "%s %s-%s%s" % [st, pair[0], pair[1], " defended" if fights else ""]
+	_who(f, by).commands.grapple = &"takedown" if by == 0 else &"advance"
+	look(self, f, by, n, fights, func() -> float: return _hold_gap(st, _who(f, by).visual, _who(f, 1 - by).visual))
+
+
+## Runs a submission that has just been asked for, up to a while after it has let go, and checks the
+## picture of every frame. `hold_gap`: how far the holding limb is from what it holds.
+static func look(t: TestCase, f: HurtScenarios, by: int, n: String, fights: bool, hold_gap: Callable, let_go := 80) -> void:
+	var g := f.combat.grapple
 	var vs: Array[FighterVisual] = [f.red.visual, f.blue.visual]
 	var last: Array = [PackedVector3Array(), PackedVector3Array()]
 	var flow := 0.0
@@ -194,12 +201,13 @@ func _picture(st: StringName, pair: Array, fights: bool) -> void:
 	var deep_at := ""
 	var gap := 0.0
 	var gap_at := ""
+	var way := 0.0
+	var way_at := ""
 	var bc := BodyCollision.new()
-	_who(f, by).commands.grapple = &"takedown" if by == 0 else &"advance"
 	var locked := false
 	var after := 0
 	var steps := 0
-	while after < 80 and steps < 1500:
+	while after < let_go and steps < 1500:
 		steps += 1
 		if fights and g.choke_active and steps % 14 == 0 and g.choke > 0.3:
 			_who(f, 1 - by).commands.grapple = &"advance"
@@ -210,27 +218,33 @@ func _picture(st: StringName, pair: Array, fights: bool) -> void:
 		for i in 2:
 			var bones := GL.flow_bones(vs[i])
 			var now := PackedVector3Array()
+			# (bone_w is in the fighter's own frame; the nodes move apart when they get up.)
+			var node := _who(f, i).transform
 			for k in bones.size():
-				now.append(GL.bone_w(vs[i], bones[k]).origin)
+				now.append(node * GL.bone_w(vs[i], bones[k]).origin)
 				if not last[i].is_empty() and now[k].distance_to(last[i][k]) > flow:
 					flow = now[k].distance_to(last[i][k])
-					flow_at = "%s step %d %s" % ["top" if i == 0 else "bottom", steps, vs[i].skeleton.get_bone_name(bones[k])]
+					flow_at = "%s step %d %s" % ["red" if i == 0 else "blue", steps, vs[i].skeleton.get_bone_name(bones[k])]
 			last[i] = now
+		bc.measure(vs[0], vs[1])
 		if g.choke_active and g.action_time_of(by) > 0.4:
-			bc.measure(vs[0], vs[1])
 			if bc.worst_inter > deep:
 				deep = bc.worst_inter
 				deep_at = "%d %s" % [steps, BodyCollision.pair_name(bc.worst_inter_pair[0], bc.worst_inter_pair[1])]
-			var h := _hold_gap(st, vs[by], vs[1 - by])
+			var h: float = hold_gap.call()
 			if h > gap:
 				gap = h
 				gap_at = "%d choke %.2f" % [steps, g.choke]
-	assert_true(locked, "%s: locked" % n)
-	assert_true(fights or f.combat.fight_over, "%s: ends with a tap" % n)
-	print("    %-34s flow %.3f (%s)  press %.3f (step %s)  hold gap %.3f (%s)" % [n, flow, flow_at, deep, deep_at, gap, gap_at])
-	assert_lt(flow, FLOW_MAX, "%s: jump %s" % [n, flow_at])
-	assert_lt(deep, PRESS_MAX, "%s: inside each other" % n)
-	assert_lt(gap, 0.03, "%s: the hold is off the body" % n)
+		elif bc.worst_inter > way:
+			way = bc.worst_inter
+			way_at = "%d %s" % [steps, BodyCollision.pair_name(bc.worst_inter_pair[0], bc.worst_inter_pair[1])]
+	t.assert_true(locked, "%s: locked" % n)
+	t.assert_true(fights or f.combat.fight_over, "%s: ends with a tap" % n)
+	print("    %-34s flow %.3f (%s)  press %.3f (step %s)  hold gap %.3f (%s)  way %.3f (%s)" % [n, flow, flow_at, deep, deep_at,
+			gap, gap_at, way, way_at])
+	t.assert_lt(flow, FLOW_MAX, "%s: jump %s" % [n, flow_at])
+	t.assert_lt(deep, PRESS_MAX, "%s: inside each other" % n)
+	t.assert_lt(gap, 0.03, "%s: the hold is off the body" % n)
 
 
 ## Distance of the holding arm from what it holds (0 = touching).

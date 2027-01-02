@@ -75,7 +75,7 @@ const GRAPPLE_TOP_STATES: Array[StringName] = [&"guard", &"half_guard", &"side_c
 ## the new state (event `strike`) instead. `submission` is left to the FightBanner.
 const GRAPPLE_EVENT_NAMES := {
 	&"clinch": "CLINCH", &"clinch_break": "CLINCH BREAK", &"takedown": "TAKEDOWN",
-	&"sprawl": "SPRAWL", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
+	&"sprawl": "SPRAWL", &"neck": "GUILLOTINE", &"stuffed": "TD STUFFED", &"position": "POSITION", &"sweep": "SWEEP",
 	&"standup": "STAND-UP", &"choke": "SUBMISSION LOCKED", &"choke_escape": "SUBMISSION ESCAPE",
 	&"evaded": "SLIPPED", &"denied": "BLOCKED", &"held": "HELD",
 	&"cage": "ON THE CAGE", &"turn": "TURNED AROUND",
@@ -114,7 +114,8 @@ const HELP_RED: Array[String] = [
 	"clinch: move = push to the cage   [G] turn / better grip",
 	"ground: [G] + [A] [D] pass / escape   ([G] fight hands)",
 	"ground: hold [Space] + direction: block his move",
-	"submission: on top [F]   from the guard on your back [G]",
+	"submission: on top [F] ([F] + [D] armbar)   guard bottom [G] ([G] + [D] triangle)",
+	"he shoots and is stopped: [G] standing guillotine",
 ]
 const HELP_BLUE: Array[String] = [
 	"[↑][←][↓][→] move   [R Ctrl] fast",
@@ -143,21 +144,25 @@ const HELP_PAD: Array[String] = [
 	"clinch: [L-STICK] push to the cage   [R-STICK] ← → turn",
 	"ground: [R-STICK] ← → pass / escape / hands",
 	"ground: hold [R2] + [R-STICK] block his move",
-	"submission: on top [R-STICK] ↓   guard bottom ← →",
+	"submission: on top [R-STICK] ↓ (+ [L-STICK] → armbar)",
+	"guard bottom: [R-STICK] ← guillotine   → triangle",
+	"he shoots and is stopped: [R-STICK] ← → guillotine",
 ]
 ## Grapple hints (GrappleHints.hint) per input: [keyboard, controller].
 const HINTS := {
+	&"neck": ["HIS NECK IS OPEN!   [G] guillotine", "HIS NECK IS OPEN!   [R-STICK] ← → guillotine"],
 	&"sprawl": ["TAKEDOWN!   [F] sprawl", "TAKEDOWN!   [R-STICK] ↓ sprawl"],
 	&"clinch": ["move: push to the cage   [F] trip   [J] strike   [H] elbow   [E] break free", "[L-STICK] push to the cage   [R-STICK] ↓ trip   ↑ break free   {sq} strike   [R1] + {sq} elbow"],
 	&"clinch_held": ["move: push to the cage   [G] better grip   [F] trip   [E] break free", "[L-STICK] push to the cage   [R-STICK] ← → better grip   ↓ trip   ↑ break free"],
 	&"cage_press": ["keep pushing!   [J] punch   [H] elbow   [M] knee   [F] trip", "keep pushing!   {sq} punch   [R1] + {sq} elbow   {o} knee   [R-STICK] ↓ trip"],
 	&"cage_pinned": ["OFF THE CAGE!   [G] + [A] [D] turn him   [E] break free", "OFF THE CAGE!   [R-STICK] ← → turn him   ↑ break free"],
-	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← → guillotine   hold [R2] cover"],
+	&"guard": ["[E] stand up   [F] sweep   [G] guillotine   [G] + [D] triangle   hold [Space] cover", "[R-STICK] ↑ stand up   ↓ sweep   ← guillotine   → triangle   hold [R2] cover"],
 	&"half_guard": ["[G] escape   [F] sweep   hold [Space] cover", "[R-STICK] ← → escape   ↓ sweep   hold [R2] cover"],
 	&"escape": ["[G] escape   hold [Space] cover", "[R-STICK] ← → escape   hold [R2] cover"],
 	&"choke": ["SUBMISSION!   tap [G] fast   + hold [Space]", "SUBMISSION!   flick [R-STICK] ← → fast   + hold [R2]"],
 	&"top": ["[J] strike   [G] better position   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↑ stand up"],
 	&"top_sub": ["[J] strike   [G] better position   [F] submission   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↓ submission   ↑ stand up"],
+	&"top_mount": ["[J] strike   [G] better position   [F] arm triangle   [F] + [D] armbar   [E] stand up", "{sq} strike   [R-STICK] ← → better position   ↓ arm triangle   ↓ + [L-STICK] → armbar   ↑ stand up"],
 	&"sub_block": ["HE GOES FOR THE SUBMISSION!   hold [Space]", "HE GOES FOR THE SUBMISSION!   hold [R2]"],
 	&"top_choke": ["[G] choke   [J] strike   [E] stand up", "[R-STICK] ← → choke   {sq} strike   ↑ stand up"],
 	&"dive": ["[G] follow to the ground", "[R-STICK] ← → follow to the ground"],
@@ -170,7 +175,7 @@ const HINTS := {
 	&"counter_guard": ["COUNTER!   [E] stand up   [F] sweep", "COUNTER!   [R-STICK] ↑ stand up   ↓ sweep"],
 }
 ## Hints that need an answer at once (red frame, pulsing).
-const HINTS_URGENT: Array[StringName] = [&"sprawl", &"choke", &"sub_block", &"block_left", &"block_right",
+const HINTS_URGENT: Array[StringName] = [&"neck", &"sprawl", &"choke", &"sub_block", &"block_left", &"block_right",
 	&"block_up", &"block_down", &"counter", &"counter_guard", &"cage_pinned"]
 const HELP_PAD_P1_GLOBAL := "[OPTIONS] reset  [SHARE] AI vs AI  [TOUCHPAD] help"
 const HELP_KEYS_GLOBAL := "[R] reset  [F2] AI vs AI  [F3] perf  [F1] help"

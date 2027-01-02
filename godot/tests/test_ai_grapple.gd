@@ -196,20 +196,22 @@ func test_bottom_ai_escapes_or_gets_up() -> void:
 			assert_true(tried, "%s tries to get out of %s within 4 s" % [id, st])
 
 
+## Several fights, because one fight of 5 s hangs on its seed: the BJJ fighter often goes for a submission first.
 func test_top_ai_advances_or_strikes() -> void:
 	for id: StringName in [&"wrestler", &"bjj"]:
-		var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 0.8)
-		duel.combat.grapple.debug_enter(&"guard", 0, duel.a, duel.b)
-		var advanced := false
-		var struck := false
-		for i in 300:
-			_step(duel)
-			var act := duel.a.combat.g_action
-			if act == &"advance":
-				advanced = true
-			if GrappleData.STRIKES.has(act):
-				struck = true
-		assert_true(advanced and struck, "%s advances and strikes on top" % id)
+		var both := 0
+		for t in 20:
+			var duel := _vs_dummy(id, AIStyles.Level.NORMAL, 0.8, 3 + t)
+			duel.combat.grapple.debug_enter(&"guard", 0, duel.a, duel.b)
+			var advanced := false
+			var struck := false
+			for i in 300:
+				_step(duel)
+				var act := duel.a.combat.g_action
+				advanced = advanced or act == &"advance"
+				struck = struck or GrappleData.STRIKES.has(act)
+			both += int(advanced and struck)
+		assert_ge(both, 8, "%s advances and strikes on top in %d of 20 fights" % [id, both])
 
 
 func test_wrestler_dives_on_a_downed_opponent_the_striker_now_and_then() -> void:

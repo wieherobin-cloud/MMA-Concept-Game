@@ -1900,7 +1900,15 @@ const MIN_FOLD := 0.26
 ## A limb that is almost straight counts as bent this much (sine) for the side its joint is on:
 ## the joint itself lies on the line and says nothing about it (the arm used to turn over).
 const MIN_SIDE := 0.3
+## Joint and end of a limb move at most this far in one step (1/60 s, model units, seen from the chest /
+## pelvis) while he comes out of a submission (SubmissionPoses.leaving): the legs lie across the other one
+## then, and the straight way into the next pose leads past the own hip.
+const CALM_STEP := 0.075
 var _ease_on := false
+## Hand / foot last frame, seen from its joint in the frame of the chest / pelvis; and whether it still
+## lags behind its goal.
+var _ease_end: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var _ease_lag: Array[bool] = [false, false, false, false]
 ## Direction joint -> elbow / knee last frame, in the frame of the chest / pelvis.
 var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 
@@ -1908,6 +1916,8 @@ var _ease_mid: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vecto
 func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 	var rate := SWING_RATE_STRIKE if a != null and GrapplePoses.STRIKES.has(a.grapple_action) else SWING_RATE
 	var lim := rate * minf(dt, 1.0 / 30.0)
+	var calm := a != null and a.grapple != &"" and grapples.subs.leaving(_time)
+	var step := CALM_STEP * minf(dt, 1.0 / 30.0) * 60.0 * rate / SWING_RATE
 	var hip_rot: Vector3 = p.v[FighterPose.HIP_ROT]
 	var chest := rig.fk_chest(p.v[FighterPose.HIP_POS], hip_rot, p.v[FighterPose.SPINE_ROT]).basis
 	var pelvis := Basis.from_euler(hip_rot, EULER_ORDER_YXZ)
@@ -1927,6 +1937,14 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 			var front := b * Vector3(0.35 if s == 0 else -0.35, 0.1, 0.93)
 			to = (to / fold + front * (1.5 * (1.0 - k))).normalized() * fold
 			p.v[gc] = joint + to
+		if _ease_on and dt > 0.0 and (calm or _ease_lag[i]):
+			var held := _calm_way(b * _ease_end[i], to, b * _ease_mid[i], p.v[pc], l1, l2, lim, step)
+			_ease_lag[i] = held != to
+			to = held
+			p.v[gc] = joint + to
+		else:
+			_ease_lag[i] = false
+		_ease_end[i] = b.inverse() * to
 		var d := clampf(to.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
 		var u := to.normalized()
 		var pole: Vector3 = p.v[pc]
@@ -1948,6 +1966,54 @@ func _ease_limbs(dt: float, p: FighterPose, a: CombatAnimState) -> void:
 		var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
 		_ease_mid[i] = b.inverse() * (u * c + e * maxf(sqrt(1.0 - c * c), MIN_SIDE))
 	_ease_on = true
+
+
+## Where a limb gets to on its way from `from` to `to` (both seen from its joint) if neither its end nor
+## its elbow / knee may move further than `step`. It swings round the joint instead of passing through it.
+static func _calm_way(from: Vector3, to: Vector3, mid: Vector3, pole: Vector3, l1: float, l2: float, lim: float,
+		step: float) -> Vector3:
+	var d0 := from.length()
+	var d1 := to.length()
+	if d0 < 1e-3 or d1 < 1e-3:
+		return to
+	var k0 := _limb_mid(from, mid, mid, l1, l2, PI) * l1
+	if from.distance_to(to) <= step and k0.distance_to(_limb_mid(to, mid, pole, l1, l2, lim) * l1) <= step:
+		return to
+	var u0 := from / d0
+	var axis := u0.cross(to / d1)
+	if axis.length_squared() < 1e-6:
+		axis = u0.cross(Vector3.UP if absf(u0.y) < 0.9 else Vector3.RIGHT)
+	axis = axis.normalized()
+	var turn := u0.angle_to(to / d1)
+	var lo := 0.0
+	var hi := 1.0
+	var best := from
+	for n in 9:
+		var q := (lo + hi) * 0.5
+		var at := u0.rotated(axis, turn * q) * lerpf(d0, d1, q)
+		if from.distance_to(at) <= step and k0.distance_to(_limb_mid(at, mid, pole, l1, l2, lim) * l1) <= step:
+			lo = q
+			best = at
+		else:
+			hi = q
+	return best
+
+
+## Direction joint -> elbow / knee of a limb that reaches `to`, turned from `mid` towards `pole` by at most `lim`.
+static func _limb_mid(to: Vector3, mid: Vector3, pole: Vector3, l1: float, l2: float, lim: float) -> Vector3:
+	var u := to.normalized()
+	var e := pole - u * u.dot(pole)
+	var e0 := mid - u * u.dot(mid)
+	if e.length_squared() < 1e-8 or e0.length_squared() < 1e-8:
+		return mid
+	e = e.normalized()
+	e0 = e0.normalized()
+	var ang := e0.signed_angle_to(e, u)
+	if absf(ang) > lim:
+		e = e0.rotated(u, signf(ang) * lim)
+	var d := clampf(to.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+	var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	return u * c + e * sqrt(1.0 - c * c)
 
 
 ## Lifts the root so that no tracked joint (with its radius) is below the mat.

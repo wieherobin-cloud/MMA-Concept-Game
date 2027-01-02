@@ -126,6 +126,9 @@ var standup_len: float = 0.0
 var choke: float = 0.0
 ## The bottom fighter tapped (fight over by submission).
 var tapped: bool = false
+## The submission that is on or being reached for (GrappleData id), and whether this fighter applies it.
+var sub: StringName = &""
+var sub_mine: bool = false
 ## 0..1 how hurt the bottom fighter of a ground state is (render only: cover-up amount for
 ## DownPoses.cover). Max of the rocked wobble and the referee's ground_hurt count towards
 ## DamageSystem.GROUND_TKO_HITS; 1 once stopped (ko). 0 when not on the bottom.

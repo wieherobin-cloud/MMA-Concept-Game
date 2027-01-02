@@ -30,6 +30,10 @@ const SWAP_BLEND_TIME := 0.45
 const TAKEDOWN_TIME := 0.9
 const DIVE_TIME := 0.5
 const STANDUP_TIME := 0.8
+## Getting up from the back: sitting, on the knee and turned to the other one at these shares of it.
+const RISE_SIT := 0.45
+const RISE_KNEE := 0.75
+const RISE_TURN := 0.8
 const HAND_FIGHT_TIME := 0.3
 ## Ground / clinch strikes: [windup (= impact time), recovery] in seconds.
 const STRIKES := {
@@ -2521,6 +2525,9 @@ func _landing(a: CombatAnimState, from_down: bool, dive: bool) -> StringName:
 
 
 func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool) -> Transform3D:
+	subs.pulled = a.grapple_action == &"pull" or a.opp_grapple_action == &"pull"
+	if subs.pulled:
+		return _pull_down(a, out, gt)
 	var dive := a.grapple_action == &"dive"
 	var dur := TAKEDOWN_TIME
 	if dive:
@@ -2616,6 +2623,47 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	return xf
 
 
+
+
+## Standing guillotine: the shooter's head is caught under the arm, the other one sits back and
+## pulls him down into the guard, where SubmissionPoses goes on with the same lock.
+func _pull_down(a: CombatAnimState, out: FighterPose, gt: float) -> Transform3D:
+	var role := a.grapple_role
+	var length := a.grapple_action_len if a.grapple_action == &"pull" else a.opp_grapple_action_len
+	var u := clampf(gt / (length if length > 0.0 else GrappleData.PULL_TIME), 0.0, 1.0)
+	# From where the shot or the sprawl has him.
+	var xf0: Transform3D
+	var live0 := 0.0
+	if _from.t >= 0.0:
+		_kb.assign(_from.pose)
+		xf0 = _frame_left(_from, 0.0) * _from.xf
+	else:
+		xf0 = _prev_hold_pose(a, 0.0, _kb, false)
+		live0 = live
+	var ways: Array = subs.pull[role]
+	var i := 0
+	while i < ways.size() - 1 and u >= float(ways[i][0]):
+		i += 1
+	var k: GKey = ways[i][1]
+	var u0 := 0.0 if i == 0 else float(ways[i - 1][0])
+	var w := (u - u0) / (float(ways[i][0]) - u0)
+	# One movement: it starts and ends soft and runs through the keys between.
+	w = w * w * (2.0 - w) if i == 0 else (1.0 - (1.0 - w) * (1.0 - w) * (1.0 + w) if i == ways.size() - 1 else w)
+	var r: Transform3D
+	if i == 0:
+		r = _blend_arc(out, _kb, xf0, k.pose, Transform3D(k.root, Vector3.ZERO), w)
+		live = live0 * (1.0 - w)
+	else:
+		var kp: GKey = ways[i - 1][1]
+		r = _blend_poses(out, kp.pose, Transform3D(kp.root, Vector3.ZERO), k.pose, Transform3D(k.root, Vector3.ZERO), w)
+		live = 0.0
+	var end: GKey = ways[-1][1]
+	var wl := _smooth((u - 0.5) / 0.5)
+	for s in 2:
+		out.v[FighterPose.HAND_L + s] += _grip_off(end, a, s) * wl
+	if role == &"top" and wl > 0.0:
+		r = blend_xf(Transform3D.IDENTITY, _node_fix(a, &"takedown", &"guard"), wl) * r
+	return r
 
 
 ## The dive on a downed fighter: off the feet he stands on, long and low over the mat, down into
@@ -3026,20 +3074,22 @@ func _standup(a: CombatAnimState, out: FighterPose, gt: float, block: float, fro
 		live = w2
 		return Transform3D.IDENTITY
 	var sit: GKey = actions[&"sit_post"]
-	if u < 0.35:
-		var w := _smooth(u / 0.35)
+	# He sits up first and turns towards the other one until he is on the knee: both at once threw the
+	# head and the arms round.
+	var turn := _frame_left(_fin, _smooth(u / RISE_TURN)) if led else Transform3D.IDENTITY
+	if u < RISE_SIT:
+		var w := _smooth(u / RISE_SIT)
 		out.lerp_poses(_kb, sit.pose, w)
 		live = 0.0
-		var x2 := blend_xf(xf0, Transform3D.IDENTITY, w)
-		return _frame_left(_fin, w) * x2 if led else x2
-	if u < 0.7:
-		out.lerp_poses(sit.pose, rise.pose, _smooth((u - 0.35) / 0.35))
+		return turn * blend_xf(xf0, Transform3D.IDENTITY, w)
+	if u < RISE_KNEE:
+		out.lerp_poses(sit.pose, rise.pose, _smooth((u - RISE_SIT) / (RISE_KNEE - RISE_SIT)))
 		live = 0.0
-		return Transform3D.IDENTITY
-	var w3 := _smooth((u - 0.7) / 0.3)
+		return turn
+	var w3 := _smooth((u - RISE_KNEE) / (1.0 - RISE_KNEE))
 	out.lerp_poses(rise.pose, standing.pose, w3)
 	live = w3
-	return Transform3D.IDENTITY
+	return turn
 
 
 ## Time to let go of a choke (s), and the part of the sink after which it is locked.
