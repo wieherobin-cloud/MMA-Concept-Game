@@ -86,24 +86,12 @@ func step() -> void:
 	var stopped := combat.fight_over or not combat.in_play
 	ai_a.step(DT, a, b, bounds, a.intent, stopped)
 	ai_b.step(DT, b, a, bounds, b.intent, stopped)
-	if rounds:
-		rounds.pre_step(a, b)
-	combat.pre_step(DT, a, b)
-	if rounds:
-		rounds.move(DT, a, b)
-	else:
-		a.movement.step(DT, a.intent, b.movement.x, b.movement.z, a.modifiers)
-		b.movement.step(DT, b.intent, a.movement.x, a.movement.z, b.modifiers)
-	for i in 2:
-		FighterMovement.separate_fighters(a.movement, b.movement)
-		bounds.constrain(a.movement)
-		bounds.constrain(b.movement)
-	combat.post_step(DT, a, b)
+	combat.step(DT, a, b, bounds, rounds)
 	if rounds:
 		rounds.step(DT, combat, a, b)
 		if rounds.event == FightManager.ROUND:
-			ai_a.reset(round_seed(_seed * 2 + 1, rounds.round_no))
-			ai_b.reset(round_seed(_seed * 2 + 2, rounds.round_no))
+			ai_a.next_round(round_seed(_seed * 2 + 1, rounds.round_no))
+			ai_b.next_round(round_seed(_seed * 2 + 2, rounds.round_no))
 	# A command that started a strike this step (elapsed == dt) counts as thrown.
 	if a.combat.strike != &"" and a.combat.prev_elapsed == 0.0:
 		thrown[0] += 1

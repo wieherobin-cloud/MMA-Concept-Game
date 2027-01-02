@@ -18,13 +18,7 @@ func _step_dummy(duel: AIDuel, block: bool = false, strike: StringName = &"") ->
 	duel.b.intent.set_to(0.0, 0.0)
 	duel.b.commands.block = block
 	duel.b.commands.strike = strike
-	duel.combat.pre_step(DT, duel.a, duel.b)
-	duel.a.movement.step(DT, duel.a.intent, duel.b.movement.x, duel.b.movement.z, duel.a.modifiers)
-	duel.b.movement.step(DT, duel.b.intent, duel.a.movement.x, duel.a.movement.z, duel.b.modifiers)
-	FighterMovement.separate_fighters(duel.a.movement, duel.b.movement)
-	duel.bounds.constrain(duel.a.movement)
-	duel.bounds.constrain(duel.b.movement)
-	duel.combat.post_step(DT, duel.a, duel.b)
+	duel.combat.step(DT, duel.a, duel.b, duel.bounds)
 	for e in duel.combat.events:
 		if e.type == &"hit" and e.attacker == 0:
 			duel.landed[0] += 1
@@ -156,3 +150,23 @@ func test_gets_its_breath_back_instead_of_standing_there_empty() -> void:
 		_step_dummy(duel)
 		best = maxf(best, duel.a.combat.stamina)
 	assert_gt(best, 35.0, "back to %.0f stamina within 8 s" % best)
+
+
+func test_hard_saves_its_breath_and_normal_does_not() -> void:
+	# Longest combination picked with this much stamina, over many picks.
+	for case: Array in [[AIStyles.Level.HARD, 90.0, 4], [AIStyles.Level.HARD, 60.0, 2], [AIStyles.Level.HARD, 40.0, 1],
+			[AIStyles.Level.NORMAL, 40.0, 3]]:
+		var ai := AIController.new(&"striker", case[0], 5)
+		var longest := 0
+		for i in 80:
+			ai._pick_combo(false, case[1])
+			longest = maxi(longest, ai._combo_len)
+		assert_eq(longest, case[2], "level %d at %.0f stamina" % [case[0], case[1]])
+
+
+func test_hard_takes_a_breather_sooner() -> void:
+	for lvl: int in [AIStyles.Level.NORMAL, AIStyles.Level.HARD]:
+		var duel := _vs_dummy(&"striker", lvl, 2.5)
+		duel.a.combat.stamina = 30.0
+		_step_dummy(duel)
+		assert_eq(duel.ai_a._breathing, lvl == AIStyles.Level.HARD, "level %d" % lvl)
