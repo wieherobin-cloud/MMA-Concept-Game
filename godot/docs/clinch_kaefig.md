@@ -115,6 +115,11 @@ Alles liegt in `scripts/animation/clinch_poses.gd` (Klasse `ClinchPoses`), selbs
   andere beugt sich über ihn und stützt sich auf den Rücken. Geschlagen wird mit dem Arm auf der Seite des Kopfes.
   Danach steht der Angreifer mit den Beinen im Arm auf und tritt dazwischen, der andere rutscht am Zaun herunter und
   landet längs davor (`fall`). Beide Seiten sind gespiegelt gebaut.
+- **Niederschlag und KO aus dem Clinch:** Der Sturz beginnt in der Haltung, in der er gerade war, nicht mehr in der
+  Kampfstellung (vorher sprangen die Körper im ersten Bild um 31 bis 115 cm, jetzt höchstens 6). Wer im Beinangriff
+  auf dem Knie getroffen wird, fällt nach vorn. Der andere lässt los und geht einen halben Schritt weg
+  (`GrappleData.LET_GO`), mit dem Zaun im Rücken zur Seite. Wer die Richtung noch hält, in die er gedrückt hat, läuft
+  nicht sofort in den Fallenden hinein (`LET_GO_TIME`, nach einem KO bis er loslässt). Schaden und Regeln sind gleich.
 - **Zaun:** Kein Körperteil geht durch den Zaun, und der Rücken liegt an, egal wer gegen wen kämpft (`fence`).
 
 Nachmessen: `tests/test_anim_clinch.gd`, Sprünge mit `tools/qa/qa_pops.gd -- --only=cage_,grip_,clinch_`, Bilder:
@@ -123,7 +128,8 @@ Nachmessen: `tests/test_anim_clinch.gd`, Sprünge mit `tools/qa/qa_pops.gd -- --
 xvfb-run -a godot --rendering-method gl_compatibility --path godot --script res://tools/qa/qa_closeup.gd -- --case=cage_control_left_press --at=150,185,195,205,225 --view=pair_s,pair_t
 ```
 
-Im Spiel: `tools/qa/qa_clinch.tscn` mit `--story=legs`, `legs_block` oder `legs_elbow`.
+Stürze aus dem Clinch: `tests/test_anim_clinch_falls.gd`, Szenen `drop_<down|ko|face>_<Ablauf>`.
+Im Spiel: `tools/qa/qa_clinch.tscn` mit `--story=legs`, `legs_block`, `legs_elbow`, `ko` oder `ko_legs`.
 Die Szenen heißen `cage_<Griff von Rot>_<Ablauf>`, `grip_left`, `grip_right` und `clinch_<Griff>_elbow`
 (`tools/qa/pop_scenes.gd`, `CAGE_PLAYS`).
 

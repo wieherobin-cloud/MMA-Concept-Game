@@ -160,6 +160,7 @@ const ELBOW_HIT := Vector2(0.75, 0.8)
 const ELBOW_DOWN := Vector2(0.8, -1.4)
 ## The shoulder keeps at least this far (m) from the head it strikes with the elbow.
 const ELBOW_ROOM := 0.29
+const ELBOW_NEAR := Vector3(-0.9, 0.1, 0.4)
 const BEND_AXIS := Vector3(0.5145, 0.8575, 0.0)
 ## The same for the elbow down at the head at his hip: there the upper arm would point along that axis. (Turn
 ## of the forearm: 0 = down or inwards, PI / 2 = forwards.)
@@ -468,6 +469,8 @@ func _elbow_arm(p: FighterPose, head: Vector3, place: int, e: float, to: PackedV
 	var sh := _rig.fk_shoulder(p, 1)
 	var chest := _rig.fk_chest(p.v[FighterPose.HIP_POS], p.v[FighterPose.HIP_ROT], p.v[FighterPose.SPINE_ROT]).basis
 	var way := head - sh
+	# (Rocked, he can hang with his head on this shoulder: near its joint the direction to it turns too fast.)
+	way += chest * ELBOW_NEAR * maxf(0.2 - way.length(), 0.0)
 	var d := maxf(way.length(), 0.01)
 	var u := way / d
 	var a := clampf((l1 * l1 - r * r + d * d) / (2.0 * d), -l1, l1)
