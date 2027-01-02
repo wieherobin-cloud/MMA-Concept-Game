@@ -145,10 +145,12 @@ func _run() -> void:
 	await _steps(38)
 	_check("hurt fighter is knocked down", blue.combat.down_state != &"", "state %s" % blue.combat.down_state)
 	var head := blue.health.head
-	await _tap(KEY_J)
 	await _tap(KEY_KP_2)
+	await _steps(30)
+	_check("no punches from the mat", blue.health.head == head and red.health.head == 100.0 and red.combat.fu_stance == &"")
+	await _tap(KEY_J)
 	await _steps(40)
-	_check("no hits on the ground", blue.health.head == head and red.health.head == 100.0)
+	_check("a strike key follows up on the mat", blue.health.head < head and red.health.head == 100.0 and red.combat.fu_seq > 0)
 	var waited := 0
 	while blue.combat.down_state != &"" and waited < 400:
 		await _steps(10)
@@ -240,6 +242,17 @@ func _run() -> void:
 	await _tap(KEY_E)
 	await _steps(40)
 	_check("E again breaks the clinch", g.state == &"", "state %s" % g.state)
+	# Held against the fence, straight away from the camera: it swings round, the push stays.
+	for key: Key in [KEY_D, KEY_W]:
+		await _place(0.9)
+		g.force_roll = 0.0
+		await _tap(KEY_E)
+		await _steps(30)
+		_key(key, true)
+		await _steps(420)
+		_check("holding %s presses him against the fence" % OS.get_keycode_string(key), g.cage == 1, "cage %d, state %s" % [g.cage, g.state])
+		await _shot("game_cage_%s.png" % OS.get_keycode_string(key))
+		_key(key, false)
 	g.force_roll = -1.0
 
 	print("%d/%d smoke checks passed" % [_count - _failed, _count])

@@ -322,6 +322,15 @@ static func aim_offset(vol: HurtVolumes, target: StringName, aim_from := Vector3
 	return aim
 
 
+## How squarely a head strike lands, 0..1: 1 when its whole path (`p0` -> `p1`, before the aim
+## shift, radius r) goes through the middle of the head, 0 when it only brushes it (end of the
+## reach, or the forearm of a hook got there instead of the glove).
+func head_flush(vol: HurtVolumes, p0: Vector3, p1: Vector3, r: float, aim_from := Vector3.INF) -> float:
+	var aim := aim_offset(vol, &"head", aim_from)
+	var miss := sqrt(closest_segment_point(_scratch, p0 + aim, p1 + aim, vol.head))
+	return clampf(1.0 - miss / (r + (HEAD_RADIUS if vol.legacy_shape else HEAD_R * vol.scale)), 0.0, 1.0)
+
+
 ## Surface distance (< 0 = inside) from a strike sphere at `p` (radius r, BEFORE the aim shift)
 ## to the volumes test_strike checks for `target` (head strikes: head, neck, chest, abdomen;
 ## body: chest, abdomen; legs: thighs, shins). For near-miss effects (WhiffTracker).

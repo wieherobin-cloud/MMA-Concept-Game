@@ -91,15 +91,12 @@ func test_wrestler_is_slower_than_striker() -> void:
 	assert_gt(f.b.combat.time_scale, f.a.combat.time_scale)
 
 
-func test_fatigue_slows_strikes_up_to_25_percent() -> void:
-	assert_eq(StaminaSystem.fatigue_time_factor(100), 1.0)
-	assert_eq(StaminaSystem.fatigue_time_factor(25), 1.0)
-	assert_close(StaminaSystem.fatigue_time_factor(0), 1.25, 6)
+func test_an_empty_tank_slows_strikes() -> void:
 	var f := _setup(3)
 	f.a.combat.stamina = 0
 	f.a.commands.strike = &"jab"
 	_step(f)
-	assert_close(f.a.combat.time_scale, 0.95 * 1.25, 3)
+	assert_close(f.a.combat.time_scale, 0.95 * StaminaSystem.STRIKE_TIME[3], 3)
 
 
 func test_buffers_strike_in_recovery_and_cancels_early() -> void:
@@ -220,7 +217,7 @@ func test_strike_cost_scales_with_stamina_attribute() -> void:
 func test_regen_waits_after_strike_then_runs_at_recovery_rate() -> void:
 	var f := _setup(3)
 	var a := f.a
-	a.combat.stamina = 50
+	a.combat.stamina = 60
 	a.commands.strike = &"jab"
 	_step(f)
 	var after_cost := a.combat.stamina
@@ -417,7 +414,7 @@ func test_block_reduces_to_chip_and_drains_stamina() -> void:
 	assert_eq(ev[0].type, &"blocked")
 	var full := 8.0 * FighterAttributes.attribute_modifier(88) * _striker_def(&"head")
 	assert_close(ev[0].damage, full * 0.15, 6)
-	assert_close(ev[0].stamina_damage, 8.0 * 0.6, 6)
+	assert_close(ev[0].stamina_damage, full * 0.6, 6)
 	assert_eq(ev[0].counter, false)
 	assert_lt(f.b.combat.stamina, st - 4.7)
 	assert_eq(f.b.combat.last_hit_blocked, true)
@@ -480,7 +477,6 @@ func test_counter_in_startup_does_1_25_and_interrupts() -> void:
 
 
 func test_fatigue_lowers_damage() -> void:
-	assert_close(StaminaSystem.fatigue_damage_factor(0), 0.75, 6)
 	var fresh := _setup(1.0)
 	fresh.a.commands.strike = &"jab"
 	var ev1 := _run(fresh, 30)
@@ -490,7 +486,7 @@ func test_fatigue_lowers_damage() -> void:
 	var ev2 := _run(tired, 30)
 	if not (assert_eq(ev1.size(), 1) and assert_eq(ev2.size(), 1)):
 		return
-	assert_close(ev2[0].damage, ev1[0].damage * 0.75, 6)
+	assert_close(ev2[0].damage, ev1[0].damage * StaminaSystem.POWER[3], 6)
 
 
 func test_health_clamps_at_0() -> void:

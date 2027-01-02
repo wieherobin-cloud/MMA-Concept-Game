@@ -260,6 +260,18 @@ func max_leg_reach(side: int) -> float:
 	return leg_l1[side] + leg_l2[side]
 
 
+## Direction (unit) from the knee to the ankle of a leg that reaches `way` from its hip joint,
+## the knee towards `pole` (the two-bone solution of _solve_limb).
+func fk_shin(way: Vector3, pole: Vector3, side: int) -> Vector3:
+	var l1 := leg_l1[side]
+	var l2 := leg_l2[side]
+	var d := clampf(way.length(), absf(l1 - l2) + 1e-3, (l1 + l2) * 0.9995)
+	var u := way.normalized()
+	var v := (pole - u * u.dot(pole)).normalized()
+	var c := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	return (u * d - (u * c + v * sqrt(1.0 - c * c)) * l1).normalized()
+
+
 ## Hurt-volume points (HurtProxy.P_*, HurtProxy.REST_POINTS on their bones) of the last
 ## apply(), model space: the body as it is drawn, for the opponent's strikes (StrikeContact).
 func body_points(out: PackedVector3Array) -> void:
@@ -389,7 +401,11 @@ func _solve_limb(root: Vector3, target: Vector3, pole_dir: Vector3, l1: float, l
 	var elbow := root + (u * cos_a + v * sin_a) * l1
 	var end := root + u * d
 	var a := (elbow - root) / l1
-	var p := _ortho(v, a)
+	# The outer side of the joint, in the plane of the limb: `a` turned on by 90 degrees. (Not
+	# `v` made orthogonal to `a`: with the hand so close to the shoulder that the upper arm
+	# points away from it, that is the inner side, and the whole arm turned over by 180 degrees
+	# from one frame to the next.)
+	var p := v * cos_a - u * sin_a
 	var c := (end - elbow).normalized()
 	var n := a.cross(p).normalized()
 	var up0 := _arm_up0[s] if arm else _leg_up0[s]
