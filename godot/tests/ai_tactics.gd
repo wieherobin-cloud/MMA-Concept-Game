@@ -76,8 +76,8 @@ class Bot:
 func _init() -> void:
 	var want := OS.get_cmdline_user_args()
 	var arch := StringName(want[0])
-	for lv in [int(want[1])]:
-		for k in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
+	for lv: int in [int(want[1])]:
+		for k: StringName in Array(want[2].split(",")).map(func(z: String) -> StringName: return StringName(z)):
 			var w := 0; var ko := 0; var tt := 0.0; var land := 0; var opl := 0; var ev := 0; var thr := 0
 			for s in N:
 				var D := AIDuel.new(arch, lv, arch, lv, 100 + s)

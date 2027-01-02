@@ -59,7 +59,7 @@ const EVADE_COUNTER_STUN := 1.4
 const BLOCKED_KNOCKBACK_MUL := 0.4
 ## Head health lost per damage of a standing strike: the stun and the daze (rocked, knockdown)
 ## come from the full damage, the slow wear is lower, so stand-up fights last.
-const HEAD_WEAR := 0.5
+const HEAD_WEAR := 0.35
 ## Loss of lunge speed per repeat of the strike (StrikeSystem stale).
 const LUNGE_STALE := 0.18
 ## Damage giving hit strength 1 for the animation.

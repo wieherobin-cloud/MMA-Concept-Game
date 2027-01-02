@@ -349,7 +349,7 @@ func test_ground_strikes_do_damage_and_cover_up_reduces_it() -> void:
 		assert_eq(e.strike, &"g_punch")
 		assert_eq(e.zone, &"head")
 		assert_close(e.damage, expected, 4)
-		assert_close(f.b.health.head, 100.0 - expected, 4)
+		assert_close(f.b.health.head, 100.0 - expected * GrappleData.HEAD_WEAR, 4)
 	assert_eq(f.b.combat.last_hit_zone, &"head", "hit reaction")
 
 	var c := _ground(&"mount")
@@ -517,6 +517,23 @@ func test_hand_fighting_escapes_the_choke() -> void:
 	f.a.commands.grapple = &"advance"
 	_step(f)
 	assert_ne(f.g.action_of(0), &"choke_sink", "choke cooldown")
+
+
+func test_tired_hands_loosen_a_choke_less() -> void:
+	var relief: Array[float] = []
+	for stamina: float in [100.0, 0.0]:
+		var f := _ground(&"back", 0, &"striker", &"striker")
+		f.a.commands.grapple = &"advance"
+		f.g.force_roll = 0.0
+		_run(f, GrappleSystem.sink_time(f.a.attributes) + DT)
+		assert_true(f.g.choke_active)
+		f.b.combat.stamina = stamina
+		f.g.choke = 0.5
+		f.b.commands.grapple = &"advance"
+		f.g.pre_step(DT, f.a, f.b)
+		relief.append(0.5 - f.g.choke)
+	assert_gt(relief[0], 0.0)
+	assert_near(relief[1], relief[0] * StaminaSystem.GRIP[3], 1e-4)
 
 
 func test_referee_stands_them_up_after_stalling() -> void:
