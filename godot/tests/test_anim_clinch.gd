@@ -6,6 +6,8 @@ extends TestCase
 ##  - off the fence one turns and the other one is dragged along, the pair does not turn as one block,
 ##  - in the fight for the grip the hands reach the other grip, and a blocked one goes back,
 ##  - the elbow meets the head,
+##  - in the leg attack at the fence he goes down on one knee with both thighs in his arms, the other one hits
+##    his head from above, and in the fall that follows neither goes through the fence,
 ##  - nothing jumps from one frame to the next.
 
 const PAIRS: Array = [[&"striker", &"wrestler"], [&"wrestler", &"bjj"], [&"bjj", &"striker"]]
@@ -90,7 +92,8 @@ func _check_fence(pair: Array) -> void:
 			var name := "cage_%s_%s" % [role, play]
 			var m := {back = 0.0, thru = INF, what = "", hands = 0.0, hand = ""}
 			var p := _play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
-				if sc.red.combat.g_state != &"clinch":
+				# (And the fall after the leg attack, which slides down along it.)
+				if sc.red.combat.g_state != &"clinch" and sc.red.combat.g_legs == 0:
 					return
 				for i in 2:
 					var w := r if i == 0 else b
@@ -217,3 +220,67 @@ func test_the_elbow_meets_the_head() -> void:
 			assert_lt(m.tip, 0.07, "%s %s: the point of the elbow is %.3f m off the head" % [name, pair, m.tip])
 			if name.begins_with("clinch"):
 				_assert_smooth(p, name, pair)
+
+
+## Free space (m) between two parts of two bodies.
+func _between(a: BodyCollision.Body, i: int, b: BodyCollision.Body, j: int) -> float:
+	return _bc._seg_seg(a.a[i], a.b[i], b.a[j], b.b[j]) - a.r[i] - b.r[j]
+
+
+func test_the_leg_attack_takes_both_thighs_on_one_knee() -> void:
+	for pair: Array in PAIRS:
+		for name: String in ["cage_control_legs_left", "cage_control_legs_right"]:
+			var left := name.ends_with("left")
+			var m := {n = 0, grip = 0.0, knee = 0.0, other = INF, lower = INF, side = INF, state = &"", trunk = -INF}
+			_play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
+				var s := sc.red.combat
+				if s.g_state != &"clinch":
+					m.state = s.g_state if m.state == &"" else m.state
+					return
+				if s.g_action != &"legs" or s.g_action_time < 0.55 * s.g_action_len:
+					return
+				# They face each other: his left hand holds the right leg.
+				for i in 2:
+					m.grip = maxf(m.grip, _between(r, BodyCollision.GLOVE_L + i, b, BodyCollision.THIGH_L + 1 - i))
+				if s.g_action_time > 0.75 * s.g_action_len:
+					# (From here on he comes up with the legs.)
+					return
+				m.n += 1
+				var low := [r.b[BodyCollision.THIGH_L].y, r.b[BodyCollision.THIGH_L + 1].y]
+				m.knee = maxf(m.knee, minf(low[0], low[1]) - r.r[BodyCollision.THIGH_L])
+				m.other = minf(m.other, maxf(low[0], low[1]))
+				m.lower = minf(m.lower, b.a[BodyCollision.HEAD].y - r.a[BodyCollision.HEAD].y)
+				# His head is beside the hip, on the side away from where the legs go, not in the body.
+				var to_left := (b.a[BodyCollision.THIGH_L] - b.a[BodyCollision.THIGH_R]).normalized()
+				var head := (r.a[BodyCollision.HEAD] - b.a[BodyCollision.PELVIS]).dot(to_left)
+				m.side = minf(m.side, -head if left else head)
+				m.trunk = maxf(m.trunk, -_between(r, BodyCollision.HEAD, b, BodyCollision.PELVIS)))
+			assert_gt(m.n, 10, name)
+			assert_lt(m.grip, MAX_GRIP, "%s %s: a hand is %.3f m off the thigh" % [name, pair, m.grip])
+			assert_lt(m.knee, 0.03, "%s %s: the knee is %.3f m above the mat" % [name, pair, m.knee])
+			assert_gt(m.other, 0.3, "%s %s: the other knee is up" % [name, pair])
+			assert_gt(m.lower, 0.3, "%s %s: his head is well below the other one's" % [name, pair])
+			assert_gt(m.side, 0.1, "%s %s: the head is beside the hip" % [name, pair])
+			assert_lt(m.trunk, 0.03, "%s %s: the head is %.3f m inside the hip" % [name, pair, m.trunk])
+			assert_eq(m.state, &"takedown", name)
+
+
+func test_strikes_from_above_meet_the_head_at_the_hip() -> void:
+	for pair: Array in PAIRS:
+		for side: String in ["left", "right"]:
+			for what: String in ["jab", "elbow"]:
+				var name := "cage_control_legs_%s_%s" % [side, what]
+				# The head is at his right hip when the legs go left, so that arm hits it.
+				var arm := 1 if side == "left" else 0
+				var m := {hit = -1, d = INF}
+				_play(name, pair, func(sc: PopProbe.Scene, k: int, r: BodyCollision.Body, b: BodyCollision.Body) -> void:
+					var s := sc.blue.combat
+					var id := &"c_elbow" if what == "elbow" else &"short_punch"
+					if s.g_action != id or absf(s.g_action_time - GrappleData.STRIKES[id].windup) > 1.6 / 60.0:
+						return
+					m.hit = k
+					for part: int in [BodyCollision.UPPER_L + arm, BodyCollision.FORE_L + arm, BodyCollision.GLOVE_L + arm]:
+						m.d = minf(m.d, _between(b, part, r, BodyCollision.HEAD)))
+				assert_gt(m.hit, 0, name)
+				assert_lt(m.d, 0.02, "%s %s: the arm is %.3f m off the head at the contact" % [name, pair, m.d])
+				assert_gt(m.d, -0.05, "%s %s: the arm is %.3f m inside the head" % [name, pair, -m.d])

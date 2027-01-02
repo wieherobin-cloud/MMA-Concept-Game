@@ -114,6 +114,15 @@ const TRIP_TIME := 0.35
 const TRIP_CONTROL_BONUS := 0.25
 const TRIP_STUFFED_TIME := 0.5
 const TRIP_COST := 10.0
+## Leg attack at the fence (takedown button while pressing him against it): he drops to both thighs, pulls
+## them off the mat and to a side. A transition like the turn: announced, blocked with the same direction.
+## takedown_chance + LEGS_BONUS; costs LEGS_COST on top of ACTION_COST.
+const LEGS_TIME := 1.15
+const LEGS_BONUS := 0.3
+const LEGS_COST := 4.0
+## The fall: length (s), and how far round (rad) to the announced side he goes down, along the fence.
+const LEGS_FALL_TIME := 1.0
+const LEGS_ROUND := 1.0
 ## Follow-up dive on a downed opponent.
 ## Both press the same takedown / clinch button in the same step: a wins with
 ## 0.5 + (att(wrestling) - opp) x 1.0.
@@ -162,7 +171,7 @@ const DOWN := &"down"
 ## choice), a get-up goes up and a sweep down.
 const TRANSITIONS := {
 	&"advance": ADVANCE_TIME, &"escape": ESCAPE_TIME, &"sweep": SWEEP_TIME, &"getup": GETUP_TIME,
-	&"turn": TURN_TIME,
+	&"turn": TURN_TIME, &"legs": LEGS_TIME,
 }
 ## Length x (1.5 - 0.6 x skill), up to 25 % longer when tired (StaminaSystem.fatigue_level).
 const SKILL_TIME_BASE := 1.5
@@ -381,7 +390,7 @@ const _PUNCH_MAP := {
 
 static func is_transition(action: StringName) -> bool:
 	return action == &"advance" or action == &"escape" or action == &"sweep" or action == &"getup" \
-			or action == &"turn"
+			or action == &"turn" or action == &"legs"
 
 
 ## Part of the swing round (0..1) done after the share `x` of its time: it gets going, is fastest in the

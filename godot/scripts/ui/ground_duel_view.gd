@@ -25,7 +25,8 @@ const RING_POINTS := 48
 const LANE := 128.0
 const GOLD := Color(1.0, 0.8, 0.25)
 const DARK := Color(0.03, 0.035, 0.05, 0.85)
-const MOVE_NAMES := {&"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET UP", &"turn": "TURN"}
+const MOVE_NAMES := {&"advance": "PASS", &"escape": "ESCAPE", &"sweep": "SWEEP", &"getup": "GET UP", &"turn": "TURN",
+	&"legs": "LEGS"}
 const VECTORS := {
 	&"left": Vector2.LEFT, &"right": Vector2.RIGHT, &"up": Vector2.UP, &"down": Vector2.DOWN,
 }
@@ -102,6 +103,10 @@ func ended(i: int, kind: int) -> void:
 		return  # its arrow was never on the screen
 	_ghost[i] = kind
 	_ghost_left[i] = GHOST_TIME
+
+
+func is_moving(i: int) -> bool:
+	return _dir[i] != &""
 
 
 func is_showing() -> bool:

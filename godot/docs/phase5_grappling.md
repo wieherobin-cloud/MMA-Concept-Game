@@ -114,6 +114,11 @@ All chances are rolled with the GrappleSystem's seeded RandomNumberGenerator (`r
 - Success: `&"takedown"`, then the same landing rule as the shoot.
 - Failure: 0.5 s `&"stuffed"`. Cost: 10 stamina.
 
+**Takedown – leg attack at the fence** (`&"takedown"` while pressing him against it):
+- Action `&"legs"` for `LEGS_TIME` 1.15 s, a transition with a direction like the turn: the opponent blocks it with the same direction. Meanwhile he can only block or strike.
+- Roll as for the shoot, +0.3 (`LEGS_BONUS`), with the modifiers of a transition. Cost: 12 stamina.
+- Success: `&"takedown"` for `LEGS_FALL_TIME` 1.0 s (`g_legs` = side), down along the fence. Details: [`clinch_kaefig.md`](clinch_kaefig.md).
+
 **Follow up on a downed opponent** (`&"advance"`, free):
 - Requirements: the opponent is in Phase 3 `down_state == &"down"` and not KO, and the centre distance is ≤ 2.0 m.
 - Effect: directly into `&"side_control"` (attacker on top) after a 0.5 s `&"takedown"` state. The downed fighter's `down_state` is cleared (they are now in the grapple and no longer count as down).
@@ -255,7 +260,7 @@ var tapped: bool = false               # the bottom fighter tapped (fight over b
 ```
 
 `grapple_action` values:
-- Standing: `&"clinch_reach"`, `&"whiff"`, `&"shoot"`, `&"sprawl"`, `&"stuffed"`, `&"break"`, `&"trip"`, `&"dive"`.
+- Standing: `&"clinch_reach"`, `&"whiff"`, `&"shoot"`, `&"sprawl"`, `&"stuffed"`, `&"break"`, `&"trip"`, `&"legs"`, `&"dive"`.
 - Ground: `&"advance"`, `&"escape"`, `&"sweep"`, `&"getup"`, `&"standup"`, `&"choke_sink"`, `&"choking"` (top, while the choke is locked), `&"hand_fight"` (bottom, while choked; restarts on every press).
 - Strikes: `&"g_punch"`, `&"g_elbow"`, `&"g_body"`, `&"g_up_punch"`, `&"knee"`, `&"short_punch"`, `&"c_elbow"`. The strike lands at `GrappleData.STRIKES[id].windup`.
 

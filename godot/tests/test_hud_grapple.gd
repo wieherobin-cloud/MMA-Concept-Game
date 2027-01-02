@@ -302,5 +302,17 @@ func test_clinch_hints_follow_the_fence_and_the_turn() -> void:
 	op.g_dir = &"left"
 	op.g_open = true
 	assert_eq(GrappleHints.hint(me, op, false), &"block_left")
+	op.g_action = &""
+	op.g_dir = &""
+	op.g_open = false
+	# The leg attack: he can block it, later there is nothing left to press for either.
+	me.g_action = &"legs"
+	me.g_dir = &"right"
+	me.g_open = true
+	assert_eq(GrappleHints.hint(op, me, false), &"block_right")
+	assert_eq(GrappleHints.hint(me, op, false), &"")
+	me.g_open = false
+	assert_eq(GrappleHints.hint(op, me, false), &"")
+	assert_true(Hud.GRAPPLE_MOVE_NAMES.has(&"legs") and GroundDuelView.MOVE_NAMES.has(&"legs"))
 	for id: StringName in [&"clinch", &"clinch_held", &"cage_press", &"cage_pinned"]:
 		assert_true(Hud.HINTS.has(id), id)

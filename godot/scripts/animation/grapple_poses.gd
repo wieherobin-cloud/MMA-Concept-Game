@@ -2529,7 +2529,7 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	if subs.pulled:
 		return _pull_down(a, out, gt)
 	var dive := a.grapple_action == &"dive"
-	var dur := TAKEDOWN_TIME
+	var dur := TAKEDOWN_TIME if a.grapple_legs == 0 else GrappleData.LEGS_FALL_TIME
 	if dive:
 		dur = a.grapple_action_len if a.grapple_action_len > 0.0 else DIVE_TIME
 	var u := clampf(gt / dur, 0.0, 1.0)
@@ -2560,12 +2560,18 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 			return _dive_down(a, out, u, end, land, xf0, live0)
 		if trip:
 			# Body lock trip: tip the partner over the reaping leg, follow down onto the knees.
-			var tk: GKey = actions[&"td_trip"]
+			var tk: GKey = clinch.falls[ClinchPoses.SHOT][a.grapple_legs] if a.grapple_legs != 0 else actions[&"td_trip"]
 			if u < 0.4:
 				r = _seg(out, _kb, xf0, live0, tk, _smooth(u / 0.4))
 			else:
 				wl = _smooth((u - 0.4) / 0.6)
-				r = _seg(out, tk.pose, Transform3D.IDENTITY, tk.live, end, wl)
+				var mk: GKey = actions[StringName("td_follow_" + String(land))] if a.grapple_legs != 0 else null
+				if mk == null:
+					r = _seg(out, tk.pose, Transform3D.IDENTITY, tk.live, end, wl)
+				elif wl < 0.5:
+					r = _seg(out, tk.pose, Transform3D.IDENTITY, tk.live, mk, wl * 2.0)
+				else:
+					r = _seg(out, mk.pose, Transform3D(mk.root, Vector3.ZERO), mk.live, end, wl * 2.0 - 1.0)
 		else:
 			# Double leg: finish the penetration step (entry), stand up into the hips and
 			# turn the corner (drive), then follow the defender down into the guard.
@@ -2591,7 +2597,7 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 			_apply_grip_fix(out, end, a, wl * 2.0 - 1.0)
 		if wl > 0.0:
 			r = blend_xf(Transform3D.IDENTITY, _node_fix(a, &"takedown", land), wl) * r
-		return r
+		return clinch.fall(a, out, r, u) if a.grapple_legs != 0 else r
 	# Bottom.
 	var lie: GKey = hold[land][&"bottom"]
 	if from_down:
@@ -2601,7 +2607,7 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 		var w := _smooth(u / 0.65) if on_knees else _smooth(u)
 		return _blend_arc(out, _kb, xf0, lie.pose, Transform3D(lie.root, Vector3.ZERO), w)
 	var hit: GKey = actions[&"td_hit"]
-	var air: GKey = actions[&"td_air"]
+	var air: GKey = clinch.falls[ClinchPoses.CAUGHT][a.grapple_legs] if a.grapple_legs != 0 else actions[&"td_air"]
 	var sit: GKey = actions.get(StringName("td_sit_" + String(land)), actions[&"td_sit"])
 	# Double leg: bent over the shot (hit), lifted off the feet (air), hips hit the mat
 	# with a posting hand (sit), then the back lands and the guard closes. A trip skips the
@@ -2610,17 +2616,20 @@ func _takedown(a: CombatAnimState, out: FighterPose, gt: float, from_down: bool)
 	if not trip and u < 0.25:
 		return _seg(out, _kb, xf0, live0, hit, _smooth(u / 0.25))
 	if u < t_air:
+		if a.grapple_legs != 0:
+			return clinch.fall(a, out, _seg(out, _kb, xf0, live0, air, _smooth(u / t_air)), u)
 		if trip:
 			return _seg(out, _kb, xf0, live0, air, _smooth(u / t_air))
 		return _seg(out, hit.pose, Transform3D.IDENTITY, hit.live, air, _smooth((u - 0.25) / (t_air - 0.25)))
 	if u < 0.74:
 		# Falling: accelerates towards the mat (gravity).
 		var v := (u - t_air) / (0.74 - t_air)
-		return _seg(out, air.pose, Transform3D(air.root, Vector3.ZERO), air.live, sit, v * v)
+		var down := _seg(out, air.pose, Transform3D(air.root, Vector3.ZERO), air.live, sit, v * v)
+		return clinch.fall(a, out, down, u) if a.grapple_legs != 0 else down
 	var w := _smooth((u - 0.74) / 0.26)
 	var xf := _seg(out, sit.pose, Transform3D(sit.root, Vector3.ZERO), sit.live, lie, w)
 	_apply_grip_fix(out, lie, a, w)
-	return xf
+	return clinch.fall(a, out, xf, u) if a.grapple_legs != 0 else xf
 
 
 

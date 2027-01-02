@@ -24,7 +24,7 @@ func _init() -> void:
 	for level in 3:
 		for pair: Array in PAIRS:
 			var t := { fights = 0, wins = 0, draws = 0, fight_s = 0.0, clinches = 0, clinch_s = 0.0, short = 0, cage_s = 0.0,
-				pinned = 0, hits = 0, trip = 0, brk = 0, ref = 0, other = 0, turn = 0, ko = 0, tko = 0, submission = 0 }
+				pinned = 0, hits = 0, trip = 0, legs = 0, legs_no = 0, brk = 0, ref = 0, other = 0, turn = 0, ko = 0, tko = 0, submission = 0 }
 			for k in fights * 2:
 				n += 1
 				if n % parts != part % parts:
@@ -55,7 +55,10 @@ func _fight(t: Dictionary, pair: Array, level: int, k: int) -> void:
 			match e.type:
 				&"cage": t.pinned += 1
 				&"turn": t.turn += 1
-				&"takedown": how = "trip"
+				&"takedown": how = "legs" if g._legs != 0 else "trip"
+				&"denied", &"held":
+					if e.strike == &"legs":
+						t.legs_no += 1
 				&"clinch_break": how = "ref" if e.attacker < 0 else "brk"
 				&"hit":
 					if was == &"clinch":
