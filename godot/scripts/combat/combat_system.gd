@@ -114,7 +114,7 @@ func step(dt: float, a: Variant, b: Variant, bounds: OctagonBounds, rounds: Figh
 	if rounds:
 		rounds.pre_step(a, b)
 	pre_step(dt, a, b)
-	mat.steer(a, b, not in_play)
+	mat.steer(dt, a, b, not in_play)
 	var look_a := mat.look_at(0, mb)
 	if rounds:
 		rounds.move(dt, a, b, mat)

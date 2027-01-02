@@ -7,7 +7,7 @@ extends RefCounted
 ##
 ## In the way is the outline (convex hull) of the body he is drawn with (HurtProxy.lying) against the feet
 ## and hips of the other one. Simulation only, no rolls. Order per step (CombatSystem.step):
-##   steer(a, b)     turns the wish to walk along his side; release() puts it back after the movement
+##   steer(...)      turns the wish to walk along his side; release() puts it back after the movement
 ##   look_at(i)      whom he faces: the middle of the body, not the spot where he stood before he fell
 ##   keep_off(...)   after the movement: nobody ends the step in him
 
@@ -28,10 +28,12 @@ const WON_R := 0.48
 ## What is higher than this (m, height scale 1) does not stop feet and hips: who begins to fall or is nearly up
 ## again is not on the mat.
 const LOW := 0.85
-## From this far off (m) he starts to go round him, straight ahead within about 6 degrees he does not.
+## From this far off (m) he starts to go round him, straight ahead within about 4 degrees he does not.
 const ROUND_FROM := 0.35
-const STRAIGHT := 0.1
-const ASIDE := 0.45
+const STRAIGHT := 0.06
+const ASIDE := 0.3
+## Time (s) after which he tries the other side, when he has somewhere to go.
+const NO_WAY := 0.4
 ## Making room: speed (m/s) per depth (m), and the most.
 const ROOM_RATE := 9.0
 const ROOM_SPEED := 1.5
@@ -42,12 +44,16 @@ const DIRS := 16
 var _proxy := HurtProxy.new()
 var _w := PackedVector3Array()
 var _r := PackedFloat64Array()
+## Where he stood: the two keep this far apart as always (FighterMovement.separate_fighters).
+var _root := Vector2.ZERO
 var _on: Array[bool] = [false, false]
 ## Gap between fighter i on his feet and the other one (m, negative: overlap) and the way out of him.
 var _gap := PackedFloat64Array([INF, INF])
 var _out: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 var _mid: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
+## Side on which he goes round him, and for how long he has not got on there.
 var _side := PackedFloat64Array([0.0, 0.0])
+var _stuck := PackedFloat64Array([0.0, 0.0])
 var _wish: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 var _turned: Array[bool] = [false, false]
 
@@ -70,6 +76,7 @@ func reset() -> void:
 		_on[i] = false
 		_gap[i] = INF
 		_side[i] = 0.0
+		_stuck[i] = 0.0
 		_turned[i] = false
 
 
@@ -85,12 +92,13 @@ func look_at(i: int, opp: FighterMovement) -> Vector2:
 
 ## Before the movement: he does not walk into him but along him, the more the less he aims straight at him.
 ## `past`: he has somewhere to go (the corner) and goes round him in any case.
-func steer(a: Variant, b: Variant, past: bool) -> void:
-	_steer(0, a.intent, past)
-	_steer(1, b.intent, past)
+func steer(dt: float, a: Variant, b: Variant, past: bool) -> void:
+	_steer(0, dt, a, past)
+	_steer(1, dt, b, past)
 
 
-func _steer(i: int, intent: MoveIntent, past: bool) -> void:
+func _steer(i: int, dt: float, me: Variant, past: bool) -> void:
+	var intent: MoveIntent = me.intent
 	_turned[i] = false
 	if not _on[i] or _gap[i] >= ROUND_FROM:
 		_side[i] = 0.0
@@ -109,8 +117,14 @@ func _steer(i: int, intent: MoveIntent, past: bool) -> void:
 	var go := smoothstep(STRAIGHT, ASIDE, absf(share))
 	if past:
 		go = 1.0
-		if _side[i] == 0.0 or absf(share) > ASIDE:
+		if _side[i] == 0.0:
 			_side[i] = 1.0 if share >= 0.0 else -1.0
+			_stuck[i] = 0.0
+		# No way through between him and the fence: round the other side.
+		_stuck[i] = _stuck[i] + dt if (me.movement as FighterMovement).speed() < 0.5 * length else 0.0
+		if _stuck[i] > NO_WAY:
+			_side[i] = -_side[i]
+			_stuck[i] = 0.0
 	else:
 		_side[i] = signf(share)
 	var near := 1.0 - smoothstep(0.0, ROUND_FROM, _gap[i])
@@ -143,12 +157,12 @@ func keep_off(i: int, on: bool, me: Variant, opp: Variant) -> void:
 	_on[i] = true
 	if Vector2(m.x, m.z).distance_to(_mid[i]) > FAR:
 		return
-	# On his back he can kick up: who comes from there gets between his feet, within reach of them. (Where he
-	# stood before he fell nobody can stand anyway, FighterMovement.separate_fighters.)
+	# On his back he can kick up: who comes from there gets between his feet, within reach of them.
 	var s: FighterCombatState = opp.combat
 	var up := FollowUpSystem.lie_of(s) == &"back" and not s.ko
 	_legs(HurtProxy.P_ANKLE_L, up)
 	_legs(HurtProxy.P_KNEE_L, up and s.down_state == &"falling")
+	_root = Vector2(o.x, o.z)
 	_measure(i, m, me.height_scale, opp.height_scale, WON_R if (me.combat as FighterCombatState).won else HIPS_R)
 	if _gap[i] >= 0.0:
 		return
@@ -210,4 +224,4 @@ func _apart(a: float, m: FighterMovement, toes: Vector2, heel: Vector2, foot: fl
 		if p.y < LOW * height:
 			body = maxf(body, p.x * x + p.z * z + _r[k] * height)
 	var feet := minf(toes.x * x + toes.y * z, heel.x * x + heel.y * z) - foot
-	return m.x * x + m.z * z + minf(feet, -hips) - body
+	return m.x * x + m.z * z - maxf(body - minf(feet, -hips), _root.x * x + _root.y * z + 2.0 * FighterMovement.BODY_RADIUS)
