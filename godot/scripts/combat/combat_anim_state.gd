@@ -89,6 +89,9 @@ var fu_spot: Vector3 = Vector3.ZERO
 var celebrate: float = 0.0
 ## 1 once this fighter has lost the fight (loser pose; render only).
 var lost: float = 0.0
+## 1 while the fight is not on for him (after the bell, in the corner, after the last bell and once
+## he has lost): stands and walks at ease (EasePose; render only).
+var at_ease: float = 0.0
 
 # --- Phase 5: grappling (see docs/phase5_grappling.md, sections 1, 4 and 5) ---------
 ## GrappleSystem state, the same for both fighters: &"" (free), &"clinch", &"takedown",

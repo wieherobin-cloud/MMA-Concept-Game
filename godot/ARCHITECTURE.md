@@ -207,8 +207,10 @@ class_name Scorecard extends RefCounted     # three judges, 10-9 rounds
 - **The break** cuts to the corners behind a short fade. `FighterCombatState.new_round()` clears
   what wears off (daze, stun, knockdown state) and keeps damage and knockdown count. Stamina
   rises by `RECOVERY` of what is missing, scaled by the `recovery` attribute; skipping the break
-  does not change that. `resting` shows the pose of a beaten fighter (hands on the hips) while
-  they walk off and rest.
+  does not change that.
+- **At ease:** `resting` is set from the bell to the next round and after the last bell (render
+  only, `CombatAnimState.at_ease`, also for a beaten fighter): they turn (`TURN_RATE`), stroll and
+  stand with their hands down (see Characters, layer 4).
 - **Scoring** is in units of damage, never by the number of strikes. Every weight is in the
   header constants of `scorecard.gd`.
 
@@ -414,6 +416,11 @@ two-bone IK. Standing, in order:
    - *Takedown shot* (`_shot_step`): one deep step of the lead foot that lands where the shot ends;
      the rear foot is pulled along on its toes. In every other hold the poses own the feet.
    - Punches can ask a reach-assist step that lands by contact, and the second foot drags in after it.
+   - *At ease* (`EasePose`, `_at_ease`, `_loose`): when the fight is not on, the base pose goes from the
+     guard to an upright stand with hanging arms, and the same planner walks one foot past the other
+     (`STROLL_*`) with the arms swinging against the legs. After a moment of standing the hands go to
+     the hips. The stance spots change at once, the feet step there; what the body would jump by
+     fades out (`_moved`). With the weight at 0 nothing of the fight changes. `tests/test_at_ease.gd`.
    - `tests/test_footwork.gd` holds all of it to numbers (slide of planted feet, steps per second, swing
      time, distance between the feet, hip height, stopping).
 5. Idle life (bounce, breathing, guard sway; `idle_enabled = false` in tests).
@@ -540,9 +547,10 @@ Animation tools (not used by the game loop):
     - a standing strike: `--strike=<id> --frac=`;
     - `--same`: both fighters the same archetype.
 - Visual QA (`tools/qa/`, GUI exe):
-  - `qa_rounds.tscn -- --qa=<flow|decision|draw|finish|menu|bells> [--only=<situation>]` with
+  - `qa_rounds.tscn -- --qa=<flow|decision|draw|finish|menu|bells|walk> [--only=<situation>]` with
     `--fixed-fps 60`: pictures of rounds, bell, break and decision in `build/qa/rounds/`. `bells`
     rings it in every situation (strike, clinch, each ground position, choke, knockdown, fence).
+    `walk` follows each fighter from close by: to the corner, in the break, up to the verdict.
   - `qa_fight.tscn -- --demo [--qa-len=60]` runs a whole AI-vs-AI fight and writes to
     `build/qa/fight/`:
     - broadcast shots every 2 s;
