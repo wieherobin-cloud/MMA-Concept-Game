@@ -8,7 +8,7 @@ extends RefCounted
 ## follow the hit that caused them in the same step and copy its fields.
 ## &"evaded" (EvadeSystem): `attacker` = the fighter whose head movement made `strike` miss.
 ## Phase 5 (GrappleSystem, docs/phase5_grappling.md section 6), `strike` in brackets:
-## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state),
+## &"clinch" (&""), &"clinch_break" (&""; referee: attacker -1), &"takedown" (landing state; `on_downed`),
 ## &"cage" (&""; attacker = the one who pressed the other against the fence), &"turn" (&"cage":
 ## turned off the fence and pressed the other one there, &"clinch": took over the better grip),
 ## &"sprawl" (&""; attacker = the shooter), &"stuffed" (&""), &"position" (new state, after an
@@ -33,6 +33,8 @@ var damage: float = 0.0
 var stamina_damage: float = 0.0
 ## Hit the opponent while they were in a strike's startup.
 var counter: bool = false
+## &"takedown" only: a dive on an opponent who was down already, so nobody was taken down.
+var on_downed: bool = false
 ## World-space impact point.
 var position: Vector3 = Vector3.ZERO
 
@@ -45,5 +47,6 @@ func copy_from(o: CombatEvent) -> CombatEvent:
 	damage = o.damage
 	stamina_damage = o.stamina_damage
 	counter = o.counter
+	on_downed = o.on_downed
 	position = o.position
 	return self
