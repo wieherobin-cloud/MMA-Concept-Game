@@ -96,6 +96,10 @@ static func all() -> Dictionary:
 				continue
 			var cage := play.begins_with("p_") or play.begins_with("f_") or play.begins_with("legs") or play == "turn"
 			o["drop_%s_%s" % [how, play]] = [5.0 if cage else 4.2, 0.85, _at_fence if cage else _in_clinch, _drop_play.bind(how, play)]
+	# Walking at the one on the mat, from every side (degrees in his frame, 0 = from where he was facing).
+	for how: Array in MAT_LIES:
+		for from in range(0, 360, 45):
+			o["mat_%s_%d" % [how[0], from]] = [4.2, 1.0, _mat_set.bind(how, from), _mat_walk.bind(from)]
 	for dir: StringName in [&"left", &"right"]:
 		o["grip_%s" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, false)]
 		o["grip_%s_blocked" % dir] = [3.4, 0.85, _in_clinch, _grip_play.bind(dir, true)]
@@ -120,6 +124,57 @@ static func measure(root: Node, name: String, red: StringName, blue: StringName,
 	p.run(s, s.length)
 	s.finish()
 	return p
+
+
+## How he lies: name, fall side, kind, zone, knocked out.
+const MAT_LIES: Array = [
+	["back", 0.0, &"back", &"head", false], ["body", 1.0, &"front", &"body", false], ["knee", 0.0, &"front", &"head", false],
+	["fours", 0.0, &"front", &"legs", false], ["ko", 0.0, &"back", &"head", true], ["face", 0.6, &"front", &"head", true],
+]
+## Where the walk starts, from the middle of the one on the mat (m), and when (s).
+const MAT_WAY := 1.9
+const MAT_AT := 1.0
+
+
+static func _mat_set(s: PopProbe.Scene, how: Array, from: int) -> void:
+	_knock_down(s, how[1], how[2], how[3])
+	var c := s.blue.combat
+	if how[4]:
+		c.ko = true
+		c.lost = true
+		c.down_duration = INF
+		s.combat.fight_over = true
+		s.combat.winner = 0
+		s.combat.method = &"ko"
+		s.red.combat.won = true
+	var m := s.blue.movement
+	var mid := _mat_mid(s.blue)
+	var at := mid + Vector2(sin(m.yaw + deg_to_rad(from)), cos(m.yaw + deg_to_rad(from))) * MAT_WAY
+	s.red.movement.reset(at.x, at.y, atan2(m.x - at.x, m.z - at.y))
+
+
+## The middle of the one on the mat once he lies there.
+static func _mat_mid(f: Fighter) -> Vector2:
+	var px := HurtProxy.new()
+	var s := f.combat
+	var was := s.down_state
+	s.down_state = &"down"
+	if s.ko:
+		px.evaluate(f)
+	else:
+		px.on_the_mat(f, HurtProxy.MAT_LEN)
+	s.down_state = was
+	var w := PackedVector3Array()
+	w.resize(HurtProxy.COUNT)
+	px.to_world(f.movement.x, f.movement.z, f.movement.yaw, f.height_scale, w)
+	var mid := (w[HurtProxy.P_HIP_L] + w[HurtProxy.P_HIP_R] + w[HurtProxy.P_CHEST_L] + w[HurtProxy.P_CHEST_R]) * 0.25
+	return Vector2(mid.x, mid.z)
+
+
+static func _mat_walk(s: PopProbe.Scene, r: Fighter, b: Fighter, from: int) -> void:
+	if s.t >= MAT_AT:
+		var a := b.movement.yaw + deg_to_rad(from)
+		r.intent.set_to(-sin(a), -cos(a))
 
 
 static func _walk(s: PopProbe.Scene, r: Fighter, b: Fighter) -> void:

@@ -159,9 +159,9 @@ func pre_step(a: Variant, b: Variant) -> void:
 
 
 ## In a round both face each other. After the bell they turn to where they go.
-func move(dt: float, a: Variant, b: Variant) -> void:
-	_move(dt, 0, a, b)
-	_move(dt, 1, b, a)
+func move(dt: float, a: Variant, b: Variant, mat: MatBody) -> void:
+	_move(dt, 0, a, mat.look_at(0, b.movement))
+	_move(dt, 1, b, mat.look_at(1, a.movement))
 
 
 func step(dt: float, combat: CombatSystem, a: Variant, b: Variant) -> void:
@@ -209,11 +209,10 @@ func _hold(i: int, me: Variant) -> void:
 		intent.set_to(way.x, way.y)
 
 
-func _move(dt: float, i: int, me: Variant, opp: Variant) -> void:
+func _move(dt: float, i: int, me: Variant, look_at: Vector2) -> void:
 	var m: FighterMovement = me.movement
-	var o: FighterMovement = opp.movement
-	var tx := o.x
-	var tz := o.z
+	var tx := look_at.x
+	var tz := look_at.y
 	if phase == BREAK:
 		tx = REST_LOOK.x
 		tz = REST_LOOK.y

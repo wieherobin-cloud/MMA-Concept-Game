@@ -271,6 +271,22 @@ func on_the_mat(c: Variant, since: float) -> bool:
 	return true
 
 
+## The body of a fighter on the mat right now, however he got there: knocked down, knocked out, getting up, or
+## finished on the ground (he stays in the position he was finished in). False without a bank.
+func lying(c: Variant) -> bool:
+	var s: FighterCombatState = c.combat
+	if s.down_state != &"" and not s.ko and s.down_state != &"getting_up":
+		return on_the_mat(c, s.down_timer + (DamageSystem.FALL_TIME if s.down_state == &"down" else 0.0))
+	var hold := HOLD_STATES.find(s.g_prev_state) if s.ko and s.g_state == &"" else -1
+	if hold > 0:
+		var b := bank()
+		if b.count.is_empty():
+			return false
+		_sample(b, arch_index(c.attributes) * TRACKS + T_HOLD + hold * 2 + (0 if s.g_prev_role == &"top" else 1), 0.0, body)
+		return true
+	return evaluate(c)
+
+
 ## Main (replacing) track of a non-standing fighter: Vector3(track, time, -1), or track -1
 ## for "standing" (composed in evaluate). `opp` may be null. Shared with the bake tool, which
 ## records the rendered skeleton under the same keys.

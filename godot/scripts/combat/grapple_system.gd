@@ -293,6 +293,11 @@ func locks_strikes(i: int) -> bool:
 	return state != &"" or i == _frozen or (_act[i] != &"" and not _act_done[i])
 
 
+## Finished on the ground: he stays there as the winner gets up.
+func finished(i: int) -> bool:
+	return i == _frozen
+
+
 ## Guard override for CombatSystem: -1 = normal guard machine, 0 = no guard, 1 = guard held
 ## (the ground bottom covering up / hand fighting).
 func guard_override(i: int, block_held: bool) -> int:

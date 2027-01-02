@@ -82,6 +82,8 @@ var _flip := false
 var grapple := GrappleSystem.new()
 ## Striking a fighter who falls or lies on the mat (shares them too).
 var follow := FollowUpSystem.new()
+## The one on the mat is in the way.
+var mat := MatBody.new()
 
 ## Fight result. winner is 0 (a) or 1 (b); method &"ko", &"tko" or &"submission".
 var fight_over := false
@@ -112,13 +114,27 @@ func step(dt: float, a: Variant, b: Variant, bounds: OctagonBounds, rounds: Figh
 	if rounds:
 		rounds.pre_step(a, b)
 	pre_step(dt, a, b)
+	mat.steer(a, b, not in_play)
+	var look_a := mat.look_at(0, mb)
 	if rounds:
-		rounds.move(dt, a, b)
+		rounds.move(dt, a, b, mat)
 	else:
-		ma.step(dt, a.intent, mb.x, mb.z, a.modifiers)
-		mb.step(dt, b.intent, ma.x, ma.z, b.modifiers)
+		ma.step(dt, a.intent, look_a.x, look_a.y, a.modifiers)
+		var look_b := mat.look_at(1, ma)
+		mb.step(dt, b.intent, look_b.x, look_b.y, b.modifiers)
+	mat.release(a, b)
 	FighterMovement.keep_apart(ma, mb, bounds)
+	mat.keep_off(0, _lies_before(0, a, b), a, b)
+	mat.keep_off(1, _lies_before(1, b, a), b, a)
+	bounds.constrain(ma)
+	bounds.constrain(mb)
 	post_step(dt, a, b)
+
+
+## The other one is on the mat and fighter i is free to walk.
+func _lies_before(i: int, me: Variant, opp: Variant) -> bool:
+	return (DamageSystem.is_down(opp.combat) or grapple.finished(1 - i)) and not DamageSystem.is_down(me.combat) \
+			and not grapple.locks_strikes(i) and not follow.locks(i)
 
 
 func pre_step(dt: float, a: Variant, b: Variant) -> void:
@@ -184,6 +200,7 @@ func reset(a: Variant, b: Variant, seed: int = 0) -> void:
 	in_play = true
 	grapple.reset(seed)
 	follow.reset()
+	mat.reset()
 	_reset_fighter(a)
 	_reset_fighter(b)
 
