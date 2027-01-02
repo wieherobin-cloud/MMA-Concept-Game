@@ -645,7 +645,7 @@ Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 - **Special strikes**: `superman`, `elbow`, `front_kick`, `spin_kick` in `StrikeData`. A leap
   (`lunge`) gets shorter with fatigue (`StaminaSystem.BURST`) and repetition (`CombatSystem.LUNGE_STALE`).
 - **Fight length**: `CombatSystem.HEAD_WEAR` (and `GrappleData.HEAD_WEAR` in the clinch and on the
-  ground) lowers the lasting head damage of strikes; measured in `docs/ki_balance.md`;
+  ground) lowers the lasting head damage of strikes; measured in `docs/kampfdauer.md`;
   stun and daze still come from the full damage.
 - **Reactions under a strike** (`HurtProxy._hit_rot`): the baked wobble and hit deltas turn with
   the whole torso (yaw and lean) of the strike pose, as the animator's joint rotations do.

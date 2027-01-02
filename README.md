@@ -185,6 +185,7 @@ archetype matchups need a new `ai_league.gd` run.
 - **End of the fight:** KO, TKO, submission, or after the last round the decision. Five rounds instead of three can be chosen in the fighter select, too.
 - **AI against AI** (108 fights over three rounds): on Easy about a third goes to the judges. On Normal and Hard every fight ended before, most of them in round 1; the pace of the damage is part of the open balance work. Over five rounds see [`fuenf_runden.md`](godot/docs/fuenf_runden.md) (German).
 - `tools/qa/qa_rounds.tscn` takes pictures of all of it (`--fixed-fps 60 ... -- --qa=flow`, options in the file).
+- **Pace of the damage, newer than the numbers above:** the head wears down more slowly now. About a quarter of the AI fights over three rounds go to the judges on Normal and Hard, 60 % on Easy. Numbers: [`kampfdauer.md`](godot/docs/kampfdauer.md) (German).
 
 Tests: [`test_rounds.gd`](godot/tests/test_rounds.gd) (clock, bell, break, a whole fight to the decision), [`test_scorecard.gd`](godot/tests/test_scorecard.gd) (judges), [`test_hud_rounds.gd`](godot/tests/test_hud_rounds.gd) (display) and [`test_at_ease.gd`](godot/tests/test_at_ease.gd) (the walk to the corner and the stand after the last bell).
 
