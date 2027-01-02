@@ -39,8 +39,25 @@ Der Ringer sucht den Käfig am stärksten, der BJJ-Kämpfer etwas weniger, der S
 Gegner schon nah am Zaun, gehen Ringer und BJJ-Kämpfer öfter in den Clinch. Easy drückt selten, Hard ständig.
 Welche Schläge sie im Clinch wählt und die neueste Messung: [`ki_clinch.md`](ki_clinch.md).
 
-Den Beinangriff benutzt sie über dieselbe Taste wie der Spieler, und sie wehrt ihn wie eine Drehung ab. Eigene
-Regeln dafür, wann sie ihn wählt, hat sie noch nicht.
+Den Beinangriff benutzt sie über dieselbe Taste wie der Spieler, und sie wehrt ihn wie eine Drehung ab
+(`_legs_opening`, `_legs_wish`, `_hit_back_from_above` in `ai_controller.gd`):
+
+- **Moment:** Schlägt der Mann am Zaun, hat er die Hände nicht frei. Hard nutzt das oft, Normal manchmal, Easy nie. Auch
+  gegen einen angeschlagenen Gegner setzt sie ihn öfter an, nach jedem Versuch im selben Clinch seltener.
+- **Seite:** Sie zieht zur Seite, die der andere nicht hält, so weit ihre Stufe das sieht.
+- **Weg dorthin:** Ist der Gegner schon nah am Zaun, schiebt sie weiter, statt gleich das Bein zu fegen.
+- **Selbst gehalten:** Sie wehrt ab oder schlägt von oben, statt Tasten zu drücken, die dort nichts tun.
+- Der Ringer sucht ihn am meisten, der BJJ-Kämpfer etwas weniger, der Striker nie (`clinch.legs`).
+
+| Je 360 Clinches, die am Zaun beginnen (vorher → jetzt) | Easy | Normal | Hard |
+|---|---|---|---|
+| Beinangriffe | 39 → 30 | 64 → 83 | 74 → 142 |
+| davon erfolgreich | 43 → 63 % | 56 → 59 % | 56 → 50 % |
+| davon während eines Schlags des anderen | 2 → 0 | 14 → 26 | 30 → 87 |
+
+In ganzen Kämpfen bleibt er selten, weil die KI überhaupt selten im Clinch am Zaun steht: in je 96 Kämpfen 11 → 8
+Versuche auf Normal und 1 → 11 auf Hard. Die Siegquoten ändern sich auf Normal und Hard um höchstens 3 Punkte
+(128 Kämpfe je Zahl, Startwerte ab 270000).
 
 ## Messung: 288 Kämpfe KI gegen KI, je 32 pro Zeile, gleiche Startwerte
 

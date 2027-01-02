@@ -371,3 +371,65 @@ func test_the_wrestler_holds_the_top_position_best_of_all() -> void:
 	var normal := _held(&"wrestler", AIStyles.Level.NORMAL)
 	assert_gt(normal, _held(&"bjj", AIStyles.Level.NORMAL) * 1.3)
 	assert_lt(normal, 0.65, "but he can still be swept")
+
+
+## An AI (a) that leans on b at the fence, with what it sees of b.
+func _leaning(id: StringName, lvl: int, seed: int) -> AIController:
+	var ai := AIController.new(id, lvl, seed)
+	ai._count = 1
+	ai._head = 0
+	return ai
+
+
+func test_goes_for_the_legs_when_the_man_on_the_fence_strikes() -> void:
+	var s := AIDuel.new(&"wrestler", 2, &"bjj", 2, 1).a.combat
+	s.g_cage = &"pressing"
+	var share: Array[float] = []
+	for lvl: int in 3:
+		var ai := _leaning(&"wrestler", lvl, 5)
+		var n := 0
+		for i in 400:
+			ai._pgact[0] = &""
+			assert_false(ai._legs_opening(s, 0), "nothing to use")
+			ai._pgact[0] = &"short_punch"
+			n += int(ai._legs_opening(s, 0))
+			assert_false(ai._legs_opening(s, 0), "judged once per strike")
+		share.append(n / 400.0)
+	assert_eq(share[0], 0.0, "Easy does not see it")
+	assert_gt(share[1], 0.1)
+	assert_gt(share[2], share[1])
+	var striker := _leaning(&"striker", 2, 5)
+	striker._pgact[0] = &"short_punch"
+	assert_eq(striker._legs_wish(0), 0.0, "the striker never does")
+	s.g_cage = &""
+	var away := _leaning(&"wrestler", 2, 5)
+	away._pgact[0] = &"short_punch"
+	assert_false(away._legs_opening(s, 0), "only at the fence")
+
+
+func test_pulls_the_legs_to_the_free_side_and_not_again_and_again() -> void:
+	var ai := _leaning(&"wrestler", AIStyles.Level.HARD, 5)
+	var cmd := CombatCommands.new()
+	var wish := ai._legs_wish(0)
+	ai._pgdeny[0] = GrappleData.LEFT
+	for i in 40:
+		ai._go_for_the_legs(cmd, 0)
+		assert_eq(cmd.grapple, &"takedown")
+		assert_eq(cmd.grapple_dir, GrappleData.RIGHT)
+	assert_lt(ai._legs_wish(0), wish * 0.5)
+	ai._enter_grapple_mode()
+	assert_near(ai._legs_wish(0), wish, 1e-6, "a new clinch")
+
+
+func test_held_by_the_legs_it_strikes_from_above() -> void:
+	var ai := _leaning(&"striker", AIStyles.Level.HARD, 5)
+	var s := AIDuel.new(&"striker", 2, &"wrestler", 2, 1).a.combat
+	var hits := 0
+	for i in 100:
+		var cmd := CombatCommands.new()
+		ai._g_think = 0.0
+		ai._hit_back_from_above(cmd, s, 0)
+		assert_eq(cmd.grapple, &"")
+		assert_true(cmd.strike in [&"", &"jab", &"elbow"], "no knee: %s" % cmd.strike)
+		hits += int(cmd.strike != &"")
+	assert_gt(hits, 70)

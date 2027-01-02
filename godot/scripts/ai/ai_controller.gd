@@ -102,6 +102,11 @@ const GROUND_RESERVE_MUL := 1.0
 const FRESH_RANGE := 25.0
 ## Chance to cover up against a clinch strike it has read completely (x the level's `read`).
 const REPEAT_BLOCK := 0.85
+## Leg attack at the fence: stamina it takes, and how readily it uses a strike of the man on the fence.
+const LEGS_NEED := GrappleData.ACTION_COST + GrappleData.LEGS_COST
+const LEGS_OPENING := 0.4
+## Close to the fence it puts off the trip by this share (x ground_iq) and pushes on.
+const NEARLY_THERE := 0.8
 ## Share of its transition after which it presses a planned follow-up.
 const CHAIN_AT := 0.6
 ## Blocks a transition less often while hurt / while covering up from strikes.
@@ -188,6 +193,9 @@ var _g_cover := false
 var _g_pushes := false
 ## Key of its last strike in the clinch.
 var _clinch_last: StringName = &""
+## Leg attacks at the fence in this clinch, and whether it judged the strike it sees as an opening for one.
+var _legs_tries := 0
+var _legs_judged := false
 var _opp_fence := INF
 ## A perceived shoot / trip already judged (sprawl or not).
 var _seen_stuffed := false
@@ -811,6 +819,8 @@ func _ground_interval() -> float:
 
 func _enter_grapple_mode() -> void:
 	_clinch_last = &""
+	_legs_tries = 0
+	_legs_judged = false
 	_was_grappling = true
 	_g_pushes = false
 	_grapple_time = 0.0
@@ -1185,6 +1195,12 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 	_watch_grapple_strike(p, os)
 	if busy or _block_transition(cmd, s, p, style.clinch.deny):
 		return
+	if _pgact[p] == &"legs":
+		_hit_back_from_above(cmd, s, p)
+		return
+	if _legs_opening(s, p):
+		_go_for_the_legs(cmd, p)
+		return
 	if _lets_up():
 		_grapple_time -= 1.0  # a failed break is tried again
 		cmd.grapple = &"clinch"
@@ -1215,6 +1231,8 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 				return
 		elif not leans and float(c.cage) > 0.0 and _g_pushes:
 			trip *= 1.0 - float(c.cage) * (0.5 + 0.5 * iq)  # takes him to the fence first
+			if _opp_fence < FENCE_NEAR:
+				trip *= 1.0 - NEARLY_THERE * iq  # a step more and it has him there
 		elif s.g_role == &"held" and not leans and s.stamina >= reserve + GrappleData.ACTION_COST \
 				and _rng.randf() < float(c.grip) * iq:
 			_transition(cmd, &"advance", p)
@@ -1223,18 +1241,61 @@ func _clinch_step(cmd: CombatCommands, s: FighterCombatState, os: FighterCombatS
 		var strike: float = float(c.strike) * fresh if s.stamina >= reserve + GrappleData.STRIKE_COST else 0.0
 		if leans:
 			strike *= 1.0 + iq
+			trip = _legs_wish(p) * fresh if s.stamina >= reserve + LEGS_NEED else 0.0
 		var k := _pick3(brk, trip, strike, c.idle)
 		if k == 0:
 			cmd.grapple = &"clinch"
 			return
 		if k == 1:
-			cmd.grapple = &"takedown"
+			if leans:
+				_go_for_the_legs(cmd, p)
+			else:
+				cmd.grapple = &"takedown"
 			return
 		if k == 2:
 			cmd.strike = _clinch_strike(p)
 			cmd.body_level = false
 			return
 	cmd.block = _g_cover or _g_block_timer > 0.0
+
+
+## Weight of the leg attack while it leans on the opponent at the fence: more on a hurt one, less
+## after every try in the same clinch, as far as its level goes by the situation (`wits`).
+func _legs_wish(p: int) -> float:
+	var wits: float = params.wits
+	var w := float(style.clinch.legs) / (1.0 + wits * _legs_tries)
+	return w * (1.0 + wits) if _phurt[p] != 0 else w
+
+
+## Sees the man on the fence strike: his hands are busy, the best moment to go for his legs.
+## Judged once per strike, by the level's `ground_iq`.
+func _legs_opening(s: FighterCombatState, p: int) -> bool:
+	if not GrappleData.STRIKES.has(_pgact[p]):
+		_legs_judged = false
+		return false
+	if _legs_judged or s.g_cage != &"pressing":
+		return false
+	_legs_judged = true
+	var reserve := maxf(float(style.stamina_reserve) * GROUND_RESERVE_MUL * float(params.ground_reserve),
+			float(params.ground_floor))
+	return s.stamina >= reserve + LEGS_NEED and _rng.randf() < LEGS_OPENING * float(params.ground_iq) * _legs_wish(p)
+
+
+## Pulls the legs to the side the opponent does not hold (as far as it sees that).
+func _go_for_the_legs(cmd: CombatCommands, p: int) -> void:
+	_transition(cmd, &"takedown", p)
+	_chain = false
+	_legs_tries += 1
+
+
+## Held by both legs at the fence and not blocking the side: only strikes from above are left.
+func _hit_back_from_above(cmd: CombatCommands, s: FighterCombatState, p: int) -> void:
+	if _g_think > 0.0 or s.stamina < float(params.ground_floor) * 0.5 + GrappleData.STRIKE_COST:
+		return
+	_g_think = _ground_interval()
+	if _rng.randf() < 0.3 + 0.6 * float(params.ground_iq):
+		cmd.strike = &"elbow" if _clinch_strike(p) == &"elbow" else &"jab"
+		cmd.body_level = false
 
 
 ## Knee, elbow or short punch in the clinch: by the style, and by what it sees as far as its level
