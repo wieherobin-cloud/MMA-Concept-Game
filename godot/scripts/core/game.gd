@@ -640,6 +640,8 @@ func _on_combat_event(e: CombatEvent) -> void:
 	var att := red if e.attacker == 0 else blue
 	var dfd := blue if e.attacker == 0 else red
 	var att_color := FightBanner.RED if e.attacker == 0 else FightBanner.BLUE
+	if e.type == &"hit" or e.type == &"blocked":
+		dfd.marks.on_hit(e, dfd.combat)
 	match e.type:
 		&"hit":
 			combat_stats.hits += 1
