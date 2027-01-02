@@ -129,5 +129,4 @@ Die Szenen heißen `cage_<Griff von Rot>_<Ablauf>`, `grip_left`, `grip_right` un
 
 ## Offen
 
-Einfach und doppelt unterhaken sind nur Haltungen, keine Positionen mit eigenen Regeln. Die KI wählt den
-Beinangriff noch nicht gezielt.
+Einfach und doppelt unterhaken sind nur Haltungen, keine Positionen mit eigenen Regeln.

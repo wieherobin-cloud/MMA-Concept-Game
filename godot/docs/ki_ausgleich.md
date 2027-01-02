@@ -42,6 +42,21 @@ Startwerte ab 260000, beim Abstimmen nicht benutzt. 128 Kämpfe je Zahl, sie sch
 Hard bleibt für Spieler im Schnitt gleich schwer. Auf Normal gewinnen sie 51, 40 und 15 %.
 Hard schlägt Normal in 70 % der Kämpfe, Normal schlägt Easy immer (je 60 Kämpfe).
 
+## Easy
+
+Danach kam Easy dran. Dort wehrt sich kaum jemand, deshalb zählt vor allem, wer im Stand mehr austeilt: der Striker
+rund 285 Schaden pro Kampf, der Ringer 50. Der Striker greift auf Easy jetzt seltener an (`aggression_easy` 0,85 statt
+1,15). Normal und Hard kämpfen exakt wie vorher.
+
+| Siege gegen die anderen beiden (128 Kämpfe je Zahl, Startwerte ab 310000) | vorher | jetzt |
+|---|---|---|
+| Striker | 80 % | 57 % |
+| Ringer | 34 % | 50 % |
+| BJJ-Kämpfer | 36 % | 42 % |
+
+Easy bleibt leicht. Nachgestellte Spieler gewinnen (72 Kämpfe je Zahl, andere Startwerte vorher und jetzt): wildes
+Drücken 76 → 71 %, nur Hämmern 78 → 82 %, mit Pausen 86 → 90 %, aufmerksam 97 → 94 %.
+
 ## Gelernt
 
 - Bei 64 Kämpfen je Paarung sah zweimal ein Mittel gut aus, das mit anderen Startwerten nichts brachte (seltener
@@ -49,8 +64,6 @@ Hard schlägt Normal in 70 % der Kämpfe, Normal schlägt Easy immer (je 60 Käm
 
 ## Offen
 
-- **Easy:** Der Striker gewinnt gegen die anderen rund 80 % (48 Kämpfe, vorher auch). Gegen Menschen ist das weniger wichtig, weil
-  Easy ohnehin schwach kämpft.
 - **Ringer gegen BJJ auf Hard:** 62 zu 38 %, der größte Rest.
 
 ## Nachmessen

@@ -81,8 +81,8 @@ const REACH_BODY := { &"jab": 1.28, &"cross": 1.36, &"lead_hook": 1.10, &"rear_h
 ## Per archetype:
 ## - outside / outside_hard: distance kept while not attacking (m) on Easy and Normal / Hard; pressure: walks the opponent down
 ##   instead of stepping out after combinations
-## - circle: how much it moves sideways (0..1); aggression / aggression_hard: attack
-##   frequency multiplier (Easy and Normal / Hard)
+## - circle: how much it moves sideways (0..1); aggression / aggression_easy /
+##   aggression_hard: attack frequency multiplier (Normal / Easy / Hard)
 ## - guard_mul, block_mul, evade_mul: multipliers on the difficulty's defence chances
 ## - stamina_reserve: stamina kept back (no new combination below it)
 ## - combos: { w = weight, s = strikes, b = body level per strike }
@@ -127,7 +127,7 @@ const STYLES := {
 		top = { guard = 0.4, half_guard = 0.4, side_control = 0.3, mount = 0.2, back = 0.3,
 			gnp = 2.0, elbow = 0.4, body = 0.3, standup = 1.6, idle = 0.6, deny = 0.6, deny_hard = 0.6, choke_min = 50.0, finish_back = 1.0, subs = {}, armbar = 0.0, ankle = 0.0 },
 		bottom = { deny = 0.7, escape = 3.0, getup = 4.0, sweep = 0.4, up_punch = 0.4, sub = 0.0, idle = 0.3, speed = 1.6, reserve = 0.0, cover = 0.0, triangle = 0.0, neck = 0.0 },
-		outside = 1.8, outside_hard = 2.0, pressure = false, circle = 0.7, aggression = 1.15, aggression_hard = 3.2,
+		outside = 1.8, outside_hard = 2.0, pressure = false, circle = 0.7, aggression = 1.15, aggression_easy = 0.85, aggression_hard = 3.2,
 		guard_mul = 1.0, block_mul = 1.0, evade_mul = 1.4, stamina_reserve = 18.0,
 		combos = [
 			{ w = 3.0, s = [&"jab"], b = [false] },
@@ -158,7 +158,7 @@ const STYLES := {
 			gnp = 1.4, elbow = 0.35, body = 0.15, standup = 0.0, idle = 0.4, deny = 1.6, deny_hard = 1.0, choke_min = 35.0, finish_back = 12.0,
 			subs = { &"side_control": 0.35, &"mount": 0.3 }, armbar = 0.2, ankle = 0.0 },
 		bottom = { deny = 0.85, escape = 2.0, getup = 2.5, sweep = 0.5, up_punch = 0.3, sub = 0.2, idle = 1.0, speed = 0.7, reserve = 0.5, cover = 0.0, triangle = 0.0, neck = 0.15 },
-		outside = 1.25, outside_hard = 1.25, pressure = true, circle = 0.2, aggression = 0.8, aggression_hard = 0.65,
+		outside = 1.25, outside_hard = 1.25, pressure = true, circle = 0.2, aggression = 0.8, aggression_easy = 0.8, aggression_hard = 0.65,
 		guard_mul = 1.3, block_mul = 1.1, evade_mul = 0.5, stamina_reserve = 18.0,
 		combos = [
 			{ w = 1.5, s = [&"jab"], b = [false] },
@@ -187,7 +187,7 @@ const STYLES := {
 			gnp = 1.2, elbow = 0.35, body = 0.2, standup = 0.0, idle = 0.4, deny = 0.95, deny_hard = 0.95, choke_min = 20.0, finish_back = 1.5,
 			subs = { &"side_control": 0.9, &"mount": 1.0 }, armbar = 0.55, ankle = 0.35 },
 		bottom = { deny = 1.15, escape = 1.5, getup = 1.0, sweep = 3.2, up_punch = 0.8, sub = 1.0, idle = 0.6, speed = 1.0, reserve = 0.5, cover = 0.0, triangle = 0.5, neck = 0.45 },
-		outside = 1.5, outside_hard = 1.5, pressure = false, circle = 0.45, aggression = 0.85, aggression_hard = 0.85,
+		outside = 1.5, outside_hard = 1.5, pressure = false, circle = 0.45, aggression = 0.85, aggression_easy = 0.85, aggression_hard = 0.85,
 		guard_mul = 1.1, block_mul = 1.15, evade_mul = 1.0, stamina_reserve = 22.0,
 		combos = [
 			{ w = 1.5, s = [&"jab"], b = [false] },

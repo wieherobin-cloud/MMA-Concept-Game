@@ -593,7 +593,6 @@ func _winded(s: FighterCombatState) -> bool:
 	return s.stamina < _reserve()
 
 
-## React to the opponent's strikes as it perceives them.
 ## Chance to answer a blocked or missed strike, by level and style.
 func _counter_chance() -> float:
 	return float(params.counter) * (float(style.counter_hard) if level == AIStyles.Level.HARD else 1.0)
@@ -620,6 +619,7 @@ func _counter_window(s: FighterCombatState, d: float) -> void:
 	_set_state(&"engage")
 
 
+## React to the opponent's strikes as it perceives them.
 func _defend(s: FighterCombatState, p: int, d: float, os: FighterCombatState) -> void:
 	var st := _pstrike[p]
 	var el := _pel[p]
@@ -705,9 +705,13 @@ func _abort_attack() -> void:
 		_combo_len = 0
 
 
-## Attack frequency of the style; Hard waits more, and not every style can afford that.
+## Attack frequency of the style. Hard waits more, and not every style can afford that; on Easy hardly
+## anybody defends himself, so there the striker holds back.
 func _style_aggression() -> float:
-	return float(style.aggression_hard if level == AIStyles.Level.HARD else style.aggression)
+	match level:
+		AIStyles.Level.EASY: return style.aggression_easy
+		AIStyles.Level.HARD: return style.aggression_hard
+	return style.aggression
 
 
 ## How often it looks for a takedown or a clinch: more against somebody who only boxes the same way
