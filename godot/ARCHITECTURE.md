@@ -603,6 +603,7 @@ menu.
 | `--hitboxes` | starts with the hurt-volume view on (`HurtVolumeView`; F4 toggles it) |
 | `--no-body-collision` | `BodyCollision.enabled = false` (raw animation, for before / after) |
 | `--round-seconds=N` | short rounds for testing, instead of the length set in the menu |
+| `--rounds=N` | 1 to 5 rounds for testing, instead of the number set in the menu |
 
 Tool scenes add their own flags: `--qa-len=`, `--qa-grapple`, `--qa-menu` (QA),
 `--loops`, `--seq=`, `--cam=side` (AnimLoops) and `--quality=` (frame_probe).

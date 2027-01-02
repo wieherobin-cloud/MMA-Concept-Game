@@ -117,6 +117,8 @@ var _finish := ""
 var _fight_seed := 0
 ## `-- --round-seconds=N`: short rounds for testing, instead of the length set in the menu.
 var _round_seconds := 0.0
+## `-- --rounds=N`: number of rounds (1 to 5) instead of the choice in the menu.
+var _rounds := 0
 var _demo_rematch_us := -1
 ## Phase 6: title, fighter select, pause and results menus (absent in smoke / benchmark runs).
 var menu: MainMenu
@@ -130,6 +132,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--round-seconds="):
 			_round_seconds = maxf(0.0, arg.get_slice("=", 1).to_float())
+		elif arg.begins_with("--rounds="):
+			_rounds = clampi(arg.get_slice("=", 1).to_int(), 0, 5)
 
 	environment_node = ArenaEnvironment.new()
 	add_child(environment_node)
@@ -291,13 +295,18 @@ func reset_fight() -> void:
 	combat.reset(red, blue, _fight_seed)
 	combat.grapple.cage_inradius = Arena.CAGE_INRADIUS
 	reset_positions()
+	rounds.rounds = FightManager.ROUNDS
 	rounds.round_seconds = FightManager.ROUND_SECONDS
 	if not hud.visible:
 		rounds.round_seconds = TITLE_ROUND
-	elif _round_seconds > 0.0:
-		rounds.round_seconds = _round_seconds
-	elif menu:
-		rounds.round_seconds = menu.settings.round_minutes * 60.0
+	else:
+		if menu:
+			rounds.rounds = menu.settings.rounds
+			rounds.round_seconds = menu.settings.round_minutes * 60.0
+		if _rounds > 0:
+			rounds.rounds = _rounds
+		if _round_seconds > 0.0:
+			rounds.round_seconds = _round_seconds
 	rounds.reset()
 	hud.hide_break()
 	banner.show_callout("ROUND 1", "%s against %s" % [_short_name(red), _short_name(blue)], FightBanner.TEXT)

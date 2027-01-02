@@ -3,10 +3,10 @@ extends Node
 ## and saves to godot/build/qa/rounds/. What to do is given with --qa=:
 ##   flow      AI vs AI: start, clock, the way from the bell to the break (sheet), break, pause
 ##             screen, the cut to the next round (sheet), the second break
-##   decision  AI vs AI over three rounds: the last bell (sheet), result strip, results screen
+##   decision  AI vs AI over all rounds (five with --rounds=5): the last bell (sheet), result strip, results screen
 ##   draw      the same with two fighters who do nothing
 ##   finish    a KO in round 2: result strip and results screen
-##   menu      fighter select with the round length
+##   menu      fighter select with the rounds
 ##   bells     the bell in one situation after the other (strike, clinch, takedown, every ground
 ##             position, choke, knockdown, fence), one sheet each; --only=NAME for one of them
 ##   walk      the way from the bell to the corner from close by (one sheet for each fighter), the
@@ -196,6 +196,10 @@ func _menu() -> void:
 	game.menu._focus(game.menu._opt_rounds)
 	await _frames(20)
 	await _shot("41_select_rounds")
+	game.menu._opt_rounds.step(2)
+	await _frames(20)
+	await _shot("42_select_five")
+	game.menu._opt_rounds.step(-2)  # it is saved for the next time
 
 
 # ------------------------------------------------------------------------------ at ease

@@ -820,7 +820,7 @@ func _link_select() -> void:
 	_nb(_select_back, SIDE_BOTTOM, _select_back)
 	_nb(_select_back, SIDE_LEFT, _opt_rounds)
 	_nb(_select_back, SIDE_RIGHT, _fight_button)
-	# The round length changes with ← / →, so up and down lead away from it.
+	# The rounds change with ← / →, so up and down lead away from it.
 	_nb(_opt_rounds, SIDE_TOP, red_sel)
 	_nb(_opt_rounds, SIDE_BOTTOM, _select_back)
 	_nb(_opt_rounds, SIDE_LEFT, _opt_rounds)
@@ -942,14 +942,14 @@ func _build_select() -> void:
 	bottom.offset_bottom = -36
 	bottom.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	body.add_child(bottom)
-	var lengths := PackedStringArray()
-	for m in MenuSettings.ROUND_MINUTES:
-		lengths.append("%d min" % m)
-	_opt_rounds = MenuOption.new().setup(style, "ROUND LENGTH", lengths, MenuSettings.ROUND_MINUTES.find(settings.round_minutes))
+	var fights := PackedStringArray()
+	for f in MenuSettings.FIGHTS:
+		fights.append("%d × %d min" % [f.x, f.y])
+	_opt_rounds = MenuOption.new().setup(style, "ROUNDS", fights, MenuSettings.FIGHTS.find(settings.fight()))
 	_opt_rounds.custom_minimum_size = Vector2(440, 64)
 	_wire(_opt_rounds, MenuStyle.TEXT_DIM)
 	_opt_rounds.value_changed.connect(func(i: int) -> void:
-		settings.set_round_minutes(MenuSettings.ROUND_MINUTES[i])
+		settings.set_fight(MenuSettings.FIGHTS[i])
 		settings.save_settings())
 	bottom.add_child(_opt_rounds)
 	_select_back = _button("BACK", 200, 64, MenuStyle.TEXT_DIM)

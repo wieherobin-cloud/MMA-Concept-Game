@@ -100,6 +100,20 @@ func test_a_fight_has_three_rounds_and_two_breaks() -> void:
 	assert_near(f.sys.fight_time, 12.0, 0.03, "only the rounds count as fight time")
 
 
+func test_a_fight_over_five_rounds() -> void:
+	var f := Bout.new(2.0, 2.5)
+	f.rounds.rounds = 5
+	while not f.sys.fight_over and f.log.size() < 50:
+		assert_eq(f.rounds.last_round(), f.rounds.round_no == 5)
+		f.step()
+	assert_eq(f.log.count(&"bell"), 5)
+	assert_eq(f.log.count(&"break"), 4)
+	assert_eq(f.log[-1], &"decision", "the judges decide after the fifth round")
+	assert_eq(f.rounds.round_no, 5)
+	assert_eq(f.rounds.card.scored_rounds(), 5)
+	assert_near(f.sys.fight_time, 10.0, 0.05)
+
+
 func test_the_break_lasts_a_minute() -> void:
 	var f := Bout.new(1.0, 2.5)
 	assert_true(f.until(FightManager.BREAK))
