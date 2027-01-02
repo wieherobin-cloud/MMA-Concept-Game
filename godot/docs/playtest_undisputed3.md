@@ -60,7 +60,7 @@ Kennzeichnung: **[gespielt]** im Kampf beobachtet, **[Code]** im Quelltext gepr�
   einen Takedown. Ein Duell, in dem beide aktiv lenken, mit Stufen: Griff, Druck, fast durch.
   4 bis 8 s reichen. (In der Roadmap als Schritt 3.)
 - **Teilweise umgesetzt:** Americana, Arm Triangle, Armbar, Triangle, Beinhebel und Guillotine (auch im Stand), sichtbares Abklopfen, siehe
-  [`aufgabegriffe.md`](aufgabegriffe.md). Noch offen: Dauer, Kimura.
+  [`aufgabegriffe.md`](aufgabegriffe.md). Die Entscheidung fällt in etwa 5 bis 8 s. Noch offen: Kimura.
 
 ### 5. Ausdauer bestraft zu wenig
 - **[gespielt]** Auf Easy gewann stures Cross-Haken-Hämmern in 29 s, davon etwa 18 s mit null
